@@ -1,5 +1,12 @@
 //! Import key normalization matching Nest `libs/core/core-api/src/lib/imports/parse.ts`.
 
+/// Headers + data rows after CSV / sheet parse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedTable {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
 /// Normalized form of a blank cell (`normalizeHeading` never produces `#`).
 pub const BLANK_MAPPING: &str = "#empty";
 

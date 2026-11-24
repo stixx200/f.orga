@@ -5,6 +5,7 @@ members = [
   "crates/forga-contracts",
   "apps/forga-server",
   "crates/forga-module-masterdata",
+  "crates/forga-module-equipment",
 ]
 default-members = ["apps/forga-server"]
 

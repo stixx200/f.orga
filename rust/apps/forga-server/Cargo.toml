@@ -12,6 +12,7 @@ path = "src/main.rs"
 forga-core = { path = "../../crates/forga-core" }
 forga-contracts = { path = "../../crates/forga-contracts" }
 forga-module-masterdata = { path = "../../crates/forga-module-masterdata" }
+forga-module-equipment = { path = "../../crates/forga-module-equipment" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 serde_json = { workspace = true }
