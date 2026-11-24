@@ -8,6 +8,7 @@ members = [
   "crates/forga-module-equipment",
   "crates/forga-module-clothing",
   "crates/forga-module-training",
+  "crates/forga-module-respiratory",
 ]
 default-members = ["apps/forga-server"]
 

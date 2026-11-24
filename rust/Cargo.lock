@@ -864,6 +864,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "forga-module-respiratory"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "chrono-tz",
+ "forga-core",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "forga-module-training"
 version = "0.1.0"
 dependencies = [
@@ -887,6 +902,7 @@ dependencies = [
  "forga-module-clothing",
  "forga-module-equipment",
  "forga-module-masterdata",
+ "forga-module-respiratory",
  "forga-module-training",
  "serde_json",
  "tokio",

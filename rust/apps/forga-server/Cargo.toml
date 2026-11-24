@@ -15,6 +15,7 @@ forga-module-masterdata = { path = "../../crates/forga-module-masterdata" }
 forga-module-equipment = { path = "../../crates/forga-module-equipment" }
 forga-module-clothing = { path = "../../crates/forga-module-clothing" }
 forga-module-training = { path = "../../crates/forga-module-training" }
+forga-module-respiratory = { path = "../../crates/forga-module-respiratory" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 serde_json = { workspace = true }
