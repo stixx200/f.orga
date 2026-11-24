@@ -90,6 +90,106 @@ pub fn parse_csv(text: &str) -> ParsedTable {
     trim_table(headers, rows)
 }
 
+const ICS_HEADERS: [&str; 6] = ["UID", "SUMMARY", "DTSTART", "DTEND", "DESCRIPTION", "LOCATION"];
+
+fn ics_date(value: &str) -> String {
+    let value = value.trim();
+    let bytes = value.as_bytes();
+    // YYYYMMDD or YYYYMMDDTHHMMSS[Z]
+    if bytes.len() >= 8 && bytes[..8].iter().all(|b| b.is_ascii_digit()) {
+        let y = &value[0..4];
+        let m = &value[4..6];
+        let d = &value[6..8];
+        if bytes.len() == 8 {
+            return format!("{y}-{m}-{d}");
+        }
+        if bytes.len() >= 15 && bytes[8] == b'T' && bytes[9..15].iter().all(|b| b.is_ascii_digit()) {
+            let hh = &value[9..11];
+            let mm = &value[11..13];
+            let ss = &value[13..15];
+            let z = if value.ends_with('Z') { "Z" } else { "" };
+            return format!("{y}-{m}-{d}T{hh}:{mm}:{ss}{z}");
+        }
+    }
+    value.to_string()
+}
+
+fn ics_text(value: &str) -> String {
+    let mut out = value.replace("\\n", "\n").replace("\\N", "\n");
+    // unescape \, \; \\
+    let mut result = String::with_capacity(out.len());
+    let chars: Vec<char> = out.drain(..).collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() && matches!(chars[i + 1], ',' | ';' | '\\') {
+            result.push(chars[i + 1]);
+            i += 2;
+        } else {
+            result.push(chars[i]);
+            i += 1;
+        }
+    }
+    result.trim().to_string()
+}
+
+/// Reads VEVENT rows from an iCalendar file (Nest `parseIcs`).
+pub fn parse_ics(text: &str) -> ParsedTable {
+    let content = text.trim_start_matches('\u{feff}');
+    // Unfold continuation lines (RFC 5545).
+    let unfolded = {
+        let mut s = String::with_capacity(content.len());
+        let mut chars = content.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\r' {
+                continue;
+            }
+            if c == '\n' {
+                if matches!(chars.peek(), Some(' ' | '\t')) {
+                    chars.next();
+                    continue;
+                }
+                s.push('\n');
+            } else {
+                s.push(c);
+            }
+        }
+        s
+    };
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut event: Option<std::collections::HashMap<String, String>> = None;
+    for line in unfolded.split('\n') {
+        if line == "BEGIN:VEVENT" {
+            event = Some(std::collections::HashMap::new());
+        } else if line == "END:VEVENT" {
+            if let Some(ev) = event.take() {
+                rows.push(
+                    ICS_HEADERS
+                        .iter()
+                        .map(|h| ev.get(*h).cloned().unwrap_or_default())
+                        .collect(),
+                );
+            }
+        } else if let Some(ref mut ev) = event {
+            let Some(sep) = line.find(':') else { continue };
+            let name = line[..sep]
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .to_uppercase();
+            let value = &line[sep + 1..];
+            if name == "DTSTART" || name == "DTEND" {
+                ev.insert(name, ics_date(value));
+            } else if ICS_HEADERS.contains(&name.as_str()) {
+                ev.insert(name, ics_text(value));
+            }
+        }
+    }
+    ParsedTable {
+        headers: ICS_HEADERS.iter().map(|s| (*s).to_string()).collect(),
+        rows,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,6 +227,51 @@ mod tests {
         assert_eq!(
             table.headers,
             ["Bezeichnung", "Name", "Bezeichnung (2)"]
+        );
+    }
+
+    #[test]
+    fn parse_ics_all_day_local_utc_and_fold() {
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:evd-1@example.org",
+            "SUMMARY:EvD Max Test",
+            "DTSTART;VALUE=DATE:20261102",
+            "DTEND;VALUE=DATE:20261109",
+            "DESCRIPTION:Woche 45\\, Bereitschaft",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:evd-2@example.org",
+            "SUMMARY:EvD Lena",
+            " Test",
+            "DTSTART;TZID=Europe/Berlin:20261109T080000",
+            "DTEND:20261116T070000Z",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+        let table = parse_ics(&ics);
+        assert_eq!(
+            table.rows,
+            [
+                vec![
+                    "evd-1@example.org".to_string(),
+                    "EvD Max Test".to_string(),
+                    "2026-11-02".to_string(),
+                    "2026-11-09".to_string(),
+                    "Woche 45, Bereitschaft".to_string(),
+                    "".to_string(),
+                ],
+                vec![
+                    "evd-2@example.org".to_string(),
+                    "EvD LenaTest".to_string(),
+                    "2026-11-09T08:00:00".to_string(),
+                    "2026-11-16T07:00:00Z".to_string(),
+                    "".to_string(),
+                    "".to_string(),
+                ],
+            ]
         );
     }
 }

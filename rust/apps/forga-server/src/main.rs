@@ -1,6 +1,8 @@
 use forga_core::{router, Config, Db};
+use forga_module_clothing::routes as clothing_routes;
 use forga_module_equipment::routes as equipment_routes;
 use forga_module_masterdata::routes as masterdata_routes;
+use forga_module_training::routes as training_routes;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -20,7 +22,9 @@ async fn main() -> anyhow::Result<()> {
     let app = router(db, config)
         .merge(forga_core::imports::routes(auth.clone()))
         .merge(masterdata_routes(auth.clone()))
-        .merge(equipment_routes(auth));
+        .merge(equipment_routes(auth.clone()))
+        .merge(clothing_routes(auth.clone()))
+        .merge(training_routes(auth));
 
     tracing::info!("f.orga (Rust) listening on http://{listen}");
     let listener = TcpListener::bind(&listen).await?;

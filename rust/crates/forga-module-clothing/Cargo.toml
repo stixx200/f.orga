@@ -1,0 +1,15 @@
+[package]
+name = "forga-module-clothing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+forga-core = { path = "../forga-core" }
+axum = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
