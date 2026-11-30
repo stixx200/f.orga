@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { calendarUrl, displayUrl, fetchCalendar, isPrivateAddress, UrlImportError } from './url-fetch.js';
+import { calendarUrl, displayUrl, fetchCalendar, isPrivateAddress, safeFetch, UrlImportError } from './url-fetch.js';
 
 const ICS = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:EvD\r\nDTSTART;VALUE=DATE:20261019\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n';
 
@@ -123,5 +123,46 @@ describe('fetchCalendar', () => {
     expect(await codeOf(fetchCalendar(`${base}/large`, { ...onlyLocal, maxBytes: 1024 }))).toBe('imports.urlTooLarge');
     expect(await codeOf(fetchCalendar(`${base}/stream`, { ...onlyLocal, maxBytes: 8 * 1024 }))).toBe('imports.urlTooLarge');
     expect(await codeOf(fetchCalendar('http://calendar.invalid/evd.ics', { resolve: resolvesTo([]) }))).toBe('imports.urlUnreachable');
+  });
+});
+
+describe('safeFetch', () => {
+  let server: Server;
+  let base: string;
+  const onlyLocal = { allowPrivate: true };
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      if (req.url === '/echo') {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end(`${req.headers['accept']}|${req.headers['user-agent']}`);
+      } else {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' });
+        res.end(Buffer.from([1, 2, 3]));
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  it('sends accept and user agent and returns body, address and content type', async () => {
+    const result = await safeFetch(`${base}/echo`, { ...onlyLocal, accept: 'image/png', userAgent: 'test-agent' });
+    expect(result.body.toString()).toBe('image/png|test-agent');
+    expect(result.contentType).toBe('text/plain');
+    expect(result.url.pathname).toBe('/echo');
+  });
+
+  it('refuses private addresses by default and other schemes', async () => {
+    expect(await codeOf(safeFetch(`${base}/echo`))).toBe('imports.urlForbidden');
+    expect(await codeOf(safeFetch('ftp://example.org/x'))).toBe('imports.urlInvalid');
+    expect(await codeOf(safeFetch(`${base}/echo`, { ...onlyLocal, protocols: ['https:'] }))).toBe('imports.urlInvalid');
+  });
+
+  it('lets the caller validate the body', async () => {
+    const validate = () => {
+      throw new UrlImportError('test.rejected');
+    };
+    expect(await codeOf(safeFetch(`${base}/x`, { ...onlyLocal, validate }))).toBe('test.rejected');
   });
 });

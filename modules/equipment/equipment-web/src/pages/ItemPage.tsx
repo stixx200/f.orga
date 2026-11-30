@@ -8,7 +8,7 @@ import { apiUrl, can, formatDate, formatMoney, localDate, send, useLocalized, us
 import { Attachments, DataTable, EmptyState, HistoryTimeline, Notice, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, READ, useCategoryName, useDefects, useDepartments, useInspections, useItem, useItemAccess, useItemIncidents, useLabelBase, usePersons, usePlace } from '../api';
 import { RecordedFormText, RoutineDocumentButton } from '../forms';
-import { AttachmentsDialog, DefectPhotoInput, DueDate, ItemPhoto, ItemStatusBadge, uploadDefectPhoto, useDefectText } from '../parts';
+import { AttachmentsDialog, DefectPhotoInput, DueDate, ItemPhoto, itemImageQuery, ItemStatusBadge, uploadDefectPhoto, useDefectText } from '../parts';
 import { InspectionDialog } from './InspectionDialog';
 import { ItemDialog } from './ItemDialog';
 
@@ -366,7 +366,7 @@ export function ItemPage() {
               <Grid.Col span={{ base: 12, md: 4 }}>
               <Stack gap="lg">
                 <Panel title={t('item.photo')}>
-                  <ItemPhoto id={item.id} editable={canWrite && !retired} />
+                  <ItemPhoto id={item.id} editable={canWrite && !retired} searchQuery={itemImageQuery(item)} />
                   <Text size="xs" c="dimmed" ta="center">{t('item.sharedFiles')}</Text>
                 </Panel>
                 <Panel title={t('item.documents')}>

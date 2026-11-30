@@ -15,7 +15,7 @@ import {
   VehicleStatus,
 } from '@forga/masterdata-contracts';
 import { send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { ConfirmDialog, ResponsiveDialog, useAction } from '@forga/web-ui';
+import { ConfirmDialog, EntityPhoto, imageSearchText, ResponsiveDialog, useAction } from '@forga/web-ui';
 import { keys, MANAGE, personName, useCatalog, useDepartments, usePersons, useStations } from '../api';
 
 function Actions({ onClose, form, loading, onDelete }: { onClose: () => void; form: string; loading: boolean; onDelete?: () => void }) {
@@ -257,6 +257,11 @@ export function VehicleDialog({ vehicle, departmentId, onClose }: { vehicle?: Ve
   }
   return (
     <ResponsiveDialog opened onClose={onClose} title={vehicle ? t('organization.editVehicle') : t('organization.newVehicle')} size="xl" actions={<Actions onClose={onClose} form="vehicle" loading={save.isPending} onDelete={vehicle ? () => setDeleting(true) : undefined} />}>
+      {vehicle && (
+        <Stack align="center" mb="md">
+          <EntityPhoto type="masterdata.vehicle" id={vehicle.id} editable size={160} label={vehicle.designation} searchQuery={imageSearchText(type ? localized(type.name) : '', vehicle.designation)} />
+        </Stack>
+      )}
       <form id="vehicle" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <TextInput label={t('vehicle.designation')} value={form.designation} onChange={(e) => set('designation', e.currentTarget.value)} required />

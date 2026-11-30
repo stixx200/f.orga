@@ -1,13 +1,13 @@
 import { Global, Inject, Module, type OnModuleInit } from '@nestjs/common';
 import { EntityManager } from '@mikro-orm/core';
-import { CodeRegistry, DeadlineRegistry, defineModule, ExportRegistry, HistoryAccessRegistry, ImportRegistry, ListRegistry, PersonDataRegistry, SearchRegistry } from '@forga/core-api';
+import { Attachments, CodeRegistry, DeadlineRegistry, defineModule, ExportRegistry, HistoryAccessRegistry, ImportRegistry, ListRegistry, PersonDataRegistry, SearchRegistry } from '@forga/core-api';
 import { CLOTHING_HELD, CLOTHING_MANIFEST, CLOTHING_SETTINGS } from '@forga/clothing-contracts';
 import { ORGANIZATION_REFERENCES, type OrganizationReferences, PERSON_HOLDINGS, type PersonHoldings } from '@forga/masterdata-contracts';
 import { CLOTHING_MIGRATIONS } from '../migrations/index.js';
 import { ClothingController } from './clothing.controller.js';
 import { ClothingData } from './clothing.data.js';
 import { ArticleEntity, CareEntity, ClothingInspectionEntity, ClothingItemEntity, ConsumableReceiptEntity, IssueEntity, SizeProfileEntity } from './clothing.entities.js';
-import { ClothingService, ISSUE, MANAGE, READ } from './clothing.service.js';
+import { ClothingService, ISSUE, MANAGE, READ, SELF, SETTINGS } from './clothing.service.js';
 import { ClothingInventoryImport } from './imports/inventory.import.js';
 
 /** Global, so other modules can inject `CLOTHING_HELD`. */
@@ -33,9 +33,18 @@ export class ClothingModule implements OnModuleInit {
     private readonly personData: PersonDataRegistry,
     private readonly imports: ImportRegistry,
     private readonly clothingImport: ClothingInventoryImport,
+    private readonly attachments: Attachments,
   ) {}
 
   onModuleInit(): void {
+    // One photo per article: everyone who works with the clothing store sees it, the settings manager changes it.
+    const article = async (id: string) => /^[0-9a-f-]{36}$/i.test(id) && (await this.em.fork().count(ArticleEntity, { id })) > 0;
+    this.attachments.register('clothing.article', {
+      read: async (user, id) => (user.can(READ) || user.can(ISSUE) || user.can(SELF)) && (await article(id)),
+      write: async (user, id) => user.grant(SETTINGS) === 'brigade' && (await article(id)),
+      max: 1,
+      imagesOnly: true,
+    });
     for (const definition of this.data.lists()) this.lists.register('clothing', definition);
     this.deadlines.register(this.data);
     this.search.register('clothing', (user, query) => this.data.search(user, query));

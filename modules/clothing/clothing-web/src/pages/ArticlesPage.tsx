@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { type Article, type ArticleInput, ClothingSettings } from '@forga/clothing-contracts';
 import { api, can, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { DataTable, EntityPhoto, imageSearchText, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, useArticles } from '../api';
 
 type Form = Required<ArticleInput>;
@@ -11,6 +11,7 @@ const empty: Form = { key: '', name: { de: '', en: '' }, kind: 'inventory', size
 
 function ArticleDialog({ article, onClose }: { article?: Article; onClose: () => void }) {
   const { t } = useTranslation('clothing');
+  const localized = useLocalized();
   const { t: common } = useTranslation('common');
   const [form, setForm] = useState<Form>(() => (article ? { ...empty, ...article } : empty));
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
@@ -35,6 +36,13 @@ function ArticleDialog({ article, onClose }: { article?: Article; onClose: () =>
         </Group>
       }
     >
+      <Stack gap={4} align="center">
+        {article ? (
+          <EntityPhoto type="clothing.article" id={article.id} editable size={140} label={localized(article.name)} searchQuery={imageSearchText(localized(article.name))} />
+        ) : (
+          <Text size="xs" c="dimmed">{t('articles.photoAfterSave')}</Text>
+        )}
+      </Stack>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <TextInput label={t('articles.nameDe')} value={form.name.de} onChange={(e) => set('name', { ...form.name, de: e.currentTarget.value })} required />
         <TextInput label={t('articles.nameEn')} value={form.name.en} onChange={(e) => set('name', { ...form.name, en: e.currentTarget.value })} />
