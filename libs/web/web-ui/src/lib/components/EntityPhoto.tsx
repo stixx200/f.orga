@@ -17,10 +17,19 @@ export function useAttachmentCapabilities(): AttachmentCapabilities {
   return data ?? { imageSearch: false };
 }
 
+const link = (href: string | null, text: string) => (href && /^https?:\/\//i.test(href) ? <Anchor href={href} target="_blank" rel="noopener noreferrer" size="xs">{text}</Anchor> : text);
+
+/** Opens the file dialog of a hidden input. */
+function pick(input: HTMLInputElement | null): void {
+  if (input) {
+    input.value = '';
+    input.click();
+  }
+}
+
 /** Creator, licence and source link of a photo found on the internet. */
 export function PhotoAttribution({ source }: { source: AttachmentSource }) {
   const { t } = useTranslation('common');
-  const link = (href: string | null, text: string) => (href && /^https?:\/\//i.test(href) ? <Anchor href={href} target="_blank" rel="noopener noreferrer" size="xs">{text}</Anchor> : text);
   const parts: ReactNode[] = [];
   if (source.title) parts.push(link(source.sourceUrl, source.title));
   if (source.creator) parts.push(t('photo.by', { creator: source.creator }));
@@ -141,12 +150,6 @@ export function EntityPhoto({
   });
   const busy = add.isPending || remove.isPending || auto.isPending;
   const canSearch = capabilities.imageSearch && Boolean(searchQuery && searchQuery.trim().length >= 2);
-  const pick = (input: HTMLInputElement | null) => {
-    if (input) {
-      input.value = '';
-      input.click();
-    }
-  };
   const onFile = (file: File | undefined) => {
     if (file) add.mutate(file);
   };

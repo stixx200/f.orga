@@ -3,8 +3,8 @@ import { useMediaQuery } from '@mantine/hooks';
 import { IconNfc } from '@tabler/icons-react';
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { Defect, InspectionResult, ItemStatus } from '@forga/equipment-contracts';
-import { api, formatDate, upload, useLocalized, useTranslation } from '@forga/web-sdk';
-import { Attachments, CodeInput, EntityPhoto, imageSearchText, nfcSupported, readNfc, ResponsiveDialog, StatusBadge, type Tone, useAction } from '@forga/web-ui';
+import { formatDate, upload, useLocalized, useTranslation } from '@forga/web-sdk';
+import { Attachments, CodeInput, EntityPhoto, imageSearchText, nfcSupported, readNfc, ResponsiveDialog, StatusBadge, type Tone } from '@forga/web-ui';
 import { useDueSoon, useEquipmentSettings } from './api';
 
 const TONES: Record<ItemStatus, Tone> = { ready: 'done', 'in-inspection': 'primary', defective: 'error', 'in-repair': 'warning', retired: 'neutral' };

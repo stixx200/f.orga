@@ -126,6 +126,10 @@ describe('fetchCalendar', () => {
   });
 });
 
+const rejectBody = () => {
+  throw new UrlImportError('test.rejected');
+};
+
 describe('safeFetch', () => {
   let server: Server;
   let base: string;
@@ -160,9 +164,6 @@ describe('safeFetch', () => {
   });
 
   it('lets the caller validate the body', async () => {
-    const validate = () => {
-      throw new UrlImportError('test.rejected');
-    };
-    expect(await codeOf(safeFetch(`${base}/x`, { ...onlyLocal, validate }))).toBe('test.rejected');
+    expect(await codeOf(safeFetch(`${base}/x`, { ...onlyLocal, validate: rejectBody }))).toBe('test.rejected');
   });
 });
