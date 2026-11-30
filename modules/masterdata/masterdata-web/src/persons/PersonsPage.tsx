@@ -1,8 +1,8 @@
 import { Button, Chip, Group, MultiSelect, Stack, Text, TextInput } from '@mantine/core';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { PersonSummary } from '@forga/masterdata-contracts';
-import { can, useSession, useTranslation } from '@forga/web-sdk';
+import { can, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
 import { DataTable, matchesSearch, PageHeader, StatusBadge, type Tone } from '@forga/web-ui';
 import { READ, useCatalog, useCatalogNames, useDepartments, useGroups, useMyGroups, usePersons, WRITE } from '../api';
 import { HonorCertificatesDialog } from './HonorCertificatesDialog';
@@ -30,15 +30,21 @@ export function PersonsPage() {
   // `?q=` (e.g. from the global search) searches all departments and statuses except those who left.
   const [search] = useSearchParams();
   const initialQuery = search.get('q') ?? '';
-  const [statuses, setStatuses] = useState<Status[]>(() => (initialQuery ? STATUSES.filter((s) => s !== 'left') : ['active']));
-  const [query, setQuery] = useState(initialQuery);
-  const [chosenDepartments, setDepartmentIds] = useState<string[] | null>(() => (initialQuery ? [] : null));
-  const [groupIds, setGroupIds] = useState<string[]>([]);
+  // The filters stay when the user opens a person and comes back; a search from outside (`?q=`) starts a new search.
+  const [filters, setFilters] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false });
+  useEffect(() => {
+    if (initialQuery) setFilters({ statuses: STATUSES.filter((s) => s !== 'left'), query: initialQuery, chosenDepartments: [], groupIds: [], qualifications: [], ranks: [], certificates: false });
+  }, [initialQuery, setFilters]);
+  const { statuses, query, chosenDepartments, groupIds, qualifications, ranks, certificates } = filters;
+  const setStatuses = (value: Status[]) => setFilters({ statuses: value });
+  const setQuery = (value: string) => setFilters({ query: value });
+  const setDepartmentIds = (value: string[] | null) => setFilters({ chosenDepartments: value });
+  const setGroupIds = (value: string[]) => setFilters({ groupIds: value });
+  const setQualifications = (value: string[]) => setFilters({ qualifications: value });
+  const setRanks = (value: string[]) => setFilters({ ranks: value });
+  const setCertificates = (value: boolean) => setFilters({ certificates: value });
   const { data: groups = [] } = useGroups();
   const { data: myGroups = [] } = useMyGroups();
-  const [qualifications, setQualifications] = useState<string[]>([]);
-  const [ranks, setRanks] = useState<string[]>([]);
-  const [certificates, setCertificates] = useState(false);
   const { data: persons = [], isLoading } = usePersons(undefined, { includeLeft: true });
 
   // Until the user chooses: the own departments (of the own person, otherwise those the user may read persons in).

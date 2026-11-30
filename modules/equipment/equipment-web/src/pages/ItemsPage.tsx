@@ -1,13 +1,15 @@
 import { Button, Group, Select, Stack, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { IconScan, IconSearch } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Item } from '@forga/equipment-contracts';
-import { can, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, StatusBadge, treeOptions } from '@forga/web-ui';
-import { BREATHING_WRITE, useCategories, useCategoryName, useDepartments, useDueSoon, useItems, usePlace, useTypes, WRITE } from '../api';
+import { can, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
+import { DataTable, PageHeader, signalScan, StatusBadge, treeOptions } from '@forga/web-ui';
+import { BREATHING_WRITE, useCategories, useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePlace, useTypes, WRITE } from '../api';
 import { DueDate, ItemStatusBadge } from '../parts';
+import { InspectionDialog } from './InspectionDialog';
+import { InspectionStart } from './InspectionStart';
 import { ItemDialog } from './ItemDialog';
 import { matchesCode, ScanDialog, scannedCode } from './ScanDialog';
 
@@ -22,14 +24,23 @@ export function ItemsPage() {
   const { data: categories = [] } = useCategories();
   const { data: departments = [] } = useDepartments();
   const { data: types = [] } = useTypes();
-  const [q, setQ] = useState('');
+  // The filters stay when the user opens an item and comes back.
+  const [filters, setFilters] = useStoredFilters('equipment.items', { q: '', categoryKey: null as string | null, typeKey: null as string | null, departmentId: null as string | null, status: null as string | null, due: null as string | null });
+  const { q, categoryKey, typeKey, departmentId, status, due } = filters;
+  const setQ = (value: string) => setFilters({ q: value });
+  const setCategoryKey = (value: string | null) => setFilters({ categoryKey: value });
+  const setTypeKey = (value: string | null) => setFilters({ typeKey: value });
+  const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
+  const setStatus = (value: string | null) => setFilters({ status: value });
+  const setDue = (value: string | null) => setFilters({ due: value });
   const [debounced] = useDebouncedValue(q, 250);
-  const [categoryKey, setCategoryKey] = useState<string | null>(null);
-  const [typeKey, setTypeKey] = useState<string | null>(null);
-  const [departmentId, setDepartmentId] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [due, setDue] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const access = useItemAccess();
+  // Inspection started from a row: first the choice of the inspection, then the recording dialog.
+  const [starting, setStarting] = useState<Item | null>(null);
+  const [carryOut, setCarryOut] = useState<{ item: Item; key: string } | null>(null);
+  // A code typed or scanned into the search field (hand scanner: code, then Enter) that finds nothing sounds the failure tone.
+  const [entered, setEntered] = useState<string | null>(null);
   const { soon, today, days } = useDueSoon();
   const { data = [], isLoading } = useItems({
     q: debounced.trim() || undefined,
@@ -40,6 +51,11 @@ export function ItemsPage() {
     dueBefore: due === 'overdue' ? today : due === 'soon' ? soon : undefined,
   });
   const [scanning, setScanning] = useState(false);
+  useEffect(() => {
+    if (entered === null || isLoading || debounced !== entered) return;
+    if (entered.trim() && data.length === 0) signalScan(false);
+    setEntered(null);
+  }, [entered, debounced, isLoading, data]);
   // Searches every item the user may see, not only the filtered table.
   const all = useItems({ includeRetired: 'true' }, scanning);
   const onScan = async (text: string) => {
@@ -64,7 +80,7 @@ export function ItemsPage() {
         }
       />
       <Group align="end">
-        <TextInput label={t('items.search')} leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} w={260} />
+        <TextInput label={t('items.search')} leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') setEntered(q.trim()); }} w={260} />
         <Select label={t('fields.category')} placeholder={t('items.all')} data={treeOptions(categories, (c) => localized(c.name))} value={categoryKey} onChange={setCategoryKey} clearable searchable miw={280} />
         <Select label={t('fields.type')} placeholder={t('items.all')} data={types.map((x) => ({ value: x.key, label: localized(x.name) })).toSorted((a, b) => a.label.localeCompare(b.label, 'de'))} value={typeKey} onChange={setTypeKey} clearable searchable miw={220} />
         <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
@@ -82,9 +98,12 @@ export function ItemsPage() {
           { key: 'place', header: t('fields.place'), render: (i) => place(i) },
           { key: 'status', header: t('fields.status'), render: (i) => <Group gap={4}><ItemStatusBadge status={i.status} blocked={i.blocked} />{i.openDefects > 0 && <StatusBadge tone="error">{t('items.defects', { count: i.openDefects })}</StatusBadge>}</Group> },
           { key: 'next', header: t('items.nextInspection'), render: (i) => <DueDate dueOn={i.nextDue} notRecorded={i.dues.some((d) => d.notRecorded)} /> },
+          { key: 'inspect', header: '', render: (i) => (access.canInspect(i) && i.status !== 'retired' ? <Button size="compact-xs" variant="default" onClick={(e) => { e.stopPropagation(); setStarting(i); }}>{t('inspection.inspectShort')}</Button> : null) },
         ]}
       />
       {creating && <ItemDialog onClose={() => setCreating(false)} />}
+      {starting && <InspectionStart item={starting} onChoose={(key) => { setCarryOut({ item: starting, key }); setStarting(null); }} onClose={() => setStarting(null)} />}
+      {carryOut && <InspectionDialog item={carryOut.item} inspectionKey={carryOut.key} onClose={() => setCarryOut(null)} />}
       {scanning && <ScanDialog onScan={onScan} onClose={() => setScanning(false)} />}
     </Stack>
   );

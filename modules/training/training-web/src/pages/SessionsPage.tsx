@@ -4,7 +4,7 @@ import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Session, SessionCategory, SessionCopyResult } from '@forga/training-contracts';
-import { apiUrl, can, formatDateTime, formatTime, fromLocalInput, send, useSession as useLogin, useTranslation } from '@forga/web-sdk';
+import { apiUrl, can, formatDateTime, formatTime, fromLocalInput, send, useSession as useLogin, useStoredFilters, useTranslation } from '@forga/web-sdk';
 import { DataTable, notifySuccess, PageHeader, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, PLAN, useDepartments, useSessions, useTypeName, useTypes } from '../api';
 import { SessionStatusBadge } from '../parts';
@@ -119,9 +119,12 @@ export function SessionsPage() {
   const { data: departments = [] } = useDepartments();
   const { data: types = [] } = useTypes();
   const [month, setMonth] = useState(() => new Date());
-  const [departmentId, setDepartmentId] = useState<string | null>(null);
-  const [type, setType] = useState<string | null>(null);
-  const [category, setCategory] = useState<SessionCategory | null>(null);
+  // Department, type and category stay when the user opens a session and comes back.
+  const [filters, setFilters] = useStoredFilters('training.sessions', { departmentId: null as string | null, type: null as string | null, category: null as SessionCategory | null });
+  const { departmentId, type, category } = filters;
+  const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
+  const setType = (value: string | null) => setFilters({ type: value });
+  const setCategory = (value: SessionCategory | null) => setFilters({ category: value });
   const [planning, setPlanning] = useState(false);
   const [copying, setCopying] = useState(false);
   const [view, setView] = useState<'list' | 'calendar' | 'week'>(() => {

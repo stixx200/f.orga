@@ -91,6 +91,7 @@ export function DataTable<T>({
   exportName,
   exportable = true,
   scroll = false,
+  countNote,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -106,6 +107,8 @@ export function DataTable<T>({
   exportable?: boolean;
   /** The row list scrolls inside the table and the header stays put. */
   scroll?: boolean;
+  /** Added to the row count above the table, e.g. "3 hidden because …". */
+  countNote?: ReactNode;
 }) {
   const { t } = useTranslation('common');
   const table = useRef<HTMLTableElement>(null);
@@ -120,7 +123,7 @@ export function DataTable<T>({
   if (!rows.length) {
     return (
       <>
-      <Text size="sm" c="dimmed" mb={4}>{t('table.count', { count: 0 })}</Text>
+      <Text size="sm" c="dimmed" mb={4}>{t('table.count', { count: 0 })}{countNote && <> · {countNote}</>}</Text>
       <div className={`${classes.tableWrap} ${scroll ? classes.tableScroll : ''}`}>
         {typeof empty === 'string' ? <Text size="sm" c="dimmed" p="md">{empty}</Text> : (empty ?? <EmptyState title={t('table.empty')} />)}
       </div>
@@ -129,7 +132,7 @@ export function DataTable<T>({
   }
   return (
     <>
-    <Text size="sm" c="dimmed" mb={4}>{t('table.count', { count: rows.length })}</Text>
+    <Text size="sm" c="dimmed" mb={4}>{t('table.count', { count: rows.length })}{countNote && <> · {countNote}</>}</Text>
     <div className={`${classes.tableWrap} ${scroll ? classes.tableScroll : ''}`}>
       <table ref={table} className={`${classes.table} ${classes.stack}`}>
         {caption && <caption className="visually-hidden">{caption}</caption>}

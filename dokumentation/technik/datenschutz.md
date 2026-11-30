@@ -32,7 +32,7 @@ Die Verwaltung des Datenschutzes ist das Modul **Datenschutz** (`privacy`, `modu
 
 Die Anmeldung bleibt wie bisher (Passwort oder Konto der Gemeinde über OIDC). Einen zweiten Faktor fragt f.orga erst ab, wenn jemand sensible Daten oder die Verwaltung öffnet; danach gilt die Bestätigung **30 Minuten für diese Sitzung**. Wer nie sensible Daten öffnet (die meisten Mitglieder, Mein Bereich), braucht keinen zweiten Faktor. Die 30 Minuten sind fest (`STEP_UP_MINUTES`).
 
-Unter **Einstellungen → Sicherheit → Anmeldung** schaltet `security.mfaEnabled` den zweiten Faktor für die ganze Feuerwehr aus (Standard: an). Ausgeschaltet reichen Passwort oder Konto der Gemeinde: Rechte mit `stepUp` und Endpunkte mit `@StepUp()` wirken ohne Bestätigung, `GET /api/core/step-up` antwortet `204`, die Sitzung meldet `mfa.enabled: false` und leere `stepUpPermissions`, in der Benutzerliste ist `mfaNeeded` falsch. Eingerichtete Faktoren bleiben gespeichert und gelten wieder, sobald der Schalter an ist. Ohne `FORGA_SECRET_KEY` sind die Bereiche mit Step-up nur gesperrt, solange der zweite Faktor verlangt wird.
+Unter **Einstellungen → Sicherheit → Anmeldung** schaltet `security.mfaEnabled` den zweiten Faktor für die ganze Feuerwehr ein (Standard: aus). Ausgeschaltet reichen Passwort oder Konto der Gemeinde: Rechte mit `stepUp` und Endpunkte mit `@StepUp()` wirken ohne Bestätigung, `GET /api/core/step-up` antwortet `204`, die Sitzung meldet `mfa.enabled: false` und leere `stepUpPermissions`, in der Benutzerliste ist `mfaNeeded` falsch. Eingerichtete Faktoren bleiben gespeichert und gelten wieder, sobald der Schalter an ist. Ohne `FORGA_SECRET_KEY` sind die Bereiche mit Step-up nur gesperrt, solange der zweite Faktor verlangt wird.
 
 ### Faktor
 

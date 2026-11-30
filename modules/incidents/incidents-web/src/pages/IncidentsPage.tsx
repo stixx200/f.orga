@@ -1,8 +1,8 @@
 import { Button, Chip, Group, Select, Stack, Text, TextInput } from '@mantine/core';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import type { Incident, ReportStatus } from '@forga/incidents-contracts';
-import { can, formatDateTime, useSession, useTranslation } from '@forga/web-sdk';
+import { can, formatDateTime, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
 import { DataTable, matchesSearch, Notice, PageHeader } from '@forga/web-ui';
 import { type IncidentFilter, READ, RELEASE, useDepartments, useIncidents, useNames, WRITE } from '../api';
 import { CreateIncidentDialog } from './CreateIncidentDialog';
@@ -23,11 +23,19 @@ export function IncidentsPage() {
   const session = useSession().data;
   const names = useNames();
   const [params] = useSearchParams();
-  const [view, setView] = useState<View>(() => (VIEWS.includes(params.get('view') as View) ? (params.get('view') as View) : 'all'));
   const [thisYear] = useState(() => String(new Date().getFullYear()));
-  const [year, setYear] = useState(() => params.get('year') ?? thisYear);
-  const [departmentId, setDepartmentId] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
+  // The filters stay when the user opens a report and comes back; `?view=` and `?year=` (links from elsewhere) win.
+  const [filters, setFilters] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' });
+  useEffect(() => {
+    const linked = params.get('view');
+    const linkedYear = params.get('year');
+    if (VIEWS.includes(linked as View) || linkedYear) setFilters({ ...(VIEWS.includes(linked as View) ? { view: linked as View } : {}), ...(linkedYear ? { year: linkedYear } : {}) });
+  }, [params, setFilters]);
+  const { view, year, departmentId, query } = filters;
+  const setView = (value: View) => setFilters({ view: value });
+  const setYear = (value: string) => setFilters({ year: value });
+  const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
+  const setQuery = (value: string) => setFilters({ query: value });
   const [creating, setCreating] = useState(false);
   const filter: IncidentFilter = {
     from: `${year}-01-01`,

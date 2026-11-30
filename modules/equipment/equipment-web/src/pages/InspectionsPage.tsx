@@ -1,11 +1,10 @@
-import { Button, Group, Stack, Select, Text } from '@mantine/core';
+import { Button, Group, Stack, Select, Switch, Text } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
-import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Due, Item } from '@forga/equipment-contracts';
-import { apiUrl, formatDate, useLocalized, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader } from '@forga/web-ui';
-import { useDepartments, useDueSoon, useItemAccess, useItems, usePlace } from '../api';
+import { apiUrl, formatDate, useLocalized, useStoredFilters, useTranslation } from '@forga/web-sdk';
+import { DataTable, PageHeader, Panel } from '@forga/web-ui';
+import { useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePlace } from '../api';
 import { DueDate } from '../parts';
 
 type Row = { item: Item; due: Due };
@@ -18,13 +17,28 @@ export function InspectionsPage() {
   const localized = useLocalized();
   const navigate = useNavigate();
   const place = usePlace();
+  const categoryName = useCategoryName();
   const access = useItemAccess();
   const { soon } = useDueSoon();
   const { data: departments = [] } = useDepartments();
-  const [departmentId, setDepartmentId] = useState<string | null>(null);
-  const [until, setUntil] = useState<string | null>(soon);
+  // The filters stay when the user opens an item and comes back; `until` is `'default'` until the date was changed.
+  const [filters, setFilters] = useStoredFilters('equipment.due', { departmentId: null as string | null, until: 'default' as string | null, grouped: true });
+  const { departmentId, grouped } = filters;
+  const until = filters.until === 'default' ? soon : filters.until;
   const { data: items = [], isLoading } = useItems({ departmentId: departmentId ?? undefined });
   const rows: Row[] = items.flatMap((item) => item.dues.filter((d) => d.dueOn && (!until || d.dueOn <= until)).map((due) => ({ item, due }))).toSorted((a, b) => String(a.due.dueOn).localeCompare(String(b.due.dueOn)));
+  // Rows grouped by the category of the item, the groups in alphabetical order, the rows in each by due date.
+  const byCategory = new Map<string, Row[]>();
+  for (const row of rows) byCategory.set(row.item.categoryKey, [...(byCategory.get(row.item.categoryKey) ?? []), row]);
+  const groups = [...byCategory].map(([key, list]) => ({ key, name: categoryName(key), rows: list })).toSorted((a, b) => a.name.localeCompare(b.name, i18n.language));
+  const columns = (withCategory: boolean) => [
+    { key: 'due', header: t('inspection.due'), render: (r: Row) => <DueDate dueOn={r.due.dueOn} /> },
+    { key: 'type', header: t('inspection.type'), render: (r: Row) => localized(r.due.name) },
+    { key: 'item', header: t('fields.name'), render: (r: Row) => <Text size="sm" fw={700} c="brand" style={{ cursor: 'pointer' }} onClick={() => navigate(`/equipment/items/${r.item.id}?tab=inspections`)}>{label(r.item)}</Text> },
+    ...(withCategory ? [{ key: 'category', header: t('fields.category'), render: (r: Row) => categoryName(r.item.categoryKey) }] : []),
+    { key: 'place', header: t('fields.place'), render: (r: Row) => place(r.item) },
+    { key: 'last', header: t('inspection.last'), render: (r: Row) => formatDate(r.due.lastDate, i18n.language) },
+  ];
 
   return (
     <Stack gap="lg">
@@ -40,23 +54,26 @@ export function InspectionsPage() {
         }
       />
       <Group align="end">
-        <DateInput label={t('duePage.until')} value={until} onChange={setUntil} valueFormat="DD.MM.YYYY" clearable />
-        <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
+        <DateInput label={t('duePage.until')} value={until} onChange={(value) => setFilters({ until: value })} valueFormat="DD.MM.YYYY" clearable />
+        <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={(value) => setFilters({ departmentId: value })} clearable />
+        <Switch label={t('duePage.group')} checked={grouped} onChange={(e) => setFilters({ grouped: e.currentTarget.checked })} mb={8} />
       </Group>
-      <DataTable<Row>
-        scroll
-        rows={rows}
-        rowKey={(r) => `${r.item.id}:${r.due.key}`}
-        onRowClick={(r) => navigate(`/equipment/items/${r.item.id}?tab=inspections`)}
-        empty={isLoading ? t('loading') : t('duePage.empty')}
-        columns={[
-          { key: 'due', header: t('inspection.due'), render: (r) => <DueDate dueOn={r.due.dueOn} /> },
-          { key: 'type', header: t('inspection.type'), render: (r) => localized(r.due.name) },
-          { key: 'item', header: t('fields.name'), render: (r) => <Text size="sm" fw={700} c="brand" style={{ cursor: 'pointer' }} onClick={() => navigate(`/equipment/items/${r.item.id}?tab=inspections`)}>{label(r.item)}</Text> },
-          { key: 'place', header: t('fields.place'), render: (r) => place(r.item) },
-          { key: 'last', header: t('inspection.last'), render: (r) => formatDate(r.due.lastDate, i18n.language) },
-        ]}
-      />
+      {grouped && rows.length > 0 ? (
+        groups.map((group) => (
+          <Panel key={group.key} title={group.name}>
+            <DataTable<Row> rows={group.rows} rowKey={(r) => `${r.item.id}:${r.due.key}`} onRowClick={(r) => navigate(`/equipment/items/${r.item.id}?tab=inspections`)} columns={columns(false)} />
+          </Panel>
+        ))
+      ) : (
+        <DataTable<Row>
+          scroll
+          rows={rows}
+          rowKey={(r) => `${r.item.id}:${r.due.key}`}
+          onRowClick={(r) => navigate(`/equipment/items/${r.item.id}?tab=inspections`)}
+          empty={isLoading ? t('loading') : t('duePage.empty')}
+          columns={columns(true)}
+        />
+      )}
     </Stack>
   );
 }

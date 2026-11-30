@@ -10,6 +10,7 @@ import { keys, READ, useCategoryName, useDefects, useDepartments, useInspections
 import { RecordedFormText, RoutineDocumentButton } from '../forms';
 import { AttachmentsDialog, DefectPhotoInput, DueDate, ItemPhoto, ItemStatusBadge, uploadDefectPhoto, useDefectText } from '../parts';
 import { InspectionDialog } from './InspectionDialog';
+import { InspectionStart } from './InspectionStart';
 import { ItemDialog } from './ItemDialog';
 
 const TABS = ['data', 'inspections', 'defects', 'incidents', 'history'] as const;
@@ -286,6 +287,8 @@ export function ItemPage() {
   const { data: departments = [] } = useDepartments();
   const { data: item, isLoading } = useItem(id);
   const [dialog, setDialog] = useState<'edit' | 'inspect' | 'defect' | 'retire' | null>(() => (params.get('report') === 'defect' ? 'defect' : null));
+  // The inspection chosen in the start dialog, opened for recording.
+  const [carryOut, setCarryOut] = useState<string | null>(null);
   const status = useAction((next: string) => send('PUT', `equipment/items/${id}/status`, { status: next }), { invalidate: [keys.all] });
   const tab = TABS.find((x) => x === params.get('tab')) ?? 'data';
   if (!item) return isLoading ? <Loader m="xl" /> : <EmptyState title={t('item.notFound')} />;
@@ -326,7 +329,7 @@ export function ItemPage() {
           !retired && (
             <Group gap="sm">
               {canReport && <Button variant="default" onClick={() => setDialog('defect')}>{t('defect.report')}</Button>}
-              {canInspect && item.inspections.length > 0 && <Button onClick={() => setDialog('inspect')}>{t('inspection.inspect')}</Button>}
+              {canInspect && <Button onClick={() => setDialog('inspect')}>{t('inspection.start')}</Button>}
               {canWrite && <Button variant="default" onClick={() => setDialog('edit')}>{t('item.edit')}</Button>}
               {canWrite && (
                 <Menu position="bottom-end">
@@ -394,7 +397,8 @@ export function ItemPage() {
         <Notice kind="info">{t('item.reportOnly')}</Notice>
       )}
       {dialog === 'edit' && <ItemDialog item={item} onClose={() => setDialog(null)} />}
-      {dialog === 'inspect' && <InspectionDialog item={item} onClose={() => setDialog(null)} />}
+      {dialog === 'inspect' && <InspectionStart item={item} onChoose={(key) => { setDialog(null); setCarryOut(key); }} onClose={() => setDialog(null)} />}
+      {carryOut && <InspectionDialog item={item} inspectionKey={carryOut} onClose={() => setCarryOut(null)} />}
       {dialog === 'defect' && canReport && <DefectDialog item={item} onClose={() => setDialog(null)} />}
       {dialog === 'retire' && <RetireDialog item={item} onClose={() => setDialog(null)} />}
     </Stack>
