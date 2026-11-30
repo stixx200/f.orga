@@ -1,23 +1,25 @@
 import { Button, Chip, Group, Stack, Text, TextInput } from '@mantine/core';
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
 import type { Vehicle } from '@forga/masterdata-contracts';
 import { can, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
 import { DataTable, matchesSearch, PageHeader, StatusBadge } from '@forga/web-ui';
 import { MANAGE, useCatalog, useDepartments, useStations, useVehicles } from '../api';
 import { VehicleDialog } from './dialogs';
 
-/** All vehicles of the brigade; editing opens the vehicle dialog of the organization. */
+/** All vehicles of the brigade; a click opens the vehicle page, creating a vehicle opens a small dialog first. */
 export function VehiclesPage() {
   const { t } = useTranslation('masterdata');
   const localized = useLocalized();
   const session = useSession().data;
+  const navigate = useNavigate();
   const { data: vehicles = [], isLoading } = useVehicles();
   const { data: departments = [] } = useDepartments();
   const { data: stations = [] } = useStations();
   const { data: types = [] } = useCatalog('vehicle-type');
   const [query, setQuery] = useState('');
   const [view, setView] = useState<'in-service' | 'all'>('in-service');
-  const [editing, setEditing] = useState<{ vehicle?: Vehicle } | null>(null);
+  const [creating, setCreating] = useState(false);
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return vehicles
@@ -36,7 +38,7 @@ export function VehiclesPage() {
       <PageHeader
         breadcrumbs={[{ label: t('module') }, { label: t('vehicles.title') }]}
         title={t('vehicles.title')}
-        actions={firstWritable && <Button onClick={() => setEditing({})}>{t('vehicles.create')}</Button>}
+        actions={firstWritable && <Button onClick={() => setCreating(true)}>{t('vehicles.create')}</Button>}
       />
       <Group align="end">
         <TextInput type="search" label={t('persons.search')} placeholder={t('vehicles.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} style={{ flex: 1 }} />
@@ -52,7 +54,7 @@ export function VehiclesPage() {
         rowKey={(v) => v.id}
         empty={isLoading ? t('loading') : t('organization.noVehicles')}
         highlight={(v) => v.status !== 'in-service'}
-        onRowClick={(v) => (can(session, MANAGE, v.departmentId) ? setEditing({ vehicle: v }) : undefined)}
+        onRowClick={(v) => navigate(`/masterdata/vehicles/${v.id}`)}
         columns={[
           { key: 'designation', header: t('vehicle.designation'), render: (v) => <Text fw={700} size="sm" c="brand">{v.designation}</Text> },
           { key: 'radio', header: t('vehicle.radioCallSign'), render: (v) => v.radioCallSign },
@@ -65,7 +67,7 @@ export function VehiclesPage() {
           { key: 'status', header: t('vehicle.status'), render: (v) => <StatusBadge tone={v.status === 'in-service' ? 'done' : 'warning'}>{t(`vehicleStatus.${v.status}`)}</StatusBadge> },
         ]}
       />
-      {editing && firstWritable && <VehicleDialog vehicle={editing.vehicle} departmentId={editing.vehicle?.departmentId ?? firstWritable.id} onClose={() => setEditing(null)} />}
+      {creating && firstWritable && <VehicleDialog departmentId={firstWritable.id} onClose={() => setCreating(false)} onCreated={(v) => navigate(`/masterdata/vehicles/${v.id}`)} />}
     </Stack>
   );
 }

@@ -62,7 +62,8 @@ describe('equipment', () => {
     expect(((await get('/equipment/types').expect(200)).body as { key: string; inspectionKeys: string[] }[]).find((t) => t.key === 'hydraulic-rescue')).toMatchObject({ inspectionKeys: ['annual', 'rescue-load'] });
     // Suction hose, hydraulic rescue tool, lifting bag, chainsaw and portable pump.
     expect(catalog.find((x) => x.key === 'annual')?.inUse).toBe(5);
-    expect(((await get('/equipment/categories')).body as { key: string }[]).some((c) => c.key === 'vehicles')).toBe(false);
+    // The vehicles of the master data (created above) brought their category and types with them.
+    expect(((await get('/equipment/categories')).body as { key: string }[]).some((c) => c.key === 'vehicles')).toBe(true);
     // Hoses are single items by default.
     expect(((await get('/equipment/categories')).body as { key: string; tracking: string }[]).find((c) => c.key === 'hoses')?.tracking).toBe('item');
   });

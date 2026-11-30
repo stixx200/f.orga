@@ -15,12 +15,14 @@ import { ItemsController } from './items/items.controller.js';
 import { equipmentGroupKey } from './items/item-group.js';
 import { INSPECTOR_QUALIFICATIONS, ItemsService, READ } from './items/items.service.js';
 import { EquipmentLists } from './lists/equipment.lists.js';
+import { VehicleMirror, VEHICLE_DOCUMENTS } from './vehicles/vehicle-mirror.service.js';
+import { VehiclesController } from './vehicles/vehicles.controller.js';
 
 /** Global, so other modules can inject `EQUIPMENT_USAGE` (consumables of an incident report). */
 @Global()
 @Module({
-  controllers: [CatalogController, ItemsController],
-  providers: [ItemsService, EquipmentLists, EquipmentData, EquipmentRetention, InventoryImport, EquipmentLookups, { provide: EQUIPMENT_USAGE, useExisting: ItemsService }],
+  controllers: [CatalogController, ItemsController, VehiclesController],
+  providers: [ItemsService, VehicleMirror, EquipmentLists, EquipmentData, EquipmentRetention, InventoryImport, EquipmentLookups, { provide: EQUIPMENT_USAGE, useExisting: ItemsService }],
   exports: [EQUIPMENT_USAGE],
 })
 export class EquipmentModule implements OnModuleInit {
@@ -39,6 +41,7 @@ export class EquipmentModule implements OnModuleInit {
     private readonly lookups: EquipmentLookups,
     private readonly attachments: Attachments,
     private readonly items: ItemsService,
+    private readonly vehicleMirror: VehicleMirror,
     @Inject(ORGANIZATION_REFERENCES) private readonly references: OrganizationReferences,
     @Inject(CATALOG_REFERENCES) private readonly catalogReferences: CatalogReferences,
     private readonly auditReferences: AuditReferenceRegistry,
@@ -122,6 +125,19 @@ export class EquipmentModule implements OnModuleInit {
     };
     this.attachments.register('equipment.item', { ...shared, max: 1, imagesOnly: true });
     this.attachments.register('equipment.item-document', shared);
+    // Documents of a vehicle (registration papers, HU reports, insurance) belong to the one item of the vehicle: no
+    // `locate`, so vehicles with the same designation ("Anhänger") never share files.
+    const ownItem = {
+      read: async (user: AuthenticatedUser, id: string) => {
+        const item = await itemOf(id);
+        return Boolean(item) && user.can(READ, item!.departmentId);
+      },
+      write: async (user: AuthenticatedUser, id: string) => {
+        const item = await itemOf(id);
+        return Boolean(item) && this.items.may(user, 'write', item!, await breathing(item!.categoryKey));
+      },
+    };
+    this.attachments.register(VEHICLE_DOCUMENTS, ownItem);
     this.historyAccess.registerPermission('equipment.equipment_type', 'equipment.settings.manage');
     this.historyAccess.registerPermission('equipment.inspection_type', 'equipment.settings.manage');
     // Document of an inspection type of the catalog (test routine, PDF): read like the inspections, written in the settings.
@@ -130,10 +146,14 @@ export class EquipmentModule implements OnModuleInit {
       write: async (user) => user.can('equipment.settings.manage'),
       max: 1,
     });
-    // Departments, stations and vehicles with equipment cannot be deleted.
-    this.references.register('equipment', (kind, id) => {
-      const where = kind === 'department' ? { departmentId: id } : kind === 'station' ? { stationId: id } : { $or: [{ vehicleId: id }, { forVehicleId: id }] };
-      return this.em.fork().count(EquipmentItemEntity, { ...where, status: { $ne: 'retired' } });
+    // Departments, stations and vehicles with equipment cannot be deleted. A vehicle is blocked by equipment loaded on it
+    // and by its own item once the item has inspections, defects, usages or documents; an empty item does not block, the
+    // mirror removes it after the deletion.
+    this.references.register('equipment', async (kind, id) => {
+      if (kind === 'vehicle') {
+        return (await this.em.fork().count(EquipmentItemEntity, { vehicleId: id, status: { $ne: 'retired' } })) + (await this.vehicleMirror.blockingReferences(id));
+      }
+      return this.em.fork().count(EquipmentItemEntity, { ...(kind === 'department' ? { departmentId: id } : { stationId: id }), status: { $ne: 'retired' } });
     });
   }
 }
