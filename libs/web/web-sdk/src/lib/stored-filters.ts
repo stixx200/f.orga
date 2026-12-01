@@ -30,7 +30,7 @@ export function useStoredFilters<T extends Record<string, unknown>>(key: string,
   const patch = useCallback((change: Partial<T> | ((current: T) => Partial<T>)) => setState((current) => ({ ...current, ...(typeof change === 'function' ? change(current) : change) })), []);
   const reset = useCallback(() => setState(initial.current), []);
   // Whether the filters differ from the defaults, so the page can offer to reset them.
-  const changed = JSON.stringify(state) !== JSON.stringify(initial.current);
+  const changed = JSON.stringify(state) !== JSON.stringify(defaults);
   return [state, patch, reset, changed];
 }
 

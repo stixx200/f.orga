@@ -1,7 +1,7 @@
 import { Button, Group, Select, Stack, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { IconScan, IconSearch } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Item } from '@forga/equipment-contracts';
 import { can, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
@@ -40,7 +40,7 @@ export function ItemsPage() {
   const [starting, setStarting] = useState<Item | null>(null);
   const [carryOut, setCarryOut] = useState<{ item: Item; key: string } | null>(null);
   // A code typed or scanned into the search field (hand scanner: code, then Enter) that finds nothing sounds the failure tone.
-  const [entered, setEntered] = useState<string | null>(null);
+  const entered = useRef<string | null>(null);
   const { soon, today, days } = useDueSoon();
   const { data = [], isLoading, isFetching } = useItems({
     q: debounced.trim() || undefined,
@@ -52,10 +52,11 @@ export function ItemsPage() {
   });
   const [scanning, setScanning] = useState(false);
   useEffect(() => {
-    if (entered === null || isFetching || debounced.trim() !== entered) return;
-    if (entered.trim() && data.length === 0) signalScan(false);
-    setEntered(null);
-  }, [entered, debounced, isFetching, data]);
+    const wanted = entered.current;
+    if (wanted === null || isFetching || debounced.trim() !== wanted) return;
+    entered.current = null;
+    if (wanted && data.length === 0) signalScan(false);
+  }, [debounced, isFetching, data]);
   // Searches every item the user may see, not only the filtered table.
   const all = useItems({ includeRetired: 'true' }, scanning);
   const onScan = async (text: string) => {
@@ -80,7 +81,7 @@ export function ItemsPage() {
         }
       />
       <Group align="end">
-        <TextInput label={t('items.search')} leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') setEntered(q.trim()); }} w={260} />
+        <TextInput label={t('items.search')} leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') entered.current = q.trim(); }} w={260} />
         <Select label={t('fields.category')} placeholder={t('items.all')} data={treeOptions(categories, (c) => localized(c.name))} value={categoryKey} onChange={setCategoryKey} clearable searchable miw={280} />
         <Select label={t('fields.type')} placeholder={t('items.all')} data={types.map((x) => ({ value: x.key, label: localized(x.name) })).toSorted((a, b) => a.label.localeCompare(b.label, 'de'))} value={typeKey} onChange={setTypeKey} clearable searchable miw={220} />
         <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
