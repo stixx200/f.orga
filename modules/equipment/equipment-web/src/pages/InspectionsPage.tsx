@@ -1,9 +1,10 @@
 import { Button, Group, Stack, Select, Switch, Text } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { Link, useNavigate } from 'react-router';
+import { useEffect } from 'react';
 import type { Due, Item } from '@forga/equipment-contracts';
-import { apiUrl, formatDate, useLocalized, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, Panel } from '@forga/web-ui';
+import { apiUrl, formatDate, localDate, useLocalized, useStoredFilters, useTranslation } from '@forga/web-sdk';
+import { DataTable, PageHeader, Panel, ResetFilters } from '@forga/web-ui';
 import { useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePlace } from '../api';
 import { DueDate } from '../parts';
 
@@ -22,9 +23,14 @@ export function InspectionsPage() {
   const { soon } = useDueSoon();
   const { data: departments = [] } = useDepartments();
   // The filters stay when the user opens an item and comes back; `until` is `'default'` until the date was changed.
-  const [filters, setFilters] = useStoredFilters('equipment.due', { departmentId: null as string | null, until: 'default' as string | null, grouped: true });
+  // A date chosen on an earlier day starts over with the default (the days of the period move on).
+  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('equipment.due', { departmentId: null as string | null, until: 'default' as string | null, untilChosenOn: null as string | null, grouped: true });
   const { departmentId, grouped } = filters;
   const until = filters.until === 'default' ? soon : filters.until;
+  const today = localDate();
+  useEffect(() => {
+    if (filters.untilChosenOn && filters.untilChosenOn !== today) setFilters({ until: 'default', untilChosenOn: null });
+  }, [filters.untilChosenOn, today, setFilters]);
   const { data: items = [], isLoading } = useItems({ departmentId: departmentId ?? undefined });
   const rows: Row[] = items.flatMap((item) => item.dues.filter((d) => d.dueOn && (!until || d.dueOn <= until)).map((due) => ({ item, due }))).toSorted((a, b) => String(a.due.dueOn).localeCompare(String(b.due.dueOn)));
   // Rows grouped by the category of the item, the groups in alphabetical order, the rows in each by due date.
@@ -54,9 +60,10 @@ export function InspectionsPage() {
         }
       />
       <Group align="end">
-        <DateInput label={t('duePage.until')} value={until} onChange={(value) => setFilters({ until: value })} valueFormat="DD.MM.YYYY" clearable />
+        <DateInput label={t('duePage.until')} value={until} onChange={(value) => setFilters({ until: value, untilChosenOn: today })} valueFormat="DD.MM.YYYY" clearable />
         <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={(value) => setFilters({ departmentId: value })} clearable />
         <Switch label={t('duePage.group')} checked={grouped} onChange={(e) => setFilters({ grouped: e.currentTarget.checked })} mb={8} />
+        <ResetFilters changed={filtersChanged} onReset={resetFilters} />
       </Group>
       {grouped && rows.length > 0 ? (
         groups.map((group) => (

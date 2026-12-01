@@ -88,6 +88,10 @@ textarea.mantine-Input-input:disabled,
     min-height: 44px;
     padding-block: 8px;
   }
+  /* Menu entries are as easy to hit as buttons. */
+  .mantine-Menu-item {
+    min-height: 44px;
+  }
   /* Many tabs (e.g. on a person file) wrap into several rows instead of scrolling horizontally. */
   .mantine-Tabs-list {
     flex-wrap: wrap;

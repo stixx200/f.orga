@@ -5,7 +5,7 @@ import { type ReactNode, useRef, useState } from 'react';
 import type { Attachment, AttachmentCapabilities, AttachmentSource, ImageCandidate } from '@forga/core-contracts';
 import { api, apiUrl, send, upload, useTranslation } from '@forga/web-sdk';
 import { attachmentsKey } from './Attachments';
-import { ResponsiveDialog } from './Dialogs';
+import { ConfirmDialog, ResponsiveDialog } from './Dialogs';
 import { useAction } from './useAction';
 
 const ACCEPT = 'image/png,image/jpeg,image/webp';
@@ -70,17 +70,17 @@ function SearchDialog({ type, id, q, onClose }: { type: string; id: string; q: s
         }}
       >
         <Group align="flex-end" gap="xs" wrap="nowrap">
-          <TextInput style={{ flex: 1 }} label={t('photo.searchTerm')} value={text} onChange={(e) => setText(e.currentTarget.value)} maxLength={200} />
+          <TextInput style={{ flex: 1 }} label={t('photo.searchTerm')} value={text} onChange={(e) => setText(e.currentTarget.value)} maxLength={200} data-autofocus />
           <Button type="submit" disabled={text.trim().length < 2}>{t('actions.search')}</Button>
         </Group>
       </form>
       <Text size="xs" c="dimmed">{t('photo.searchPrivacy')}</Text>
-      {results.isFetching && <Loader size="sm" />}
+      {results.isFetching && <Loader size="sm" aria-label={t('photo.searching')} role="status" />}
       {results.error && <Text size="sm" c="red">{t('photo.searchFailed')}</Text>}
-      {results.data && results.data.length === 0 && !results.isFetching && <Text size="sm" c="dimmed">{t('photo.noResults')}</Text>}
+      {results.data && results.data.length === 0 && !results.isFetching && <Text size="sm" c="dimmed" role="status">{t('photo.noResults')}</Text>}
       <SimpleGrid cols={{ base: 2, sm: 3, md: 4 }} spacing="sm">
-        {results.data?.map((candidate) => (
-          <UnstyledButton key={candidate.imageUrl} onClick={() => apply.mutate(candidate)} disabled={apply.isPending} aria-label={t('photo.choose', { title: candidate.title ?? '' })}>
+        {results.data?.map((candidate, index) => (
+          <UnstyledButton key={candidate.imageUrl} onClick={() => apply.mutate(candidate)} disabled={apply.isPending} aria-label={t('photo.choose', { title: candidate.title || t('photo.untitled', { n: index + 1, count: results.data.length }) })}>
             <Stack gap={4}>
               <Image src={candidate.thumbnail} alt="" h={120} fit="contain" radius="sm" bg="var(--mantine-color-gray-1)" />
               <Text size="xs" c="dimmed" lineClamp={2}>{[candidate.creator, candidate.license].filter(Boolean).join(' · ')}</Text>
@@ -140,6 +140,7 @@ export function EntityPhoto({
   const { data = [] } = useQuery({ queryKey: key, queryFn: () => api<Attachment[]>(`core/attachments?${query(type, id)}`) });
   const photo = data.find((a) => a.contentType.startsWith('image/'));
   const [dialog, setDialog] = useState<'search' | 'url' | null>(null);
+  const [removing, setRemoving] = useState(false);
   const files = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const add = useAction((file: File) => upload<Attachment>(`core/attachments?${query(type, id)}`, file), { success: t('photo.added'), invalidate: [key] });
@@ -180,7 +181,7 @@ export function EntityPhoto({
                 <Menu.Item leftSection={<IconCamera size={14} />} onClick={() => pick(camera.current)}>{t('photo.camera')}</Menu.Item>
                 <Menu.Item leftSection={<IconLink size={14} />} onClick={() => setDialog('url')}>{t('photo.fromUrl')}</Menu.Item>
                 {capabilities.imageSearch && <Menu.Item leftSection={<IconSearch size={14} />} onClick={() => setDialog('search')}>{t('photo.search')}</Menu.Item>}
-                {photo && <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={() => remove.mutate(photo.id)}>{t('photo.remove')}</Menu.Item>}
+                {photo && <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={() => setRemoving(true)}>{t('photo.remove')}</Menu.Item>}
               </Menu.Dropdown>
             </Menu>
           </Group>
@@ -188,6 +189,19 @@ export function EntityPhoto({
           <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => onFile(e.currentTarget.files?.[0])} />
           {auto.error && <Text size="xs" c="red" ta="center">{t('photo.autoFailed')}</Text>}
         </>
+      )}
+      {photo && (
+        <ConfirmDialog
+          opened={removing}
+          onClose={() => setRemoving(false)}
+          title={t('photo.removeTitle')}
+          description={t('photo.removeConfirm')}
+          confirmLabel={t('photo.remove')}
+          onConfirm={() => {
+            remove.mutate(photo.id);
+            setRemoving(false);
+          }}
+        />
       )}
       {dialog === 'search' && <SearchDialog type={type} id={id} q={searchQuery ?? ''} onClose={() => setDialog(null)} />}
       {dialog === 'url' && <UrlDialog type={type} id={id} onClose={() => setDialog(null)} />}

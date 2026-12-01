@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { PersonSummary } from '@forga/masterdata-contracts';
 import { can, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, matchesSearch, PageHeader, StatusBadge, type Tone } from '@forga/web-ui';
+import { DataTable, matchesSearch, PageHeader, ResetFilters, StatusBadge, type Tone } from '@forga/web-ui';
 import { READ, useCatalog, useCatalogNames, useDepartments, useGroups, useMyGroups, usePersons, WRITE } from '../api';
 import { HonorCertificatesDialog } from './HonorCertificatesDialog';
 
@@ -28,13 +28,16 @@ export function PersonsPage() {
   const navigate = useNavigate();
   const session = useSession().data;
   // `?q=` (e.g. from the global search) searches all departments and statuses except those who left.
-  const [search] = useSearchParams();
+  const [search, setSearchParams] = useSearchParams();
   const initialQuery = search.get('q') ?? '';
   // The filters stay when the user opens a person and comes back; a search from outside (`?q=`) starts a new search.
-  const [filters, setFilters] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false });
+  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false });
   useEffect(() => {
-    if (initialQuery) setFilters({ statuses: STATUSES.filter((s) => s !== 'left'), query: initialQuery, chosenDepartments: [], groupIds: [], qualifications: [], ranks: [], certificates: false });
-  }, [initialQuery, setFilters]);
+    if (!initialQuery) return;
+    setFilters({ statuses: STATUSES.filter((s) => s !== 'left'), query: initialQuery, chosenDepartments: [], groupIds: [], qualifications: [], ranks: [], certificates: false });
+    // Taken over once: coming back later must show the filters as they were left, not search again.
+    setSearchParams({}, { replace: true });
+  }, [initialQuery, setFilters, setSearchParams]);
   const { statuses, query, chosenDepartments, groupIds, qualifications, ranks, certificates } = filters;
   const setStatuses = (value: Status[]) => setFilters({ statuses: value });
   const setQuery = (value: string) => setFilters({ query: value });
@@ -108,6 +111,7 @@ export function PersonsPage() {
           )}
         </Group>
       </Chip.Group>
+      {filtersChanged && <Group justify="flex-end"><ResetFilters changed={filtersChanged} onReset={resetFilters} /></Group>}
       <Group grow align="end">
         <TextInput type="search" label={t('persons.search')} placeholder={t('persons.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <MultiSelect label={t('persons.department')} placeholder={departmentIds.length ? undefined : t('persons.allDepartments')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentIds} onChange={setDepartmentIds} clearable searchable />

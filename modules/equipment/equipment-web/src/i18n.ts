@@ -59,7 +59,7 @@ const de = {
     retiredReason: { 'vehicle-retired': 'Fahrzeug ausgesondert', 'vehicle-deleted': 'Fahrzeug gelöscht' },
   },
   inspection: {
-    start: 'Prüfung durchführen', chooseTitle: 'Prüfung auswählen', chooseHint: 'Wählen Sie die Prüfung für {{item}}. Den Prüfablauf können Sie vorher ausdrucken und bei der Prüfung ausfüllen.', carryOut: 'Durchführen', sheet: 'Prüfablauf (PDF)', noTypes: 'Für diesen Gerätetyp sind keine Prüfungen hinterlegt. Die Prüfarten legen Sie am Gerätetyp in den Einstellungen fest.', points: '{{count}} Prüfpunkte', kindFillable: 'Formular', kindApproval: 'Freigabe', kindDocument: 'PDF-Prüfablauf', inspectShort: 'Prüfen',
+    start: 'Prüfung durchführen', chooseTitle: 'Prüfung auswählen', chooseHint: 'Wählen Sie die Prüfung für {{item}}. Den Prüfablauf können Sie vorher ausdrucken und bei der Prüfung ausfüllen.', carryOut: 'Durchführen', sheet: 'Prüfablauf (PDF)', noTypes: 'Für diesen Gerätetyp sind keine Prüfungen hinterlegt. Die Prüfarten legen Sie am Gerätetyp in den Einstellungen fest.', points: '{{count}} Prüfpunkte', kindFillable: 'Formular', kindApproval: 'Freigabe', kindDocument: 'PDF-Anleitung', inspectShort: 'Prüfen',
     record: 'Prüfung erfassen', saved: 'Prüfung gespeichert', type: 'Prüfart', date: 'Datum', inspector: 'Prüfer', company: 'Externe Firma', checklist: 'Checkliste',
     ok: 'i. O.', notOk: 'n. i. O.', measurements: 'Messwerte', nextDue: 'Nächste Fälligkeit', nextDueHint: 'leer = Datum + Intervall', notes: 'Bemerkung',
     dues: 'Fälligkeiten', none: 'Für dieses Gerät sind keine Prüfarten hinterlegt.', trigger: 'Anlass', last: 'Zuletzt', due: 'Fällig', makeDue: 'Fällig setzen',
@@ -98,7 +98,7 @@ const de = {
   bulk: {
     title: 'Sammelbuchungen', subtitle: 'Viele Geräte einer Art auf einmal buchen: Prüfung, fällig setzen oder Standort', record: 'Zu buchende Prüfung', fillableHint: 'Prüfungen mit ausfüllbarem Formular erfassen Sie einzeln am Gerät.', approve: 'Prüfung bestätigt',
     category: 'Geräteart', categoryPlaceholder: 'Kategorie wählen', chooseCategory: 'Zuerst die Geräteart wählen.', noItems: 'Keine Geräte dieser Art, die Sie buchen dürfen.',
-    dueOnly: 'Nur fällige', onlyWithKind: 'Nur Geräte mit dieser Prüfung werden angezeigt.', hiddenByKind: '{{count}} ausgeblendet, weil sie die Prüfung „{{kind}}“ nicht haben', lacksKind: '{{item}} hat die Prüfung „{{kind}}“ nicht.',
+    dueOnly: 'Nur fällige', onlyWithKind: 'Nur Geräte mit dieser Prüfung werden angezeigt.', hiddenByKind: '{{count}} ausgeblendet, weil sie die Prüfung „{{kind}}“ nicht haben', lacksKind: '{{item}} hat die Prüfung „{{kind}}“ nicht.', deselected: '{{count}} Geräte ohne diese Prüfung wurden abgewählt.',
     washed: 'Beim Scannen fällig setzen ({{trigger}})', washedHint: 'Statt die Prüfung zu buchen wird sie fällig. Beim Scannen sofort, sonst mit „Buchen“.',
     dueOnlyMode: 'Sie dürfen Prüfungen nur fällig setzen, nicht buchen. Es stehen nur Prüfungen nach Gebrauch, Wäsche oder Einsatz zur Wahl.',
     placeTitle: 'Zu buchender Standort', placeOn: 'Standort umbuchen',
@@ -235,7 +235,7 @@ const en: typeof de = {
     retiredReason: { 'vehicle-retired': 'Vehicle retired', 'vehicle-deleted': 'Vehicle deleted' },
   },
   inspection: {
-    start: 'Carry out inspection', chooseTitle: 'Choose inspection', chooseHint: 'Choose the inspection for {{item}}. You can print the procedure beforehand and fill it in during the inspection.', carryOut: 'Carry out', sheet: 'Procedure (PDF)', noTypes: 'No inspections are defined for this equipment type. Set the inspection types on the equipment type in the settings.', points: '{{count}} check points', kindFillable: 'Form', kindApproval: 'Approval', kindDocument: 'PDF routine', inspectShort: 'Inspect',
+    start: 'Carry out inspection', chooseTitle: 'Choose inspection', chooseHint: 'Choose the inspection for {{item}}. You can print the procedure beforehand and fill it in during the inspection.', carryOut: 'Carry out', sheet: 'Procedure (PDF)', noTypes: 'No inspections are defined for this equipment type. Set the inspection types on the equipment type in the settings.', points: '{{count}} check points', kindFillable: 'Form', kindApproval: 'Approval', kindDocument: 'PDF guide', inspectShort: 'Inspect',
     record: 'Record inspection', saved: 'Inspection saved', type: 'Inspection type', date: 'Date', inspector: 'Inspector', company: 'External company', checklist: 'Checklist',
     ok: 'OK', notOk: 'not OK', measurements: 'Measurements', nextDue: 'Next due', nextDueHint: 'empty = date + interval', notes: 'Notes',
     dues: 'Due dates', none: 'No inspection types for this item.', trigger: 'Trigger', last: 'Last', due: 'Due', makeDue: 'Make due',
@@ -274,7 +274,7 @@ const en: typeof de = {
   bulk: {
     title: 'Bulk booking', subtitle: 'Book many items of one kind at once: an inspection, marking due, or a place', record: 'Inspection to record', fillableHint: 'Inspections with a fillable form are recorded per item.', approve: 'Inspection confirmed',
     category: 'Kind of equipment', categoryPlaceholder: 'Choose a category', chooseCategory: 'Choose the kind of equipment first.', noItems: 'No items of this kind that you may book.',
-    dueOnly: 'Due only', onlyWithKind: 'Only items with this inspection are shown.', hiddenByKind: '{{count}} hidden because they do not have the inspection "{{kind}}"', lacksKind: '{{item}} does not have the inspection "{{kind}}".',
+    dueOnly: 'Due only', onlyWithKind: 'Only items with this inspection are shown.', hiddenByKind: '{{count}} hidden because they do not have the inspection "{{kind}}"', lacksKind: '{{item}} does not have the inspection "{{kind}}".', deselected: '{{count}} items without this inspection were deselected.',
     washed: 'Make due when scanned ({{trigger}})', washedHint: 'Instead of recording the inspection it becomes due. Immediately when scanning, otherwise with “Book”.',
     dueOnlyMode: 'You may only mark inspections due, not record them. Only inspections after use, washing or an incident are offered.',
     placeTitle: 'Place to book', placeOn: 'Rebook the place',

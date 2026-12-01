@@ -40,7 +40,7 @@ export function InspectionStart({ item, onChoose, onClose }: { item: Item; onCho
                 </Stack>
                 <Group gap="xs" wrap="wrap">
                   <RoutineDocumentButton inspectionKey={type.key} />
-                  <Button size="compact-sm" variant="default" component="a" target="_blank" href={apiUrl('core/lists/equipment.inspection-sheet/export/pdf', { itemId: item.id, inspectionKey: type.key, lang: i18n.language })}>
+                  <Button size="compact-sm" variant="default" component="a" target="_blank" rel="noopener" href={apiUrl('core/lists/equipment.inspection-sheet/export/pdf', { itemId: item.id, inspectionKey: type.key, lang: i18n.language })}>
                     {t('inspection.sheet')}
                   </Button>
                   <Button size="compact-sm" onClick={() => onChoose(type.key)}>{t('inspection.carryOut')}</Button>

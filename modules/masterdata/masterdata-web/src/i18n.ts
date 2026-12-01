@@ -757,7 +757,7 @@ const texts: Translations = {
     },
     vehiclePage: {
       tabs: { master: 'Stammdaten', history: 'Historie' }, notFound: 'Fahrzeug nicht gefunden.', historyVehicle: 'Stammdaten des Fahrzeugs',
-      retire: 'Aussondern', retired: 'Das Fahrzeug ist ausgesondert. Es erscheint nicht mehr in Auswahllisten; seine Prüfungen, Mängel und Dokumente bleiben erhalten.',
+      retire: 'Aussondern', retireTitle: 'Fahrzeug aussondern?', retireConfirm: '{{name}} wird ausgesondert und sofort gespeichert, zusammen mit den Änderungen im Formular. Prüfungen, Mängel und Dokumente bleiben erhalten.', retired: 'Das Fahrzeug ist ausgesondert. Es erscheint nicht mehr in Auswahllisten; seine Prüfungen, Mängel und Dokumente bleiben erhalten.',
       readOnly: 'Sie dürfen dieses Fahrzeug ansehen, aber nicht ändern.', unsaved: 'Ungespeicherte Änderungen', allSaved: 'Alles gespeichert',
     },
     vehicleStatus: { 'in-service': 'in Dienst', 'out-of-service': 'außer Dienst', retired: 'ausgesondert' },
@@ -1525,7 +1525,7 @@ const texts: Translations = {
     },
     vehiclePage: {
       tabs: { master: 'Master data', history: 'History' }, notFound: 'Vehicle not found.', historyVehicle: 'Master data of the vehicle',
-      retire: 'Retire', retired: 'The vehicle is retired. It no longer appears in selections; its inspections, defects and documents are kept.',
+      retire: 'Retire', retireTitle: 'Retire vehicle?', retireConfirm: '{{name}} is retired and saved right away, together with the changes in the form. Inspections, defects and documents are kept.', retired: 'The vehicle is retired. It no longer appears in selections; its inspections, defects and documents are kept.',
       readOnly: 'You may view this vehicle but not change it.', unsaved: 'Unsaved changes', allSaved: 'All saved',
     },
     vehicleStatus: { 'in-service': 'in service', 'out-of-service': 'out of service', retired: 'retired' },

@@ -95,6 +95,10 @@ export const common = {
       by: '{{size}} · {{by}}',
     },
     photo: {
+      removeTitle: 'Foto entfernen?',
+      removeConfirm: 'Das Foto wird gelöscht. Das lässt sich nicht rückgängig machen.',
+      untitled: 'Treffer {{n}} von {{count}}',
+      searching: 'Suche läuft …',
       none: 'Kein Bild.',
       add: 'Bild hinzufügen',
       replace: 'Bild ersetzen',
@@ -401,6 +405,10 @@ export const common = {
       by: '{{size}} · {{by}}',
     },
     photo: {
+      removeTitle: 'Remove photo?',
+      removeConfirm: 'The photo is deleted. This cannot be undone.',
+      untitled: 'Result {{n}} of {{count}}',
+      searching: 'Searching …',
       none: 'No photo.',
       add: 'Add photo',
       replace: 'Replace photo',

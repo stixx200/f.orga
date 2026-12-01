@@ -1,9 +1,9 @@
 import { Button, Group, Loader, Stack, Tabs } from '@mantine/core';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { VEHICLE_TAB_POINTS, type Vehicle, vehicleLabel } from '@forga/masterdata-contracts';
 import { can, extensionsOf, localDate, send, useLocalized, useSession, useTranslation, type Extension } from '@forga/web-sdk';
-import { ActionBar, EmptyState, EntityPhoto, HistoryTimeline, imageSearchText, Notice, PageHeader, Panel, StatusBadge, useAction } from '@forga/web-ui';
+import { ActionBar, ConfirmDialog, EmptyState, EntityPhoto, HistoryTimeline, imageSearchText, Notice, PageHeader, Panel, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, MANAGE, useCatalog, useDepartments, useVehicles } from '../api';
 import { DeleteConfirm } from './dialogs';
 import { toVehicleForm, VehicleFields, type VehicleForm } from './vehicle-fields';
@@ -31,11 +31,19 @@ function VehicleFile({ vehicle }: { vehicle: Vehicle }) {
   const { data: types = [] } = useCatalog('vehicle-type');
   const [form, setForm] = useState<VehicleForm>(() => toVehicleForm(vehicle, vehicle.departmentId));
   const [deleting, setDeleting] = useState(false);
+  const [retiring, setRetiring] = useState(false);
   const editable = can(session, MANAGE, vehicle.departmentId);
   const tabs = useTabs(session);
   const histories = extensionsOf(VEHICLE_TAB_POINTS.history).filter((e) => !e.permission || can(session, e.permission));
   const dirty = JSON.stringify(form) !== JSON.stringify(toVehicleForm(vehicle, vehicle.departmentId));
   const retired = vehicle.status === 'retired';
+  // Closing the tab or the browser with unsaved changes asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
   const save = useAction((input: VehicleForm) => send<Vehicle>('PUT', `masterdata/vehicles/${vehicle.id}`, { ...input, version: vehicle.version }), {
     success: t('organization.saved'),
     invalidate: [keys.vehicles],
@@ -63,11 +71,23 @@ function VehicleFile({ vehicle }: { vehicle: Vehicle }) {
         actions={
           editable && (
             <Group gap="sm">
-              {!retired && <Button variant="default" onClick={() => setForm((f) => ({ ...f, status: 'retired', decommissionedOn: f.decommissionedOn ?? localDate() }))}>{t('vehiclePage.retire')}</Button>}
-              <Button variant="default" color="red" onClick={() => setDeleting(true)}>{common('actions.delete')} …</Button>
+              {!retired && <Button variant="default" onClick={() => setRetiring(true)}>{t('vehiclePage.retire')} …</Button>}
+              <Button variant="outline" color="red" onClick={() => setDeleting(true)}>{common('actions.delete')} …</Button>
             </Group>
           )
         }
+      />
+      <ConfirmDialog
+        opened={retiring}
+        onClose={() => setRetiring(false)}
+        title={t('vehiclePage.retireTitle')}
+        description={t('vehiclePage.retireConfirm', { name: vehicle.designation })}
+        confirmLabel={t('vehiclePage.retire')}
+        loading={save.isPending}
+        onConfirm={() => {
+          save.mutate({ ...form, status: 'retired', decommissionedOn: form.decommissionedOn ?? localDate() });
+          setRetiring(false);
+        }}
       />
       {retired && <Notice kind="info">{t('vehiclePage.retired')}</Notice>}
       {!editable && <Notice kind="info">{t('vehiclePage.readOnly')}</Notice>}

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import type { Incident, ReportStatus } from '@forga/incidents-contracts';
 import { can, formatDateTime, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, matchesSearch, Notice, PageHeader } from '@forga/web-ui';
+import { DataTable, matchesSearch, Notice, PageHeader, ResetFilters } from '@forga/web-ui';
 import { type IncidentFilter, READ, RELEASE, useDepartments, useIncidents, useNames, WRITE } from '../api';
 import { CreateIncidentDialog } from './CreateIncidentDialog';
 import { DepartmentBadge, incidentStatus, keywordLabel, locationLabel, ReportStatusBadge } from '../parts';
@@ -22,15 +22,18 @@ export function IncidentsPage() {
   const navigate = useNavigate();
   const session = useSession().data;
   const names = useNames();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [thisYear] = useState(() => String(new Date().getFullYear()));
   // The filters stay when the user opens a report and comes back; `?view=` and `?year=` (links from elsewhere) win.
-  const [filters, setFilters] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' });
+  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' });
   useEffect(() => {
     const linked = params.get('view');
     const linkedYear = params.get('year');
-    if (VIEWS.includes(linked as View) || linkedYear) setFilters({ ...(VIEWS.includes(linked as View) ? { view: linked as View } : {}), ...(linkedYear ? { year: linkedYear } : {}) });
-  }, [params, setFilters]);
+    if (!VIEWS.includes(linked as View) && !linkedYear) return;
+    setFilters({ ...(VIEWS.includes(linked as View) ? { view: linked as View } : {}), ...(linkedYear ? { year: linkedYear } : {}) });
+    // Taken over once: coming back later must show the filters as they were left.
+    setParams({}, { replace: true });
+  }, [params, setFilters, setParams]);
   const { view, year, departmentId, query } = filters;
   const setView = (value: View) => setFilters({ view: value });
   const setYear = (value: string) => setFilters({ year: value });
@@ -79,6 +82,7 @@ export function IncidentsPage() {
           ))}
         </Group>
       </Chip.Group>
+      {filtersChanged && <Group justify="flex-end"><ResetFilters changed={filtersChanged} onReset={resetFilters} /></Group>}
       <Group grow align="end">
         <TextInput type="search" label={t('incidents.search')} placeholder={t('incidents.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <Select label={t('incidents.year')} data={years} value={year} onChange={(value) => setYear(value ?? year)} allowDeselect={false} />
