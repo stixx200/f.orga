@@ -79,9 +79,9 @@ describe('permission and settings', () => {
     await put('/core/settings/privacy.selfServiceAccess', { mode: 'request', contact: 'Markus Vogt, Kommandant' }, privacy).expect(200);
     await put('/privacy/register/recipients', { recipients: [{ id: 'treasury', name: 'Stadtkasse' }] }, privacy).expect(200);
     // The security settings belong to the core: only the managers of the settings change them.
-    await put('/core/settings/security', { mailHealthWithoutNames: true, mailAllWithoutNames: false }, privacy).expect(403);
+    await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: false }, privacy).expect(403);
     await get('/core/security/status', privacy).expect(403);
-    await put('/core/settings/security', { mailHealthWithoutNames: true, mailAllWithoutNames: false }).expect(200);
+    await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: false }).expect(200);
     // Text blocks are versioned by their own endpoint.
     expect((await put('/core/settings/privacy.texts', {}, privacy).expect(400)).body.code).toBe('settings.dedicatedEndpoint');
   });

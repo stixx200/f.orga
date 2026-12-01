@@ -34,10 +34,10 @@ beforeAll(async () => {
   const role = async (name: string, permissions: string[]) => (await post('/core/roles', { name, permissions }).expect(201)).body.id as string;
   const user = async (username: string, roleId: string, departmentId: string) =>
     post('/core/users', { username, displayName: username, password: PASSWORD, roles: [{ roleId, departmentId }] }).expect(201);
-  await user('verwalter', await role('Organisation', ['masterdata.organization.manage']), ids.a);
-  await user('geraetewart', await role('Gerätewart', ['equipment.read', 'equipment.write', 'equipment.inspect']), ids.a);
-  await user('leser', await role('Leser', ['equipment.read']), ids.a);
-  await user('melder', await role('Melder', ['equipment.defects.report']), ids.a);
+  await user('verwalter', await role('Test Organisation', ['masterdata.organization.manage']), ids.a);
+  await user('geraetewart', await role('Test Gerätepflege', ['equipment.read', 'equipment.write', 'equipment.inspect']), ids.a);
+  await user('leser', await role('Test Leser', ['equipment.read']), ids.a);
+  await user('melder', await role('Test Melder', ['equipment.defects.report']), ids.a);
   const login = (username: string) => test.login({ username, password: PASSWORD });
   orgOnly = await login('verwalter');
   officer = await login('geraetewart');
@@ -156,7 +156,8 @@ describe('vehicle equipment', () => {
     expect(await list(a.id, reader)).toEqual([stored.id]);
     // Readers do not upload, members without equipment rights do not even read.
     await upload('equipment.vehicle-document', a.id, reader).expect(403);
-    await get(`/core/attachments?type=equipment.vehicle-document&id=${a.id}`, reporter).expect(403);
+    // What a user may not read does not exist for them (404, like for every attachment type).
+    await get(`/core/attachments?type=equipment.vehicle-document&id=${a.id}`, reporter).expect(404);
     expect((await del(`/masterdata/vehicles/${ids.trailer1}`).expect(409)).body).toMatchObject({ code: 'masterdata.inUse', modules: ['equipment'] });
     expect(await itemOf(ids.trailer2)).toHaveLength(1);
     await del(`/masterdata/vehicles/${ids.trailer2}`).expect(204);

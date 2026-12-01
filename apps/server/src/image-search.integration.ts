@@ -62,7 +62,9 @@ beforeAll(async () => {
   const roles = (await get('/core/roles')).body as { id: string; templateKey: string }[];
   const role = (key: string) => roles.find((r) => r.templateKey === key)!.id;
   await post('/core/users', { username: 'kleiderwart', displayName: 'Kleiderwart', password: 'auch-sehr-geheim', roles: [{ roleId: role('clothing-officer'), departmentId: musterstadt }] }).expect(201);
-  await post('/core/users', { username: 'gruppenfuehrer', displayName: 'GF', password: 'auch-sehr-geheim', roles: [{ roleId: role('group-leader'), departmentId: musterstadt }] }).expect(201);
+  // A user without any right in the clothing store: the group leader role holds `clothing.self`, so it would be able to read.
+  const withoutClothing = (await post('/core/roles', { name: 'Test ohne Kleiderkammer', permissions: ['equipment.read'] }).expect(201)).body.id as string;
+  await post('/core/users', { username: 'gruppenfuehrer', displayName: 'GF', password: 'auch-sehr-geheim', roles: [{ roleId: withoutClothing, departmentId: musterstadt }] }).expect(201);
   officer = await test.login({ username: 'kleiderwart', password: 'auch-sehr-geheim' });
   leader = await test.login({ username: 'gruppenfuehrer', password: 'auch-sehr-geheim' });
 });

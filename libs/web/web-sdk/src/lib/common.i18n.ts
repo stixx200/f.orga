@@ -17,6 +17,7 @@ export const common = {
     },
     notice: { error: 'Fehler:', warning: 'Warnung:' },
     table: { empty: 'Keine Einträge', export: 'Als Excel exportieren', select: 'Auswählen', count: 'Einträge: {{count}}' },
+    filters: { reset: 'Filter zurücksetzen', active: 'Filter aktiv' },
     history: {
       empty: 'Noch keine Änderungen.',
       system: 'System',
@@ -322,6 +323,7 @@ export const common = {
     },
     notice: { error: 'Error:', warning: 'Warning:' },
     table: { empty: 'No entries', export: 'Export to Excel', select: 'Select', count: 'Entries: {{count}}' },
+    filters: { reset: 'Reset filters', active: 'Filters active' },
     history: {
       empty: 'No changes yet.',
       system: 'System',

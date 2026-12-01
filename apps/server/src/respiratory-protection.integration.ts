@@ -152,11 +152,11 @@ describe('respiratory protection', () => {
     const fresh = (await post('/respiratory-protection/evidence', { personId: ids.jonas, kind: 'briefing', date: daysAgo(10) }, admin).expect(201)).body;
     expect(await color(ids.jonas, officer)).toBe('green');
     // With the setting switched off the e-mail names the person.
-    await put('/core/settings/security', { mailHealthWithoutNames: false }).expect(200);
+    await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: false }).expect(200);
     await put(`/respiratory-protection/evidence/${fresh.id}`, { personId: ids.jonas, kind: 'briefing', date: daysAgo(400) }, officer).expect(200);
     expect(test.app.get(MailService).sent.at(-1)).toMatchObject({ to: 'agw@example.org', subject: 'Atemschutz: Jonas Test ist nicht mehr einsatzbereit' });
     await put(`/respiratory-protection/evidence/${fresh.id}`, { personId: ids.jonas, kind: 'briefing', date: daysAgo(10) }, officer).expect(200);
-    await put('/core/settings/security', { mailHealthWithoutNames: true }).expect(200);
+    await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true }).expect(200);
     expect(await color(ids.jonas, officer)).toBe('green');
   });
 

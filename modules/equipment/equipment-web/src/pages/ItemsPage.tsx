@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Item } from '@forga/equipment-contracts';
 import { can, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, signalScan, StatusBadge, treeOptions } from '@forga/web-ui';
+import { DataTable, PageHeader, ResetFilters, signalScan, StatusBadge, treeOptions } from '@forga/web-ui';
 import { BREATHING_WRITE, useCategories, useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePlace, useTypes, WRITE } from '../api';
 import { DueDate, ItemStatusBadge } from '../parts';
 import { InspectionDialog } from './InspectionDialog';
@@ -25,7 +25,7 @@ export function ItemsPage() {
   const { data: departments = [] } = useDepartments();
   const { data: types = [] } = useTypes();
   // The filters stay when the user opens an item and comes back.
-  const [filters, setFilters] = useStoredFilters('equipment.items', { q: '', categoryKey: null as string | null, typeKey: null as string | null, departmentId: null as string | null, status: null as string | null, due: null as string | null });
+  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('equipment.items', { q: '', categoryKey: null as string | null, typeKey: null as string | null, departmentId: null as string | null, status: null as string | null, due: null as string | null });
   const { q, categoryKey, typeKey, departmentId, status, due } = filters;
   const setQ = (value: string) => setFilters({ q: value });
   const setCategoryKey = (value: string | null) => setFilters({ categoryKey: value });
@@ -42,7 +42,7 @@ export function ItemsPage() {
   // A code typed or scanned into the search field (hand scanner: code, then Enter) that finds nothing sounds the failure tone.
   const [entered, setEntered] = useState<string | null>(null);
   const { soon, today, days } = useDueSoon();
-  const { data = [], isLoading } = useItems({
+  const { data = [], isLoading, isFetching } = useItems({
     q: debounced.trim() || undefined,
     categoryKey: categoryKey ?? undefined,
     typeKey: typeKey ?? undefined,
@@ -52,10 +52,10 @@ export function ItemsPage() {
   });
   const [scanning, setScanning] = useState(false);
   useEffect(() => {
-    if (entered === null || isLoading || debounced !== entered) return;
+    if (entered === null || isFetching || debounced.trim() !== entered) return;
     if (entered.trim() && data.length === 0) signalScan(false);
     setEntered(null);
-  }, [entered, debounced, isLoading, data]);
+  }, [entered, debounced, isFetching, data]);
   // Searches every item the user may see, not only the filtered table.
   const all = useItems({ includeRetired: 'true' }, scanning);
   const onScan = async (text: string) => {
@@ -98,7 +98,7 @@ export function ItemsPage() {
           { key: 'place', header: t('fields.place'), render: (i) => place(i) },
           { key: 'status', header: t('fields.status'), render: (i) => <Group gap={4}><ItemStatusBadge status={i.status} blocked={i.blocked} />{i.openDefects > 0 && <StatusBadge tone="error">{t('items.defects', { count: i.openDefects })}</StatusBadge>}</Group> },
           { key: 'next', header: t('items.nextInspection'), render: (i) => <DueDate dueOn={i.nextDue} notRecorded={i.dues.some((d) => d.notRecorded)} /> },
-          { key: 'inspect', header: '', render: (i) => (access.canInspect(i) && i.status !== 'retired' ? <Button size="compact-xs" variant="default" onClick={(e) => { e.stopPropagation(); setStarting(i); }}>{t('inspection.inspectShort')}</Button> : null) },
+          { key: 'inspect', header: '', render: (i) => (access.canInspect(i) && i.status !== 'retired' && i.inspections.length > 0 ? <Button size="compact-sm" variant="default" aria-label={`${t('inspection.inspectShort')}: ${i.inventoryNumber}`} onClick={(e) => { e.stopPropagation(); setStarting(i); }}>{t('inspection.inspectShort')}</Button> : null) },
         ]}
       />
       {creating && <ItemDialog onClose={() => setCreating(false)} />}
