@@ -1,4 +1,4 @@
-import { SecuritySettings } from './stage';
+import { SecuritySettings } from './stage.js';
 
 describe('SecuritySettings', () => {
   it('has the second factor switched off by default', () => {
