@@ -41,6 +41,7 @@ import { RetentionRegistry } from './retention/retention-registry.js';
 import { RetentionService } from './retention/retention.service.js';
 import { EmailConfirmationController, PasswordReset, PasswordResetController, PasswordResetService } from './security/password-reset.js';
 import { AttachmentEntity, Attachments, AttachmentsController } from './attachments/attachments.js';
+import { ImageSearch, ImageSearchController } from './attachments/image-search.js';
 import { BrigadeAsset, BrigadeAssetsController } from './settings/assets.js';
 import { TasksController } from './tasks/tasks.controller.js';
 import { HistoryEntry } from './history/history.entity.js';
@@ -194,6 +195,7 @@ export class ForgaCoreModule implements NestModule, OnModuleInit, OnApplicationB
         EmailConfirmationController,
         BrigadeAssetsController,
         AttachmentsController,
+        ImageSearchController,
         DataController,
         RetentionController,
         OidcController,
@@ -227,6 +229,7 @@ export class ForgaCoreModule implements NestModule, OnModuleInit, OnApplicationB
         MailService,
         Notifications,
         Attachments,
+        ImageSearch,
         DigestService,
         ImportRegistry,
         ImportService,
@@ -289,6 +292,7 @@ export class ForgaCoreModule implements NestModule, OnModuleInit, OnApplicationB
         MailService,
         Notifications,
         Attachments,
+        ImageSearch,
         DigestService,
         ImportRegistry,
         ImportService,

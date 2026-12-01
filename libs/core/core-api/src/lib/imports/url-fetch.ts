@@ -121,7 +121,7 @@ async function allowedAddress(url: URL, resolve: ResolveHost, forbidden: (addres
 }
 
 /** One request to the checked address; the connection goes to that address, so DNS cannot change it afterwards. */
-function get(url: URL, host: string, address: string, signal: AbortSignal): Promise<IncomingMessage> {
+function get(url: URL, host: string, address: string, signal: AbortSignal, accept: string, userAgent: string): Promise<IncomingMessage> {
   const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const req = send(
@@ -134,7 +134,7 @@ function get(url: URL, host: string, address: string, signal: AbortSignal): Prom
         // Certificate and SNI are checked against the host name, not the address.
         servername: isIP(host) ? undefined : host,
         auth: url.username ? `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}` : undefined,
-        headers: { host: url.host, accept: 'text/calendar, */*;q=0.5', 'user-agent': 'f.orga calendar import' },
+        headers: { host: url.host, accept, 'user-agent': userAgent },
         signal,
       },
       resolve,
@@ -164,24 +164,50 @@ async function readBody(response: IncomingMessage, maxBytes: number): Promise<Bu
   return Buffer.concat(chunks);
 }
 
+export interface SafeFetchOptions extends FetchCalendarOptions {
+  /** `Accept` header. */
+  accept?: string;
+  userAgent?: string;
+  /** Allowed URL schemes; default `http:` and `https:`. */
+  protocols?: readonly string[];
+  /** Checks the body; throws a `UrlImportError` if it is not what was expected. */
+  validate?: (body: Buffer, headers: IncomingMessage['headers']) => void;
+}
+
+export interface SafeFetched {
+  body: Buffer;
+  /** The address the content was read from in the end (after redirects). */
+  url: URL;
+  contentType: string;
+}
+
 /**
- * Fetches an iCalendar file from an address (server side): checks every address, also after redirects,
- * against private networks, follows at most `maxRedirects` redirects, stops after `timeoutMs` and `maxBytes`,
- * and accepts only content that starts with `BEGIN:VCALENDAR`.
+ * Fetches an address (server side): checks every address, also after redirects, against private networks,
+ * follows at most `maxRedirects` redirects and stops after `timeoutMs` and `maxBytes`.
  */
-export async function fetchCalendar(raw: string, options: FetchCalendarOptions = {}): Promise<FetchedCalendar> {
-  const { timeoutMs = 15_000, maxBytes = 10 * 1024 * 1024, maxRedirects = 3, resolve = defaultResolve } = options;
+export async function safeFetch(raw: string | URL, options: SafeFetchOptions = {}): Promise<SafeFetched> {
+  const { timeoutMs = 15_000, maxBytes = 10 * 1024 * 1024, maxRedirects = 3, resolve = defaultResolve, accept = '*/*', userAgent = 'f.orga', protocols = ['http:', 'https:'] } = options;
   const forbidden = options.forbidden ?? (options.allowPrivate ? () => false : isPrivateAddress);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let url = calendarUrl(raw);
+  const check = (candidate: string): URL => {
+    let parsed: URL;
+    try {
+      parsed = new URL(candidate);
+    } catch {
+      throw new UrlImportError('imports.urlInvalid');
+    }
+    if (!protocols.includes(parsed.protocol) || !parsed.hostname || candidate.length > 2048) throw new UrlImportError('imports.urlInvalid');
+    return parsed;
+  };
+  let url = typeof raw === 'string' ? check(raw.trim()) : check(raw.href);
   try {
     for (let redirects = 0; ; redirects++) {
       const { host, address } = await allowedAddress(url, resolve, forbidden);
       if (controller.signal.aborted) throw new UrlImportError('imports.urlUnreachable');
       let response: IncomingMessage;
       try {
-        response = await get(url, host, address, controller.signal);
+        response = await get(url, host, address, controller.signal, accept, userAgent);
       } catch {
         throw new UrlImportError('imports.urlUnreachable');
       }
@@ -195,7 +221,7 @@ export async function fetchCalendar(raw: string, options: FetchCalendarOptions =
         } catch {
           throw new UrlImportError('imports.urlInvalid');
         }
-        url = calendarUrl(next.href);
+        url = check(next.href);
         continue;
       }
       if (status < 200 || status >= 300) {
@@ -209,11 +235,24 @@ export async function fetchCalendar(raw: string, options: FetchCalendarOptions =
         if (error instanceof UrlImportError) throw error;
         throw new UrlImportError('imports.urlUnreachable');
       }
-      const text = body.toString('utf8');
-      if (!/^﻿?\s*BEGIN:VCALENDAR/i.test(text)) throw new UrlImportError('imports.urlNotCalendar');
-      return { text, url };
+      options.validate?.(body, response.headers);
+      return { body, url, contentType: String(response.headers['content-type'] ?? '') };
     }
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Fetches an iCalendar file from an address; accepts only content that starts with `BEGIN:VCALENDAR`. */
+export async function fetchCalendar(raw: string, options: FetchCalendarOptions = {}): Promise<FetchedCalendar> {
+  const target = calendarUrl(raw);
+  const { body, url } = await safeFetch(target, {
+    ...options,
+    accept: 'text/calendar, */*;q=0.5',
+    userAgent: 'f.orga calendar import',
+    validate: (data) => {
+      if (!/^\uFEFF?\s*BEGIN:VCALENDAR/i.test(data.toString('utf8'))) throw new UrlImportError('imports.urlNotCalendar');
+    },
+  });
+  return { text: body.toString('utf8'), url };
 }

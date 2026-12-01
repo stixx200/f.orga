@@ -18,7 +18,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { defineEntity, EntityManager, p } from '@mikro-orm/core';
 import type { Response } from 'express';
 import { v7 as uuidv7 } from 'uuid';
-import { ATTACHMENT_MAX_PER_RECORD, ATTACHMENT_MAX_SIZE, ATTACHMENT_TYPES, type Attachment } from '@forga/core-contracts';
+import { ATTACHMENT_MAX_PER_RECORD, ATTACHMENT_MAX_SIZE, ATTACHMENT_TYPES, type Attachment, type AttachmentSource } from '@forga/core-contracts';
 import { Audit } from '../audit/audit.js';
 import type { AuthenticatedUser } from '../security/authenticated-user.js';
 import { CurrentUser } from '../security/decorators.js';
@@ -40,6 +40,8 @@ export const AttachmentSchema = defineEntity({
     data: p.blob().lazy(),
     createdBy: p.string(),
     createdAt: p.datetime().onCreate(() => new Date()),
+    /** JSON of an `AttachmentSource` for photos found on the internet. */
+    source: p.text().nullable(),
   },
 });
 export class AttachmentEntity extends AttachmentSchema.class {}
@@ -85,7 +87,23 @@ const toDto = (a: AttachmentEntity): Attachment => ({
   size: a.size,
   createdBy: a.createdBy,
   createdAt: a.createdAt.toISOString(),
+  source: parseSource(a.source),
 });
+
+function parseSource(raw: string | null | undefined): AttachmentSource | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as AttachmentSource;
+  } catch {
+    return null;
+  }
+}
+
+/** The image type of the content (magic bytes), or `null`. */
+export function sniffImageType(data: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  for (const type of ['image/png', 'image/jpeg', 'image/webp'] as const) if (matchesType(data, type)) return type;
+  return null;
+}
 
 /**
  * Attachments of module records. Modules register an access check per record type; unknown types are denied.
@@ -95,7 +113,10 @@ const toDto = (a: AttachmentEntity): Attachment => ({
 export class Attachments {
   private readonly access = new Map<string, AttachmentAccess>();
 
-  constructor(private readonly em: EntityManager) {}
+  constructor(
+    private readonly em: EntityManager,
+    private readonly audit: Audit,
+  ) {}
 
   register(ownerType: string, access: AttachmentAccess): void {
     this.access.set(ownerType, access);
@@ -115,6 +136,60 @@ export class Attachments {
   /** Where the files of this record are stored. Without `locate`, that is the record id itself. */
   async locate(ownerType: string, ownerId: string): Promise<string> {
     return (await this.access.get(ownerType)?.locate?.(ownerId)) ?? ownerId;
+  }
+
+  /** Checks that the user may read (and for `write` also change) the record; not readable looks like not existing. */
+  async require(user: AuthenticatedUser, ownerType: string, ownerId: string, mode: 'read' | 'write'): Promise<void> {
+    if (!ownerType || !ownerId) throw new BadRequestException({ code: 'validation.failed' });
+    if (!(await this.allowed(user, ownerType, ownerId, 'read'))) throw new NotFoundException();
+    if (mode === 'write' && !(await this.allowed(user, ownerType, ownerId, 'write'))) throw new ForbiddenException({ code: 'auth.forbidden' });
+  }
+
+  /**
+   * Stores a file for a record (the user's write permission is checked by the caller): honours `max` (`1` replaces
+   * the old file) and `imagesOnly`, removes metadata of photos and writes the audit entry.
+   */
+  async store(
+    user: AuthenticatedUser,
+    ownerType: string,
+    requestedOwnerId: string,
+    file: { fileName: string; contentType: string; data: Buffer; source?: AttachmentSource },
+  ): Promise<Attachment> {
+    const ownerId = await this.locate(ownerType, requestedOwnerId);
+    const rules = this.rules(ownerType);
+    if (!(ATTACHMENT_TYPES as readonly string[]).includes(file.contentType) || !matchesType(file.data, file.contentType)) throw new BadRequestException({ code: 'attachments.type' });
+    if (rules.imagesOnly && !file.contentType.startsWith('image/')) throw new BadRequestException({ code: 'attachments.type' });
+    const em = this.em.fork();
+    const existing = await em.find(AttachmentEntity, { ownerType, ownerId }, { orderBy: { createdAt: 'asc' } });
+    const max = rules.max ?? ATTACHMENT_MAX_PER_RECORD;
+    // One picture of a device: the new file takes the place of the old one.
+    if (max === 1 && existing.length) {
+      for (const old of existing) em.remove(old);
+    } else if (existing.length >= max) {
+      throw new BadRequestException({ code: 'attachments.tooMany', max });
+    }
+    // Position, camera and time of photos are not stored (L27).
+    const data = stripImageMetadata(file.data, file.contentType);
+    const attachment = em.create(AttachmentEntity, {
+      ownerType,
+      ownerId,
+      fileName: file.fileName,
+      contentType: file.contentType,
+      size: data.length,
+      data,
+      createdBy: user.displayName,
+      source: file.source ? JSON.stringify(file.source) : null,
+    });
+    await em.flush();
+    await this.audit.log('attachments.added', {
+      ownerType,
+      ownerId,
+      fileName: file.fileName,
+      size: data.length,
+      metadataRemoved: data.length !== file.data.length,
+      ...(file.source ? { source: file.source.providerId } : {}),
+    });
+    return toDto(attachment);
   }
 
   async list(ownerType: string, ownerIds: readonly string[]): Promise<Attachment[]> {
@@ -150,11 +225,8 @@ export class AttachmentsController {
     private readonly audit: Audit,
   ) {}
 
-  private async require(user: AuthenticatedUser, ownerType: string, ownerId: string, mode: 'read' | 'write'): Promise<void> {
-    if (!ownerType || !ownerId) throw new BadRequestException({ code: 'validation.failed' });
-    // Not readable looks like not existing.
-    if (!(await this.attachments.allowed(user, ownerType, ownerId, 'read'))) throw new NotFoundException();
-    if (mode === 'write' && !(await this.attachments.allowed(user, ownerType, ownerId, 'write'))) throw new ForbiddenException({ code: 'auth.forbidden' });
+  private require(user: AuthenticatedUser, ownerType: string, ownerId: string, mode: 'read' | 'write'): Promise<void> {
+    return this.attachments.require(user, ownerType, ownerId, mode);
   }
 
   @Get()
@@ -172,28 +244,10 @@ export class AttachmentsController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<Attachment> {
     await this.require(user, ownerType, ownerId, 'write');
-    ownerId = await this.attachments.locate(ownerType, ownerId);
     if (!file) throw new BadRequestException({ code: 'imports.fileMissing' });
-    if (!(ATTACHMENT_TYPES as readonly string[]).includes(file.mimetype) || !matchesType(file.buffer, file.mimetype)) throw new BadRequestException({ code: 'attachments.type' });
-    const rules = this.attachments.rules(ownerType);
-    if (rules.imagesOnly && !file.mimetype.startsWith('image/')) throw new BadRequestException({ code: 'attachments.type' });
-    const em = this.em.fork();
-    const existing = await em.find(AttachmentEntity, { ownerType, ownerId }, { orderBy: { createdAt: 'asc' } });
-    const max = rules.max ?? ATTACHMENT_MAX_PER_RECORD;
-    // One picture of a device: the new file takes the place of the old one.
-    if (max === 1 && existing.length) {
-      for (const old of existing) em.remove(old);
-    } else if (existing.length >= max) {
-      throw new BadRequestException({ code: 'attachments.tooMany', max });
-    }
     // Browsers send the name as Latin-1; restore UTF-8 umlauts and keep only the base name.
     const fileName = Buffer.from(file.originalname, 'latin1').toString('utf8').split(/[\\/]/).pop()!.slice(0, 200) || 'datei';
-    // Position, camera and time of photos are not stored (L27).
-    const data = stripImageMetadata(file.buffer, file.mimetype);
-    const attachment = em.create(AttachmentEntity, { ownerType, ownerId, fileName, contentType: file.mimetype, size: data.length, data, createdBy: user.displayName });
-    await em.flush();
-    await this.audit.log('attachments.added', { ownerType, ownerId, fileName, size: data.length, metadataRemoved: data.length !== file.buffer.length });
-    return toDto(attachment);
+    return this.attachments.store(user, ownerType, ownerId, { fileName, contentType: file.mimetype, data: file.buffer });
   }
 
   @Get(':id/file')
