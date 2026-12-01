@@ -2,8 +2,9 @@ import { ActionIcon, Button, Grid, Group, NavLink, Select, SimpleGrid, Stack, Te
 import { IconPencil, IconTrash, IconUserMinus } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
+import { useNavigate } from 'react-router';
 import type { BrigadeSettings } from '@forga/core-contracts';
-import type { Department, DepartmentGroup, MembershipInput, Station, Vehicle } from '@forga/masterdata-contracts';
+import type { Department, DepartmentGroup, MembershipInput, Station } from '@forga/masterdata-contracts';
 import { api, can, extensionsOf, send, useSession, useTranslation } from '@forga/web-sdk';
 import { ConfirmDialog, DataTable, EmptyState, KpiTile, PageHeader, Panel, StatusBadge, useAction, useRevealOnSelect } from '@forga/web-ui';
 import { keys, loadPerson, MANAGE, PERSONS_WRITE, personName, READ, useDepartments, useGroups, usePersons, useStations, useVehicles } from '../api';
@@ -12,7 +13,7 @@ import { DeleteDepartment, DepartmentDialog, GroupDialog, StationDialog, Vehicle
 type Editing =
   | { kind: 'department'; department?: Department; parentId?: string | null }
   | { kind: 'station'; station?: Station; departmentId: string }
-  | { kind: 'vehicle'; vehicle?: Vehicle; departmentId: string }
+  | { kind: 'vehicle'; departmentId: string }
   | { kind: 'delete'; department: Department }
   | { kind: 'group'; group?: DepartmentGroup; departmentId: string }
   | null;
@@ -195,6 +196,7 @@ function StationSections({ stations }: { stations: Station[] }) {
 
 function Detail({ department, edit }: { department: Department; edit: (editing: Editing) => void }) {
   const { t, i18n } = useTranslation('masterdata');
+  const navigate = useNavigate();
   const session = useSession().data;
   const { data: departments = [] } = useDepartments();
   const { data: stations = [] } = useStations();
@@ -265,7 +267,7 @@ function Detail({ department, edit }: { department: Department; edit: (editing: 
           rowKey={(v) => v.id}
           empty={t('organization.noVehicles')}
           highlight={(v) => v.status !== 'in-service'}
-          onRowClick={canManage ? (v) => edit({ kind: 'vehicle', vehicle: v, departmentId: department.id }) : undefined}
+          onRowClick={(v) => navigate(`/masterdata/vehicles/${v.id}`)}
           columns={[
             { key: 'designation', header: t('vehicle.designation'), render: (v) => <Text fw={700} size="sm">{v.designation}</Text> },
             { key: 'radio', header: t('vehicle.radioCallSign'), render: (v) => v.radioCallSign },
@@ -285,6 +287,7 @@ function Detail({ department, edit }: { department: Department; edit: (editing: 
 /** Departments as a tree with stations, vehicles and members; editable with the organization permission. */
 export function OrganizationPage() {
   const { t } = useTranslation('masterdata');
+  const navigate = useNavigate();
   const session = useSession().data;
   const { data: departments = [], isLoading } = useDepartments();
   const { data: persons = [] } = usePersons();
@@ -338,7 +341,7 @@ export function OrganizationPage() {
       )}
       {editing?.kind === 'group' && <GroupDialog group={editing.group} departmentId={editing.departmentId} onClose={() => setEditing(null)} />}
       {editing?.kind === 'station' && <StationDialog station={editing.station} departmentId={editing.departmentId} onClose={() => setEditing(null)} />}
-      {editing?.kind === 'vehicle' && <VehicleDialog vehicle={editing.vehicle} departmentId={editing.departmentId} onClose={() => setEditing(null)} />}
+      {editing?.kind === 'vehicle' && <VehicleDialog departmentId={editing.departmentId} onClose={() => setEditing(null)} onCreated={(v) => { setEditing(null); navigate(`/masterdata/vehicles/${v.id}`); }} />}
     </Stack>
   );
 }

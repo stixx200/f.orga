@@ -13,6 +13,10 @@ Der Code ist englisch, die Dokumentation deutsch. Diese Tabelle ordnet die Begri
 | Wache, Gerätehaus | `Station` |
 | Fahrzeug | `Vehicle` |
 | Gerät | `EquipmentItem` |
+| Gerätedatei eines Fahrzeugs (Prüfungen, Mängel, Dokumente) | `EquipmentItemEntity.forVehicleId`, `VehicleMirror` (Abgleich mit `masterdata.vehicle.changed`) |
+| Fahrzeugseite | `/masterdata/vehicles/:id`, Reiter über `VEHICLE_TAB_POINTS` |
+| Hauptuntersuchung (HU) / UVV-Prüfung / Sicht- und Funktionsprüfung des Fahrzeugs | `vehicle-hu-12`, `vehicle-hu-24` / `vehicle-uvv` / `vehicle-check` |
+| Dokumente eines Fahrzeugs | Anhangstyp `equipment.vehicle-document` |
 | Standort (aktueller Ort eines Geräts) | `location` |
 | Person | `Person` |
 | Mitgliedschaft | `Membership` |

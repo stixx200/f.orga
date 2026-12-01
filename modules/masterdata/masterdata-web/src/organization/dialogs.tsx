@@ -1,5 +1,4 @@
 import { Button, Group, MultiSelect, NumberInput, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from '@mantine/core';
-import { DateInput } from '@mantine/dates';
 import { useState } from 'react';
 import {
   type Department,
@@ -9,14 +8,12 @@ import {
   SpecialTask,
   type Station,
   type StationInput,
-  VEHICLE_STATISTICS_CATEGORIES,
   type Vehicle,
-  type VehicleInput,
-  VehicleStatus,
 } from '@forga/masterdata-contracts';
-import { send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { ConfirmDialog, EntityPhoto, imageSearchText, ResponsiveDialog, useAction } from '@forga/web-ui';
-import { keys, MANAGE, personName, useCatalog, useDepartments, usePersons, useStations } from '../api';
+import { send, useSession, useTranslation } from '@forga/web-sdk';
+import { ConfirmDialog, ResponsiveDialog, useAction } from '@forga/web-ui';
+import { VehicleFields, type VehicleForm, toVehicleForm } from './vehicle-fields';
+import { keys, MANAGE, personName, useDepartments, usePersons } from '../api';
 
 function Actions({ onClose, form, loading, onDelete }: { onClose: () => void; form: string; loading: boolean; onDelete?: () => void }) {
   const { t } = useTranslation('common');
@@ -32,7 +29,7 @@ function Actions({ onClose, form, loading, onDelete }: { onClose: () => void; fo
 }
 
 /** Confirms deleting; the server refuses objects that are still in use and says why. */
-function DeleteConfirm({ opened, title, text, path, invalidate, onClose, onDeleted }: {
+export function DeleteConfirm({ opened, title, text, path, invalidate, onClose, onDeleted }: {
   opened: boolean;
   title: string;
   text: string;
@@ -212,88 +209,19 @@ export function StationDialog({ station, departmentId, onClose }: { station?: St
   );
 }
 
-export function VehicleDialog({ vehicle, departmentId, onClose }: { vehicle?: Vehicle; departmentId: string; onClose: () => void }) {
+/** Create a vehicle (editing is on the vehicle page); a new vehicle opens its page. */
+export function VehicleDialog({ departmentId, onClose, onCreated }: { departmentId: string; onClose: () => void; onCreated: (vehicle: Vehicle) => void }) {
   const { t } = useTranslation('masterdata');
-  const localized = useLocalized();
-  const { data: departments = [] } = useDepartments();
-  const { data: stations = [] } = useStations();
-  const { data: types = [] } = useCatalog('vehicle-type');
-  const [form, setForm] = useState<Required<VehicleInput>>(() => ({
-    designation: vehicle?.designation ?? '',
-    radioCallSign: vehicle?.radioCallSign ?? '',
-    licensePlate: vehicle?.licensePlate ?? '',
-    vehicleType: vehicle?.vehicleType ?? '',
-    departmentId: vehicle?.departmentId ?? departmentId,
-    stationId: vehicle?.stationId ?? null,
-    seats: vehicle?.seats ?? null,
-    yearBuilt: vehicle?.yearBuilt ?? null,
-    commissionedOn: vehicle?.commissionedOn ?? null,
-    decommissionedOn: vehicle?.decommissionedOn ?? null,
-    costRecoveryCategory: vehicle?.costRecoveryCategory ?? null,
-    statisticsCategory: vehicle?.statisticsCategory ?? null,
-    status: vehicle?.status ?? 'in-service',
-    notes: vehicle?.notes ?? '',
-  }));
-  const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const type = types.find((x) => x.key === form.vehicleType);
-  const [deleting, setDeleting] = useState(false);
-  const save = useAction(() => (vehicle ? send('PUT', `masterdata/vehicles/${vehicle.id}`, form) : send('POST', 'masterdata/vehicles', form)), {
+  const [form, setForm] = useState<VehicleForm>(() => toVehicleForm(undefined, departmentId));
+  const save = useAction(() => send<Vehicle>('POST', 'masterdata/vehicles', form), {
     success: t('organization.saved'),
     invalidate: [keys.vehicles],
-    onSuccess: () => onClose(),
+    onSuccess: (vehicle) => onCreated(vehicle),
   });
-  if (deleting && vehicle) {
-    return (
-      <DeleteConfirm
-        opened
-        title={t('organization.deleteVehicleTitle', { name: vehicle.designation })}
-        text={t('organization.deleteVehicleText')}
-        path={`masterdata/vehicles/${vehicle.id}`}
-        invalidate={[keys.vehicles]}
-        onClose={() => setDeleting(false)}
-        onDeleted={onClose}
-      />
-    );
-  }
   return (
-    <ResponsiveDialog opened onClose={onClose} title={vehicle ? t('organization.editVehicle') : t('organization.newVehicle')} size="xl" actions={<Actions onClose={onClose} form="vehicle" loading={save.isPending} onDelete={vehicle ? () => setDeleting(true) : undefined} />}>
-      {vehicle && (
-        <Stack align="center" mb="md">
-          <EntityPhoto type="masterdata.vehicle" id={vehicle.id} editable size={160} label={vehicle.designation} searchQuery={imageSearchText(type ? localized(type.name) : '', vehicle.designation)} />
-        </Stack>
-      )}
+    <ResponsiveDialog opened onClose={onClose} title={t('organization.newVehicle')} size="xl" actions={<Actions onClose={onClose} form="vehicle" loading={save.isPending} />}>
       <form id="vehicle" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>
-          <TextInput label={t('vehicle.designation')} value={form.designation} onChange={(e) => set('designation', e.currentTarget.value)} required />
-          <TextInput label={t('vehicle.radioCallSign')} value={form.radioCallSign} onChange={(e) => set('radioCallSign', e.currentTarget.value)} />
-          <Select
-            label={t('vehicle.type')}
-            description={type ? t('vehicle.typeHint', { crew: String(type.attributes['crew'] ?? ''), seats: Number(type.attributes['seats'] ?? 0) }) : undefined}
-            data={types.filter((x) => x.active).map((x) => ({ value: x.key, label: localized(x.name) }))}
-            value={form.vehicleType || null}
-            onChange={(v) => set('vehicleType', v ?? '')}
-            searchable
-            required
-          />
-          <TextInput label={t('vehicle.licensePlate')} value={form.licensePlate} onChange={(e) => set('licensePlate', e.currentTarget.value)} />
-          <Select label={t('vehicle.department')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={form.departmentId} onChange={(v) => v && setForm((f) => ({ ...f, departmentId: v, stationId: null }))} allowDeselect={false} />
-          <Select label={t('vehicle.station')} data={stations.filter((s) => s.departmentId === form.departmentId).map((s) => ({ value: s.id, label: s.name }))} value={form.stationId} onChange={(v) => set('stationId', v)} clearable />
-          <NumberInput label={t('vehicle.seats')} description={t('vehicle.seatsHint')} value={form.seats ?? ''} onChange={(v) => set('seats', v === '' ? null : Number(v))} min={0} />
-          <Select
-            label={t('vehicle.statisticsCategory')}
-            description={t('vehicle.statisticsHint')}
-            data={VEHICLE_STATISTICS_CATEGORIES.map((c) => ({ value: c.id, label: `${c.id} · ${localized(c.name)}` }))}
-            value={form.statisticsCategory}
-            onChange={(v) => set('statisticsCategory', v)}
-            searchable
-            clearable
-          />
-          <NumberInput label={t('vehicle.yearBuilt')} value={form.yearBuilt ?? ''} onChange={(v) => set('yearBuilt', v === '' ? null : Number(v))} min={1900} max={2200} />
-          <DateInput label={t('vehicle.commissionedOn')} value={form.commissionedOn} onChange={(v) => set('commissionedOn', v)} valueFormat="DD.MM.YYYY" clearable />
-          <Select label={t('vehicle.status')} data={VehicleStatus.options.map((v) => ({ value: v, label: t(`vehicleStatus.${v}`) }))} value={form.status} onChange={(v) => v && set('status', v as Vehicle['status'])} allowDeselect={false} />
-          <DateInput label={t('vehicle.decommissionedOn')} value={form.decommissionedOn} onChange={(v) => set('decommissionedOn', v)} valueFormat="DD.MM.YYYY" clearable />
-        </SimpleGrid>
-        <Textarea label={t('vehicle.notes')} value={form.notes} onChange={(e) => set('notes', e.currentTarget.value)} autosize minRows={2} mt="sm" />
+        <VehicleFields form={form} setForm={setForm} />
       </form>
     </ResponsiveDialog>
   );

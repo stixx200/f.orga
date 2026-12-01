@@ -8,6 +8,7 @@ import { DriverLicensesPage } from './driver-licenses/DriverLicensesPage';
 import { LicensePage } from './driver-licenses/LicensePage';
 import { LicenseSettingsPage } from './driver-licenses/LicenseSettingsPage';
 import { OrganizationPage } from './organization/OrganizationPage';
+import { VehiclePage } from './organization/VehiclePage';
 import { VehiclesPage } from './organization/VehiclesPage';
 import { PersonCreatePage } from './persons/PersonCreatePage';
 import { PersonPage } from './persons/PersonPage';
@@ -34,6 +35,7 @@ export default defineWebModule({
     { path: 'driver-licenses', element: <DriverLicensesPage /> },
     { path: 'driver-licenses/settings', element: <LicenseSettingsPage /> },
     { path: 'vehicles', element: <VehiclesPage /> },
+    { path: 'vehicles/:id', element: <VehiclePage /> },
     { path: 'courses', element: <CoursePlanningPage /> },
     { path: 'catalogs', element: <CatalogsPage /> },
     { path: 'settings', element: <SettingsPage /> },

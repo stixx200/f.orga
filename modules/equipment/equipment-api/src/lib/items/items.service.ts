@@ -271,7 +271,7 @@ export class ItemsService implements OnModuleInit, EquipmentUsageLookup {
     });
   }
 
-  async list(user: AuthenticatedUser, filter: { categoryKey?: string; typeKey?: string; departmentId?: string; vehicleId?: string; status?: string; q?: string; includeRetired?: boolean; dueBefore?: string; withoutLabel?: boolean }): Promise<Item[]> {
+  async list(user: AuthenticatedUser, filter: { categoryKey?: string; typeKey?: string; departmentId?: string; vehicleId?: string; forVehicleId?: string; status?: string; q?: string; includeRetired?: boolean; dueBefore?: string; withoutLabel?: boolean }): Promise<Item[]> {
     const visible = this.visible(user);
     if (!visible) return [];
     const where: FilterQuery<EquipmentItemEntity>[] = [visible];
@@ -279,6 +279,7 @@ export class ItemsService implements OnModuleInit, EquipmentUsageLookup {
     if (filter.typeKey) where.push({ typeKey: filter.typeKey });
     if (filter.departmentId) where.push({ departmentId: filter.departmentId });
     if (filter.vehicleId) where.push({ vehicleId: filter.vehicleId });
+    if (filter.forVehicleId) where.push({ forVehicleId: filter.forVehicleId });
     if (filter.withoutLabel) where.push({ labelPrintedAt: null });
     if (filter.status) where.push({ status: filter.status as ItemStatus });
     else if (!filter.includeRetired) where.push({ status: { $ne: 'retired' } });

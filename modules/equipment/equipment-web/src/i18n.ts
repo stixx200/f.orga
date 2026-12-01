@@ -52,6 +52,12 @@ const de = {
     inspections: 'Prüfarten', inspectionsHint: 'Eigenes Intervall nur, wenn es vom Gerätetyp abweicht. Die letzte Prüfung vor der Erfassung legt die erste Fälligkeit fest; ohne sie zählt das Beschaffungsdatum, sonst der heutige Tag.',
     inspectionsHintEdit: 'Eigenes Intervall nur, wenn es vom Gerätetyp abweicht, z. B. Hauptuntersuchung nach Zulassung des Fahrzeugs.', ownInterval: 'Eigenes Intervall (Monate)', lastInspection: 'Letzte Prüfung',
   },
+  vehicle: {
+    open: 'Fahrzeug öffnen', openItem: 'Gerätedatei öffnen', noItem: 'Für dieses Fahrzeug gibt es noch keine Gerätedatei, in der Prüfungen, Mängel und Dokumente geführt werden.', createItem: 'Gerätedatei anlegen',
+    noItemRetired: 'Für dieses ausgesonderte Fahrzeug wurde keine Gerätedatei geführt.', noPermission: 'Die Gerätedatei darf nur mit der Berechtigung „Geräte pflegen“ angelegt werden.',
+    documentsHint: 'Zulassung, Hauptuntersuchung, Versicherung und weitere Unterlagen dieses Fahrzeugs. Die Dateien gelten nur für dieses Fahrzeug.', reportDefect: 'Mangel melden',
+    retiredReason: { 'vehicle-retired': 'Fahrzeug ausgesondert', 'vehicle-deleted': 'Fahrzeug gelöscht' },
+  },
   inspection: {
     start: 'Prüfung durchführen', chooseTitle: 'Prüfung auswählen', chooseHint: 'Wählen Sie die Prüfung für {{item}}. Den Prüfablauf können Sie vorher ausdrucken und bei der Prüfung ausfüllen.', carryOut: 'Durchführen', sheet: 'Prüfablauf (PDF)', noTypes: 'Für diesen Gerätetyp sind keine Prüfungen hinterlegt. Die Prüfarten legen Sie am Gerätetyp in den Einstellungen fest.', points: '{{count}} Prüfpunkte', kindFillable: 'Formular', kindApproval: 'Freigabe', kindDocument: 'PDF-Prüfablauf', inspectShort: 'Prüfen',
     record: 'Prüfung erfassen', saved: 'Prüfung gespeichert', type: 'Prüfart', date: 'Datum', inspector: 'Prüfer', company: 'Externe Firma', checklist: 'Checkliste',
@@ -148,7 +154,6 @@ const de = {
     'equipment.bulkEmpty': 'Wählen Sie eine Prüfung, „fällig setzen“ oder einen Standort.',
     'equipment.bulkConflict': 'Eine Prüfung wird entweder gebucht oder fällig gesetzt.',
     'equipment.unknownItem': 'Gerät nicht gefunden.',
-    'equipment.vehicleTypeMissing': 'Zuerst die Vorlage DGUV 305-002 ergänzen (Gerätetyp Feuerwehrfahrzeug).',
     'equipment.inspectionInFuture': 'Eine Prüfung kann nicht in der Zukunft liegen.',
     'equipment.nextDueNotAfterDate': 'Die nächste Fälligkeit muss nach dem Prüfdatum liegen.',
     'equipment.dateTooEarly': 'Das Datum liegt vor 1900.',
@@ -222,6 +227,12 @@ const en: typeof de = {
     blocked: 'Blocked: an inspection is overdue. Use the item again only after the inspection.', notReady: 'This item is not ready for use. Please do not use it.', awaitingInspection: 'The defect is fixed. The item is ready again only after a passed inspection.',
     inspections: 'Inspection types', inspectionsHint: 'Own interval only if it differs from the equipment type. The last inspection before recording sets the first due date; without it the purchase date counts, otherwise today.',
     inspectionsHintEdit: 'Own interval only if it differs from the equipment type, e.g. roadworthiness test by the registration of the vehicle.', ownInterval: 'Own interval (months)', lastInspection: 'Last inspection',
+  },
+  vehicle: {
+    open: 'Open vehicle', openItem: 'Open equipment file', noItem: 'This vehicle has no equipment file yet, where inspections, defects and documents are kept.', createItem: 'Create equipment file',
+    noItemRetired: 'No equipment file was kept for this retired vehicle.', noPermission: 'The equipment file can only be created with the permission "Maintain equipment".',
+    documentsHint: 'Registration, statutory inspection, insurance and other papers of this vehicle. The files apply to this vehicle only.', reportDefect: 'Report a defect',
+    retiredReason: { 'vehicle-retired': 'Vehicle retired', 'vehicle-deleted': 'Vehicle deleted' },
   },
   inspection: {
     start: 'Carry out inspection', chooseTitle: 'Choose inspection', chooseHint: 'Choose the inspection for {{item}}. You can print the procedure beforehand and fill it in during the inspection.', carryOut: 'Carry out', sheet: 'Procedure (PDF)', noTypes: 'No inspections are defined for this equipment type. Set the inspection types on the equipment type in the settings.', points: '{{count}} check points', kindFillable: 'Form', kindApproval: 'Approval', kindDocument: 'PDF routine', inspectShort: 'Inspect',
@@ -319,7 +330,6 @@ const en: typeof de = {
     'equipment.bulkEmpty': 'Choose an inspection, “mark due” or a place.',
     'equipment.bulkConflict': 'An inspection is either recorded or marked due.',
     'equipment.unknownItem': 'Item not found.',
-    'equipment.vehicleTypeMissing': 'Add the DGUV 305-002 template first (equipment type fire vehicle).',
     'equipment.inspectionInFuture': 'An inspection cannot lie in the future.',
     'equipment.nextDueNotAfterDate': 'The next due date must be after the inspection date.',
     'equipment.dateTooEarly': 'The date lies before 1900.',

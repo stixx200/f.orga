@@ -5,6 +5,8 @@ export const VehicleStatus = z.enum(['in-service', 'out-of-service', 'retired'])
 export type VehicleStatus = z.infer<typeof VehicleStatus>;
 
 export const VehicleInput = z.object({
+  /** Version the client loaded (optimistic locking). */
+  version: z.number().int().optional(),
   designation: z.string().trim().min(1),
   radioCallSign: z.string().trim().default(''),
   licensePlate: z.string().trim().default(''),
