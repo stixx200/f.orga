@@ -34,7 +34,7 @@ export default defineWebModule({
     { id: 'review', area: 'kpi', order: 10, component: ReviewTile },
     { id: 'billing', area: 'kpi', permission: RELEASE, order: 15, component: BillingTile },
     { id: 'my-open', area: 'kpi', permission: WRITE, order: 20, component: MyOpenTile },
-    { id: 'recent', area: 'main', order: 10, component: RecentIncidents },
+    { id: 'recent', area: 'main', permission: READ, order: 10, component: RecentIncidents },
   ],
   useNavigationBadges,
   extensions: {
