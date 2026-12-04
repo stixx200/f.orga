@@ -68,6 +68,15 @@ describe('equipment', () => {
     expect(((await get('/equipment/categories')).body as { key: string; tracking: string }[]).find((c) => c.key === 'hoses')?.tracking).toBe('item');
   });
 
+  it('lets the commander see equipment, defects and due inspections without maintaining them', async () => {
+    const roles = (await get('/core/roles')).body as { id: string; templateKey: string }[];
+    await post('/core/users', { username: 'kommandant', displayName: 'Kommandant', password: 'auch-sehr-geheim', roles: [{ roleId: roles.find((r) => r.templateKey === 'commander')!.id, departmentId: null }] }).expect(201);
+    const commander = await test.login({ username: 'kommandant', password: 'auch-sehr-geheim' });
+    await get('/equipment/items', commander).expect(200);
+    await get('/equipment/defects?open=true', commander).expect(200);
+    await post('/equipment/items', { inventoryNumber: 'K-1', name: 'Nicht erlaubt', typeKey: 'scba', categoryKey: 'breathing', departmentId: ids.musterstadt }, commander).expect(403);
+  });
+
   it('manages items with due inspections per department', async () => {
     await put('/core/settings/equipment.settings', { locations: ['Atemschutzwerkstatt', 'Gesamtlager', 'Gesamtlager – verschmutzt'] }).expect(200);
     const item = { inventoryNumber: 'AS-PA-0001', name: 'Pressluftatmer 1', typeKey: 'scba', categoryKey: 'breathing', departmentId: ids.musterstadt, vehicleId: ids.lf, loadingPlace: 'G1', location: 'Atemschutzwerkstatt' };

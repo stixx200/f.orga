@@ -135,7 +135,7 @@ const de = {
     remove: 'Entfernen', add: 'Gerät oder Verbrauchsmaterial hinzufügen …',
     suggestion: 'Atemschutz im Bericht – Vorschlag: {{items}}', takeSuggestion: 'Übernehmen',
   },
-  dashboard: { due: 'Prüfungen fällig', dueHint_one: '{{count}} Gerät defekt', dueHint_other: '{{count}} Geräte defekt' },
+  dashboard: { defects: 'Offene Mängel', due: 'Prüfungen fällig', dueHint_one: '{{count}} Gerät defekt', dueHint_other: '{{count}} Geräte defekt' },
   me: {
     title: 'Mangel melden', hint: 'Gerät über Inventarnummer oder Bezeichnung suchen; am Gerät geht es auch über den QR-Code.', item: 'Gerät', search: 'Inventarnummer, Bezeichnung, Barcode oder RFID',
     notFound: 'Kein Gerät gefunden.', scan: 'Scannen', scanTitle: 'Etikett oder Barcode scannen', scanNotFound: '„{{code}}“: kein Gerät gefunden, für das Sie einen Mangel melden können.',
@@ -311,7 +311,7 @@ const en: typeof de = {
     remove: 'Remove', add: 'Add equipment or consumables …',
     suggestion: 'Breathing apparatus in the report – suggested: {{items}}', takeSuggestion: 'Add',
   },
-  dashboard: { due: 'Inspections due', dueHint_one: '{{count}} item defective', dueHint_other: '{{count}} items defective' },
+  dashboard: { defects: 'Open defects', due: 'Inspections due', dueHint_one: '{{count}} item defective', dueHint_other: '{{count}} items defective' },
   me: {
     title: 'Report a defect', hint: 'Search the item by inventory number or name; at the item, the QR code works as well.', item: 'Item', search: 'Inventory number, name, barcode or RFID',
     notFound: 'No item found.', scan: 'Scan', scanTitle: 'Scan label or barcode', scanNotFound: '"{{code}}": no item found that you may report a defect for.',
