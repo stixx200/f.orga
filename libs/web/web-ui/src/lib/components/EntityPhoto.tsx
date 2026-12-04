@@ -141,6 +141,7 @@ export function EntityPhoto({
   size = 160,
   searchQuery,
   label,
+  fallback,
 }: {
   type: string;
   id: string;
@@ -148,12 +149,21 @@ export function EntityPhoto({
   size?: number;
   searchQuery?: string;
   label?: string;
+  /** Record whose photo is shown (marked as inherited) while this record has none of its own. */
+  fallback?: { type: string; id: string };
 }) {
   const { t } = useTranslation('common');
   const capabilities = useAttachmentCapabilities();
   const key = attachmentsKey(type, id);
   const { data = [] } = useQuery({ queryKey: key, queryFn: () => api<Attachment[]>(`core/attachments?${query(type, id)}`) });
   const photo = data.find((a) => a.contentType.startsWith('image/'));
+  const inheritedKey = attachmentsKey(fallback?.type ?? '', fallback?.id ?? '');
+  const { data: inheritedData = [] } = useQuery({
+    queryKey: inheritedKey,
+    queryFn: () => api<Attachment[]>(`core/attachments?${query(fallback!.type, fallback!.id)}`),
+    enabled: Boolean(fallback) && !photo,
+  });
+  const inherited = photo ? undefined : inheritedData.find((a) => a.contentType.startsWith('image/'));
   const [dialog, setDialog] = useState<'search' | 'url' | null>(null);
   const [removing, setRemoving] = useState(false);
   const files = useRef<HTMLInputElement>(null);
@@ -173,6 +183,11 @@ export function EntityPhoto({
     <Stack align="center" gap="xs">
       {photo ? (
         <Image src={apiUrl(`core/attachments/${photo.id}/file`)} alt={label ?? ''} w={size} h={size} fit="contain" radius="sm" />
+      ) : inherited ? (
+        <>
+          <Image src={apiUrl(`core/attachments/${inherited.id}/file`)} alt={label ?? ''} w={size} h={size} fit="contain" radius="sm" />
+          <Text size="xs" c="dimmed">{t('photo.inherited')}</Text>
+        </>
       ) : (
         <Text size="sm" c="dimmed">{t('photo.none')}</Text>
       )}

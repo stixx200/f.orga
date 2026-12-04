@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Item } from '@forga/clothing-contracts';
 import { can, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader } from '@forga/web-ui';
+import { DataTable, PageHeader, PhotoThumb, usePhotoIndex } from '@forga/web-ui';
 import { MANAGE, useArticleName, useArticles, useItems, usePersonName } from '../api';
 import { BlockBadges, Due, ItemStatusBadge } from '../parts';
 import { ItemDialog } from './ItemDialog';
@@ -32,6 +32,19 @@ export function ItemsPage() {
   }, [all, articleKeys]);
   const items = all.filter((i) => (!articleKeys.length || articleKeys.includes(i.articleKey)) && (!sizes.length || sizes.includes(i.size)));
   const articleName = useArticleName();
+  const itemPhotos = usePhotoIndex('clothing.item');
+  const articlePhotos = usePhotoIndex('clothing.article');
+  // The own photo of a piece wins; otherwise the photo of its article.
+  const photos = useMemo(() => {
+    const byKey = new Map(articles.map((a) => [a.key, a.id]));
+    const merged = new Map(itemPhotos);
+    for (const item of all) {
+      const own = itemPhotos.get(item.id);
+      const inherited = articlePhotos.get(byKey.get(item.articleKey) ?? '');
+      if (!own && inherited) merged.set(item.id, inherited);
+    }
+    return merged;
+  }, [all, articles, itemPhotos, articlePhotos]);
   const personName = usePersonName();
   return (
     <Stack gap="lg">
@@ -72,7 +85,7 @@ export function ItemsPage() {
         empty={isLoading ? t('loading') : t('items.empty')}
         columns={[
           { key: 'number', header: t('items.inventoryNumber'), render: (i) => <Text fw={700} size="sm" c="brand">{i.inventoryNumber}</Text> },
-          { key: 'article', header: t('items.article'), render: (i) => articleName(i.articleKey) },
+          { key: 'article', header: t('items.article'), render: (i) => <Group gap="sm" wrap="nowrap"><PhotoThumb photos={photos} id={i.id} />{articleName(i.articleKey)}</Group> },
           { key: 'size', header: t('items.size'), render: (i) => i.size },
           { key: 'status', header: t('items.status'), render: (i) => <Group gap={4}><ItemStatusBadge status={i.status} /><BlockBadges item={i} /></Group> },
           { key: 'holder', header: t('items.holder'), render: (i) => personName(i.holderId) },
