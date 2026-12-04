@@ -49,6 +49,8 @@ export const ItemSchema = defineEntity({
     /** No foreign key: the person belongs to the master data module. */
     holderId: p.string().nullable().index(),
     issuedOn: p.string().length(10).nullable(),
+    /** While this piece is issued as a replacement for a washed one: the id of the washed piece (swap garment). */
+    swapForId: p.string().nullable().index(),
     createdOn: p.string().length(10),
     version: p.integer().version(),
   },

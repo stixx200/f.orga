@@ -89,6 +89,7 @@ export function ItemsPage() {
           { key: 'size', header: t('items.size'), render: (i) => i.size },
           { key: 'status', header: t('items.status'), render: (i) => <Group gap={4}><ItemStatusBadge status={i.status} /><BlockBadges item={i} /></Group> },
           { key: 'holder', header: t('items.holder'), render: (i) => personName(i.holderId) },
+          { key: 'swap', header: t('items.swapFor'), render: (i) => all.find((o) => o.id === i.swapForId)?.inventoryNumber ?? '' },
           { key: 'impregnation', header: t('items.impregnationDue'), render: (i) => <Due date={i.impregnationDueOn} /> },
           { key: 'inspection', header: t('items.inspectionDue'), render: (i) => <Due date={i.inspectionDueOn} /> },
         ]}
