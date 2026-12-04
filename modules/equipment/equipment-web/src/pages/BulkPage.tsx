@@ -9,26 +9,12 @@ import { vehicleLabel } from '@forga/masterdata-contracts';
 import { formatDate, localDate, send, upload, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
 import { ActionBar, DataTable, HeaderCheckbox, matchesSearch, PageHeader, Panel, ResetFilters, signalScan, useAction } from '@forga/web-ui';
 import { keys, useCategories, useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePersons, usePlace, useRecentCategories, useStations, useVehicles } from '../api';
+import { stillOffered, withSubcategories } from '../facets';
 import { DueDate, InspectionResultField, LocationField, ProtocolInput, ScanField } from '../parts';
 import { matchesCode, scannedCode } from './ScanDialog';
 
 const label = (item: Item) => `${item.inventoryNumber} · ${item.name}`;
 const placeKey = (item: Pick<Item, 'vehicleId' | 'stationId'>) => (item.vehicleId ? `v:${item.vehicleId}` : item.stationId ? `s:${item.stationId}` : 'none');
-
-/** The category with all its subcategories. */
-function withSubcategories(categories: Category[], key: string): Set<string> {
-  const found = new Set([key]);
-  for (let grown = true; grown; ) {
-    grown = false;
-    for (const c of categories) {
-      if (c.parentKey && found.has(c.parentKey) && !found.has(c.key)) {
-        found.add(c.key);
-        grown = true;
-      }
-    }
-  }
-  return found;
-}
 
 /**
  * Bulk booking: choose the kind of equipment, tick or scan any of its items, then optionally record one
@@ -87,7 +73,9 @@ export function BulkPage() {
     const next = kind ? (item.dues.find((d) => d.key === kind)?.dueOn ?? null) : item.nextDue;
     return Boolean(next && next <= soon);
   };
-  const locations = [...new Map(candidates.map((i) => [placeKey(i), place(i) || t('bulk.noPlace')])).entries()].toSorted((a, b) => a[1].localeCompare(b[1], i18n.language));
+  // Department and place offer only what the other one leaves (the chosen value stays).
+  const departmentIds = stillOffered(candidates, (i) => !location || placeKey(i) === location, (i) => i.departmentId, departmentId);
+  const locations = [...new Map(candidates.filter((i) => !departmentId || i.departmentId === departmentId || placeKey(i) === location).map((i) => [placeKey(i), place(i) || t('bulk.noPlace')])).entries()].toSorted((a, b) => a[1].localeCompare(b[1], i18n.language));
   // Selected rows stay visible even when the filter would hide them.
   const filtered = candidates.filter(
     (i) =>
@@ -302,7 +290,7 @@ export function BulkPage() {
         <Stack gap="xs">
           <Group align="end">
             <TextInput type="search" label={t('items.search')} leftSection={<IconSearch size={16} />} value={query} onChange={(e) => setQuery(e.currentTarget.value)} w={220} />
-            <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
+            <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.filter((d) => departmentIds.has(d.id)).map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
             <Select label={t('fields.place')} placeholder={t('items.all')} data={locations.map(([value, name]) => ({ value, label: name }))} value={location} onChange={setLocation} clearable searchable />
             <Switch label={t('bulk.dueOnly')} checked={dueOnly} onChange={(e) => setDueOnly(e.currentTarget.checked)} mb={8} />
             <ResetFilters changed={storedChanged} onReset={() => { resetStored(); setSelected([]); }} />

@@ -65,15 +65,30 @@ export function PersonsPage() {
   const department = (id: string | null) => departments.find((d) => d.id === id)?.shortName ?? '';
   const name = (entry: { name: { de: string; en: string } }) => (i18n.language === 'en' ? entry.name.en : entry.name.de);
 
-  const rows = useMemo(() => {
+  // The rows and, per filter, what it still offers: the values among the persons that fit all the other filters.
+  const { rows, offered } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return persons
-      .filter((p) => !statuses.length || statuses.includes(p.status))
-      .filter((p) => !departmentIds.length || p.departmentIds.some((d) => departmentIds.includes(d)))
-      .filter((p) => matchesSearch([p.firstName, p.lastName, p.personnelNumber, p.email, p.phoneMobile], q))
-      .filter((p) => !qualifications.length || p.qualifications.some((x) => qualifications.includes(x)))
-      .filter((p) => !ranks.length || (p.rank !== null && ranks.includes(p.rank)))
-      .filter((p) => !groupIds.length || groups.some((g) => groupIds.includes(g.id) && (g.memberIds.includes(p.id) || g.leaderId === p.id)));
+    const fits = (skip: string) => (p: (typeof persons)[number]) =>
+      (!statuses.length || statuses.includes(p.status)) &&
+      (skip === 'department' || !departmentIds.length || p.departmentIds.some((d) => departmentIds.includes(d))) &&
+      matchesSearch([p.firstName, p.lastName, p.personnelNumber, p.email, p.phoneMobile], q) &&
+      (skip === 'qualification' || !qualifications.length || p.qualifications.some((x) => qualifications.includes(x))) &&
+      (skip === 'rank' || !ranks.length || (p.rank !== null && ranks.includes(p.rank))) &&
+      (skip === 'group' || !groupIds.length || groups.some((g) => groupIds.includes(g.id) && (g.memberIds.includes(p.id) || g.leaderId === p.id)));
+    const gather = (skip: string, chosen: string[], values: (p: (typeof persons)[number]) => (string | null)[]) => {
+      const found = new Set(chosen);
+      for (const p of persons.filter(fits(skip))) for (const v of values(p)) if (v) found.add(v);
+      return found;
+    };
+    return {
+      rows: persons.filter(fits('')),
+      offered: {
+        departments: gather('department', departmentIds, (p) => p.departmentIds),
+        qualifications: gather('qualification', qualifications, (p) => p.qualifications),
+        ranks: gather('rank', ranks, (p) => [p.rank]),
+        groups: new Set([...groupIds, ...groups.filter((g) => persons.filter(fits('group')).some((p) => g.memberIds.includes(p.id) || g.leaderId === p.id)).map((g) => g.id)]),
+      },
+    };
   }, [persons, statuses, departmentIds, query, qualifications, ranks, groupIds, groups]);
   // "Meine Gruppe": the groups the user leads, in all departments and statuses except those who left.
   const mine = myGroups.length > 0 && groupIds.length === myGroups.length && myGroups.every((g) => groupIds.includes(g.id));
@@ -114,14 +129,14 @@ export function PersonsPage() {
       {filtersChanged && <Group justify="flex-end"><ResetFilters changed={filtersChanged} onReset={resetFilters} /></Group>}
       <Group grow align="end">
         <TextInput type="search" label={t('persons.search')} placeholder={t('persons.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
-        <MultiSelect label={t('persons.department')} placeholder={departmentIds.length ? undefined : t('persons.allDepartments')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentIds} onChange={setDepartmentIds} clearable searchable />
-        <MultiSelect label={t('persons.qualification')} placeholder={qualifications.length ? undefined : t('persons.all')} data={qualificationEntries.map((q) => ({ value: q.key, label: name(q) }))} value={qualifications} onChange={setQualifications} clearable searchable />
-        <MultiSelect label={t('persons.rank')} placeholder={ranks.length ? undefined : t('persons.all')} data={rankEntries.map((r) => ({ value: r.key, label: name(r) }))} value={ranks} onChange={setRanks} clearable searchable />
+        <MultiSelect label={t('persons.department')} placeholder={departmentIds.length ? undefined : t('persons.allDepartments')} data={departments.filter((d) => offered.departments.has(d.id)).map((d) => ({ value: d.id, label: d.name }))} value={departmentIds} onChange={setDepartmentIds} clearable searchable />
+        <MultiSelect label={t('persons.qualification')} placeholder={qualifications.length ? undefined : t('persons.all')} data={qualificationEntries.filter((q) => offered.qualifications.has(q.key)).map((q) => ({ value: q.key, label: name(q) }))} value={qualifications} onChange={setQualifications} clearable searchable />
+        <MultiSelect label={t('persons.rank')} placeholder={ranks.length ? undefined : t('persons.all')} data={rankEntries.filter((r) => offered.ranks.has(r.key)).map((r) => ({ value: r.key, label: name(r) }))} value={ranks} onChange={setRanks} clearable searchable />
         {groups.length > 0 && (
           <MultiSelect
             label={t('persons.group')}
             placeholder={groupIds.length ? undefined : t('persons.all')}
-            data={groups.map((g) => ({ value: g.id, label: `${g.name} (${departments.find((d) => d.id === g.departmentId)?.shortName ?? ''})` }))}
+            data={groups.filter((g) => offered.groups.has(g.id)).map((g) => ({ value: g.id, label: `${g.name} (${departments.find((d) => d.id === g.departmentId)?.shortName ?? ''})` }))}
             value={groupIds}
             onChange={setGroupIds}
             clearable
