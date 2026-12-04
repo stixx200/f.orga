@@ -34,7 +34,14 @@ test('administrator maintains the organization', async ({ browser }) => {
   await dialog.getByLabel(/^Bezeichnung/).fill('E2E-KdoW');
   await choose(page, 'Fahrzeugtyp', 'KdoW');
   await dialog.getByRole('button', { name: 'Speichern' }).click();
-  await expect(page.getByRole('cell', { name: 'E2E-KdoW' })).toBeVisible();
+  // A new vehicle opens on its own page; delete it there, then back to the department.
+  await expect(page.getByRole('heading', { name: /E2E-KdoW/, level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Löschen …' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Löschen' }).click();
+  await expect(page.getByRole('heading', { name: 'Fahrzeuge', level: 1 })).toBeVisible();
+  await page.goto('/masterdata/organization');
+  await page.getByText(name).first().click();
+  await expect(page.getByRole('heading', { name })).toBeVisible();
 
   // The department cannot be removed while it has a station.
   await page.getByRole('button', { name: 'Löschen …' }).click();
@@ -42,11 +49,7 @@ test('administrator maintains the organization', async ({ browser }) => {
   await expect(page.getByText('Der Abteilung sind noch Wachen zugeordnet.')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
 
-  // Remove vehicle, station and department.
-  await page.getByRole('cell', { name: 'E2E-KdoW' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Löschen …' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Löschen' }).click();
-  await expect(page.getByRole('cell', { name: 'E2E-KdoW' })).toHaveCount(0);
+  // Remove station and department.
   await page.getByRole('cell', { name: 'E2E-Wache' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Löschen …' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Löschen' }).click();
