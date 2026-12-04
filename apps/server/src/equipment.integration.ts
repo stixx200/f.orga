@@ -55,6 +55,15 @@ describe('equipment', () => {
     expect((await post('/equipment/templates/dguv', {}).expect(201)).body).toEqual({ categories: 0, inspections: 0, types: 0 });
     const scba = ((await get('/equipment/types').expect(200)).body as { key: string; inspections: { key: string; intervalMonths: number | null }[] }[]).find((t) => t.key === 'scba')!;
     expect(scba.inspections.map((i) => [i.key, i.intervalMonths])).toEqual([['scba-check', 6], ['scba-overhaul', 72], ['scba-after-use', null]]);
+    // Pumps, rescue equipment and breathing apparatus carry the types of a brigade's annual inspection day.
+    const types = (await get('/equipment/types').expect(200)).body as { key: string; categoryKey: string; inspections: { key: string; intervalMonths: number | null; form: { kind: string; fields?: { id: string; unit: string; required: boolean }[] } }[] }[];
+    const byKey = (key: string) => types.find((t) => t.key === key)!;
+    expect(byKey('submersible-pump')).toMatchObject({ categoryKey: 'pumps' });
+    expect(byKey('submersible-pump').inspections.map((i) => i.key)).toEqual(['submersible-pump-annual', 'electrical']);
+    expect(byKey('rope-bag')).toMatchObject({ categoryKey: 'rescue' });
+    expect(byKey('demand-valve').inspections.map((i) => [i.key, i.intervalMonths])).toEqual([['demand-valve-check', 6], ['scba-overhaul', 72]]);
+    // The pressure test of a hose has check points and stays bookable in bulk (no fillable form).
+    expect(byKey('pressure-hose-b').inspections[0]).toMatchObject({ key: 'hose-washing', form: { kind: 'none' } });
     // The template creates catalog entries once per key; the types reference them.
     const catalog = (await get('/equipment/inspection-types').expect(200)).body as { key: string; inUse: number }[];
     expect(catalog.filter((x) => x.key === 'rescue-annual')).toHaveLength(1);
