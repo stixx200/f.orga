@@ -20,6 +20,7 @@ import {
   ItemIssueInput,
   ItemReturnInput,
   type PersonClothing,
+  FinishLaundryInput,
   ReturnManyInput,
   SizeProfileInput,
   type StockRow,
@@ -114,6 +115,14 @@ export class ClothingController {
   @RequirePermissions(ISSUE)
   returnMany(@Body(new ZodPipe(ReturnManyInput)) input: Parsed<typeof ReturnManyInput>, @CurrentUser() user: AuthenticatedUser): Promise<Item[]> {
     return this.clothing.returnMany(user, input);
+  }
+
+  /** The washed piece is back: issued to the holder of its swap garment, which comes back into stock. */
+  @Post('items/:id/finish-laundry')
+  @HttpCode(200)
+  @RequirePermissions(ISSUE)
+  finishLaundry(@Param('id') id: string, @Body(new ZodPipe(FinishLaundryInput)) input: Parsed<typeof FinishLaundryInput>, @CurrentUser() user: AuthenticatedUser): Promise<Item[]> {
+    return this.clothing.finishLaundry(user, id, input);
   }
 
   @Post('items/:id/retire')

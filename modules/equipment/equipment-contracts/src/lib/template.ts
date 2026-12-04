@@ -4,8 +4,8 @@ import type { CategoryInput, EquipmentTypeInput, InspectionType } from './equipm
 const catalog = new Map<string, InspectionType>();
 
 const c = (key: string, de: string, en: string, extra: Partial<CategoryInput> = {}): CategoryInput => ({ key, name: { de, en }, ...extra });
-const i = (key: string, de: string, en: string, intervalMonths: number | null, inspector: InspectionType['inspector'] = 'competent-person', trigger: InspectionType['trigger'] = 'periodic', checklist: string[] = []): InspectionType => {
-  const type: InspectionType = { key, name: { de, en }, intervalMonths, trigger, inspector, checklist, form: { kind: 'none' } };
+const i = (key: string, de: string, en: string, intervalMonths: number | null, inspector: InspectionType['inspector'] = 'competent-person', trigger: InspectionType['trigger'] = 'periodic', checklist: string[] = [], form: InspectionType['form'] = { kind: 'none' }): InspectionType => {
+  const type: InspectionType = { key, name: { de, en }, intervalMonths, trigger, inspector, checklist, form };
   // One entry per key: a second definition with other content would be dropped silently, so it is an error.
   const known = catalog.get(key);
   if (known && JSON.stringify(known) !== JSON.stringify(type)) throw new Error(`Inspection type "${key}" is defined twice with different content`);
@@ -15,6 +15,15 @@ const i = (key: string, de: string, en: string, intervalMonths: number | null, i
 const t = (key: string, de: string, en: string, categoryKey: string, inspections: InspectionType[], properties: string[] = []): EquipmentTypeInput => ({
   key, name: { de, en }, categoryKey, inspectionKeys: inspections.map((x) => x.key), properties,
 });
+
+/**
+ * Pressure test of a hose after washing. The test pressure goes into the measurements: a fillable form would block the bulk
+ * booking of washed hoses (bulk booking records no form values), and bulk booking after the hose workshop is the usual case.
+ */
+const hoseWashing = i('hose-washing', 'Druckprüfung nach Wäsche', 'Pressure test after washing', null, 'competent-person', 'after-washing', ['Schlauchkörper ohne Beschädigung', 'Kupplungen und Dichtungen', 'Druckprobe ohne Leckage']);
+/** Overhaul of breathing apparatus and demand valves: the interval is a starting value, the manufacturer's data prevails. */
+const overhaul = i('scba-overhaul', 'Grundüberholung', 'Overhaul', 72, 'expert');
+const electrical = i('electrical', 'Elektrische Prüfung', 'Electrical test', 12, 'electrician');
 
 const VISUAL = ['Sichtprüfung äußerer Zustand', 'Funktion', 'Kennzeichnung lesbar'];
 
@@ -99,22 +108,25 @@ export const DGUV_CATEGORIES: CategoryInput[] = [
  */
 export const DGUV_TYPES: EquipmentTypeInput[] = [
   t('full-face-mask', 'Vollmaske', 'Full face mask', 'breathing', [i('mask-check', 'Prüfung Vollmaske', 'Mask inspection', 6, 'competent-person', 'periodic', ['Dichtheit', 'Ausatemventil', 'Sichtscheibe']), i('mask-after-use', 'Reinigung und Prüfung nach Gebrauch', 'Cleaning and check after use', null, 'competent-person', 'after-use')]),
-  t('scba', 'Pressluftatmer', 'Self-contained breathing apparatus', 'breathing', [i('scba-check', 'Sicht- und Funktionsprüfung', 'Visual and function check', 6, 'competent-person', 'periodic', ['Hochdruckdichtheit', 'Warnsignal', 'Lungenautomat']), i('scba-overhaul', 'Grundüberholung', 'Overhaul', 72, 'expert'), i('scba-after-use', 'Prüfung nach Gebrauch', 'Check after use', null, 'competent-person', 'after-use')]),
+  t('scba', 'Pressluftatmer', 'Self-contained breathing apparatus', 'breathing', [i('scba-check', 'Sicht- und Funktionsprüfung', 'Visual and function check', 6, 'competent-person', 'periodic', ['Hochdruckdichtheit', 'Warnsignal', 'Lungenautomat']), overhaul, i('scba-after-use', 'Prüfung nach Gebrauch', 'Check after use', null, 'competent-person', 'after-use')]),
+  t('demand-valve', 'Lungenautomat', 'Demand valve', 'breathing', [i('demand-valve-check', 'Prüfung Lungenautomat', 'Demand valve inspection', 6, 'competent-person', 'periodic', ['Dichtheit', 'Funktion Überdruck', 'Warnsignal', 'Mitteldruckanschluss']), overhaul]),
   t('air-cylinder', 'Atemluftflasche', 'Breathing air cylinder', 'breathing', [i('cylinder-check', 'Sichtprüfung', 'Visual check', 1), i('cylinder-pressure', 'Festigkeitsprüfung', 'Pressure test', 60, 'expert')], ['Füllmenge', 'Druck']),
   t('chemical-suit', 'Chemikalienschutzanzug Typ 1', 'Chemical protection suit type 1', 'breathing', [i('csa-check', 'Prüfung', 'Inspection', 12), i('csa-leak', 'Dichtheitsprüfung', 'Leak test', 12)]),
-  t('pressure-hose-b', 'Druckschlauch B', 'Pressure hose B', 'hoses', [i('hose-washing', 'Druckprüfung nach Wäsche', 'Pressure test after washing', null, 'competent-person', 'after-washing')], ['Länge']),
-  t('pressure-hose-c', 'Druckschlauch C', 'Pressure hose C', 'hoses', [i('hose-washing', 'Druckprüfung nach Wäsche', 'Pressure test after washing', null, 'competent-person', 'after-washing')], ['Länge']),
+  t('pressure-hose-b', 'Druckschlauch B', 'Pressure hose B', 'hoses', [hoseWashing], ['Länge']),
+  t('pressure-hose-c', 'Druckschlauch C', 'Pressure hose C', 'hoses', [hoseWashing], ['Länge']),
   t('suction-hose', 'Saugschlauch', 'Suction hose', 'hoses', [i('suction-hose-annual', 'Jährliche Prüfung Saugschlauch', 'Annual inspection of suction hose', 12, 'competent-person', 'periodic', ['Verformung und Beschädigung des Schlauchkörpers', 'Spiralverstärkung und Wandung', 'Kupplungen und Dichtungen', 'Vakuum- und Dichtheitsprobe', 'Kennzeichnung lesbar'])]),
   t('portable-ladder', 'Tragbare Leiter', 'Portable ladder', 'ladders', [i('ladder-visual', 'Sichtprüfung', 'Visual check', 12, 'competent-person', 'periodic', VISUAL), i('ladder-load', 'Belastungsprüfung', 'Load test', 24)]),
   t('hydraulic-rescue', 'Hydraulisches Rettungsgerät', 'Hydraulic rescue tool', 'rescue', [i('rescue-annual', 'Jährliche Prüfung Rettungsgerät', 'Annual inspection of rescue tool', 12, 'competent-person', 'periodic', ['Hydraulikschläuche und Kupplungen (Beschädigung, Alter)', 'Dichtheit, keine Leckage', 'Druckbegrenzung und Funktion', 'Schneid- und Spreizelemente (Verschleiß, Risse)', 'Funktion unter Last', 'Kennzeichnung lesbar']), i('rescue-load', 'Belastungsprüfung', 'Load test', 36)]),
   t('lifting-bag', 'Hebekissen', 'Lifting bag', 'rescue', [i('lifting-bag-annual', 'Jährliche Prüfung Hebekissen', 'Annual inspection of lifting bag', 12, 'competent-person', 'periodic', ['Hülle ohne Risse und Schnitte', 'Anschlüsse und Schläuche', 'Steuergerät und Druckminderer', 'Funktionsprüfung mit Druck', 'Kennzeichnung lesbar']), i('bag-pressure', 'Druckprüfung', 'Pressure test', 60)]),
   t('fall-protection', 'Absturzsicherung', 'Fall protection', 'rescue', [i('fall-check', 'Prüfung durch Sachkundigen', 'Inspection by expert', 12, 'fall-protection-expert')]),
-  t('generator', 'Stromerzeuger', 'Generator', 'electrical', [i('electrical', 'Elektrische Prüfung', 'Electrical test', 12, 'electrician')]),
-  t('cable-reel', 'Leitungsroller', 'Cable reel', 'electrical', [i('electrical', 'Elektrische Prüfung', 'Electrical test', 12, 'electrician')]),
-  t('floodlight', 'Strahler', 'Floodlight', 'electrical', [i('electrical', 'Elektrische Prüfung', 'Electrical test', 12, 'electrician')]),
+  t('generator', 'Stromerzeuger', 'Generator', 'electrical', [electrical]),
+  t('cable-reel', 'Leitungsroller', 'Cable reel', 'electrical', [electrical]),
+  t('floodlight', 'Strahler', 'Floodlight', 'electrical', [electrical]),
   t('chainsaw', 'Motorsäge', 'Chainsaw', 'rescue', [i('chainsaw-annual', 'Jährliche Prüfung Motorsäge', 'Annual inspection of chainsaw', 12, 'competent-person', 'periodic', ['Kettenbremse', 'Kettenfangbolzen', 'Handschutz', 'Gashebelsperre', 'Schwingungsdämpfer', 'Kette und Schwert (Verschleiß, Schärfe)', 'Schalldämpfer und Funkenfänger', 'Stopp-Schalter'])]),
   t('extinguisher', 'Feuerlöscher', 'Fire extinguisher', 'extinguishers', [i('extinguisher-check', 'Prüfung', 'Inspection', 24)]),
   t('portable-pump', 'Tragkraftspritze', 'Portable pump', 'pumps', [i('pump-annual', 'Jährliche Prüfung Pumpe', 'Annual inspection of pump', 12, 'competent-person', 'periodic', ['Vakuum- und Saugprobe', 'Druckprobe', 'Förderleistung nach Herstellerangabe', 'Entlüftungseinrichtung', 'Ölstand und Kraftstoffsystem', 'Zündung und Elektrik'])]),
+  t('submersible-pump', 'Tauchpumpe', 'Submersible pump', 'pumps', [i('submersible-pump-annual', 'Jährliche Prüfung Tauchpumpe', 'Annual inspection of submersible pump', 12, 'competent-person', 'periodic', ['Gehäuse und Anschlüsse', 'Saugsieb und Laufrad', 'Zuleitung und Stecker (Sichtprüfung)', 'Funktionsprobe', 'Kennzeichnung lesbar']), electrical]),
+  t('rope-bag', 'Leinenbeutel', 'Rope bag', 'rescue', [i('rope-bag-annual', 'Jährliche Prüfung Leinenbeutel', 'Annual inspection of rope bag', 12, 'competent-person', 'periodic', ['Leine ohne Beschädigung, Scheuerstellen und Verschmutzung', 'Befestigungsmittel und Karabiner', 'Beutel und Verschluss', 'Kennzeichnung und Alter der Leine'])]),
   t('handheld-radio', 'Handfunkgerät', 'Handheld radio', 'radio', [i('radio-check', 'Funktionsprüfung', 'Function check', 6, 'user')]),
   t('gas-detector', 'Gasmessgerät', 'Gas detector', 'radio', [i('calibration', 'Kalibrierung nach Hersteller', 'Calibration per manufacturer', 12, 'expert')]),
   t('fuel-can', 'Kraftstoffkanister PE', 'Fuel can PE', 'consumables', [i('can-check', 'Sichtprüfung', 'Visual check', 6)]),

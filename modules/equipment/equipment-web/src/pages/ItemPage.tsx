@@ -188,7 +188,7 @@ export function ItemPage() {
         }
       />
       {retired && item.retirement && <Notice kind="info">{t('item.retiredOn', { date: formatDate(item.retirement.date, i18n.language), reason: i18n.exists(`equipment:vehicle.retiredReason.${item.retirement.reason}`) ? t(`vehicle.retiredReason.${item.retirement.reason}`) : item.retirement.reason })}</Notice>}
-      {item.blocked && !retired && <Notice kind="error">{t('item.blocked')}</Notice>}
+      {item.blocked && !retired && <Notice kind="warning">{t('item.blocked')}</Notice>}
       {item.status === 'in-inspection' && <Notice kind="warning">{t('item.awaitingInspection')}</Notice>}
       {item.openDefects > 0 && <Notice kind="error">{t('item.openDefects', { count: item.openDefects })}</Notice>}
       {may(READ) ? (
@@ -233,7 +233,7 @@ export function ItemPage() {
           <Tabs.Panel value="inspections"><InspectionsTab item={item} canInspect={canInspect && !retired} /></Tabs.Panel>
           <Tabs.Panel value="defects"><DefectsTab item={item} canWrite={canWrite} /></Tabs.Panel>
           <Tabs.Panel value="incidents"><IncidentsTab item={item} /></Tabs.Panel>
-          <Tabs.Panel value="history"><HistoryTimeline entity="equipment.item" id={item.id} /></Tabs.Panel>
+          <Tabs.Panel value="history"><HistoryTimeline entity="equipment.item" id={item.id} fieldLabels={t('historyFields', { returnObjects: true }) as Record<string, string>} /></Tabs.Panel>
         </Tabs>
       ) : (
         <Notice kind="info">{t('item.reportOnly')}</Notice>
