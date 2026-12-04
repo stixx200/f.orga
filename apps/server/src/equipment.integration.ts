@@ -55,6 +55,15 @@ describe('equipment', () => {
     expect((await post('/equipment/templates/dguv', {}).expect(201)).body).toEqual({ categories: 0, inspections: 0, types: 0 });
     const scba = ((await get('/equipment/types').expect(200)).body as { key: string; inspections: { key: string; intervalMonths: number | null }[] }[]).find((t) => t.key === 'scba')!;
     expect(scba.inspections.map((i) => [i.key, i.intervalMonths])).toEqual([['scba-check', 6], ['scba-overhaul', 72], ['scba-after-use', null]]);
+    // Pumps, rescue equipment and breathing apparatus carry the types of a brigade's annual inspection day.
+    const types = (await get('/equipment/types').expect(200)).body as { key: string; categoryKey: string; inspections: { key: string; intervalMonths: number | null; form: { kind: string; fields?: { id: string; unit: string; required: boolean }[] } }[] }[];
+    const byKey = (key: string) => types.find((t) => t.key === key)!;
+    expect(byKey('submersible-pump')).toMatchObject({ categoryKey: 'pumps' });
+    expect(byKey('submersible-pump').inspections.map((i) => i.key)).toEqual(['submersible-pump-annual', 'electrical']);
+    expect(byKey('rope-bag')).toMatchObject({ categoryKey: 'rescue' });
+    expect(byKey('demand-valve').inspections.map((i) => [i.key, i.intervalMonths])).toEqual([['demand-valve-check', 6], ['scba-overhaul', 72]]);
+    // The pressure test of a hose has check points and stays bookable in bulk (no fillable form).
+    expect(byKey('pressure-hose-b').inspections[0]).toMatchObject({ key: 'hose-washing', form: { kind: 'none' } });
     // The template creates catalog entries once per key; the types reference them.
     const catalog = (await get('/equipment/inspection-types').expect(200)).body as { key: string; inUse: number }[];
     expect(catalog.filter((x) => x.key === 'rescue-annual')).toHaveLength(1);
@@ -161,6 +170,8 @@ describe('equipment', () => {
     expect(inspection.nextDueOn > today).toBe(true);
     const external = (await post(`/equipment/items/${ids.scba}/inspections`, { inspectionKey: 'scba-overhaul', date: today, inspectorCompany: 'Dräger Service', result: 'passed' }, officer).expect(201)).body;
     expect(external.qualificationWarning).toBe(false);
+    // A type that asks for a competent person without any inspector warns, too (nobody can tell who inspected).
+    expect((await post(`/equipment/items/${ids.scba}/inspections`, { inspectionKey: 'scba-overhaul', date: today, result: 'passed' }, officer).expect(201)).body.qualificationWarning).toBe(true);
     await post(`/equipment/items/${ids.scba}/inspections`, { inspectionKey: 'gibt-es-nicht', date: today, result: 'passed' }, officer).expect(400);
     // No inspections in the future, the next due date after the inspection.
     expect((await post(`/equipment/items/${ids.scba}/inspections`, { inspectionKey: 'scba-check', date: '2099-01-01', result: 'passed' }, officer).expect(400)).body.code).toBe('equipment.inspectionInFuture');
@@ -183,7 +194,7 @@ describe('equipment', () => {
     expect((await get('/equipment/inspections/bulk/recent', agw).expect(200)).body).toEqual({ categoryKeys: [] });
     hose = (await get(`/equipment/items/${ids.hose}`, officer)).body;
     expect(hose.dues[0].dueOn).toBeNull();
-    expect((await get(`/equipment/items/${ids.scba}/inspections`, officer)).body).toHaveLength(2);
+    expect((await get(`/equipment/items/${ids.scba}/inspections`, officer)).body).toHaveLength(3);
 
     expect((await post('/equipment/inspections/bulk', { itemIds: [ids.hose], categoryKey: 'hoses', inspection: { inspectionKey: 'hose-washing', date: today, result: 'passed' }, triggerKey: 'hose-washing' }, officer).expect(400)).body.code).toBe('equipment.bulkConflict');
     expect((await post('/equipment/inspections/bulk', { itemIds: [ids.hose], categoryKey: 'hoses' }, officer).expect(400)).body.code).toBe('equipment.bulkEmpty');
@@ -674,5 +685,37 @@ describe('equipment', () => {
     // Deleting the entry removes its document.
     await del(`/equipment/inspection-types/${entry.id}`).expect(204);
     expect((await get(`/core/attachments?type=equipment.inspection-type&id=${entry.id}`, officer).expect(200)).body).toEqual([]);
+  });
+  it('offers the inventory with filters, sorting, columns to tick off and the stock count', async () => {
+    type Result = { columns: { key: string }[]; rows: Record<string, unknown>[] };
+    const run = async (id: string, query = '') => (await get(`/core/lists/equipment.inventory${query}`, officer).expect(200)).body as Result;
+    const all = await run('equipment.inventory');
+    expect(all.rows.length).toBeGreaterThan(2);
+    expect(all.columns.map((c) => c.key)).toEqual(expect.arrayContaining(['asset', 'type', 'department', 'purchasedOn', 'price']));
+    expect(all.columns.map((c) => c.key)).not.toContain('checked');
+    // Filters: category and type.
+    const hoses = await run('equipment.inventory', '?categoryKey=hoses');
+    expect(hoses.rows.length).toBeGreaterThan(0);
+    expect(hoses.rows.every((r) => r.category === (hoses.rows[0] as { category: string }).category)).toBe(true);
+    expect((await run('equipment.inventory', '?typeKey=pressure-hose-b')).rows.map((r) => r.number)).toContain('S-B-0002');
+    expect((await run('equipment.inventory', '?typeKey=gibt-es-nicht')).rows).toEqual([]);
+    // Sorting by name and the empty columns to tick off.
+    const byName = await run('equipment.inventory', '?sort=name&checklist=yes');
+    const names = byName.rows.map((r) => String(r.name));
+    expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b, 'de', { numeric: true })));
+    expect(byName.columns.map((c) => c.key).slice(-2)).toEqual(['checked', 'remark']);
+    expect(byName.rows.every((r) => r.checked === '' && r.remark === '')).toBe(true);
+    // The choices of the filters are what the visible items have.
+    const categories = (await get('/core/lists/equipment.inventory/parameters/categoryKey/options', officer).expect(200)).body as { value: string }[];
+    expect(categories.map((o) => o.value)).toContain('hoses');
+    // Stock count: per type and location with totals, the grand total equals the sum of the quantities.
+    const counts = (await get('/core/lists/equipment.counts', officer).expect(200)).body as Result;
+    const last = counts.rows.at(-1) as { type: string; count: number };
+    expect(last.type).toBe('Summe');
+    expect(last.count).toBe(counts.rows.filter((r) => r.category !== '').reduce((n, r) => n + Number(r.count), 0));
+    expect(last.count).toBe(all.rows.reduce((n, r) => n + Number(r.quantity), 0));
+    // The members who may only report defects see neither list.
+    await get('/core/lists/equipment.inventory', reporter).expect(404);
+    await get('/core/lists/equipment.counts', reporter).expect(404);
   });
 });

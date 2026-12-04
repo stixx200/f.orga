@@ -132,6 +132,7 @@ export function InspectionDialog({ item, inspectionKey, inspection, onClose }: {
             <RoutineDocumentButton inspectionKey={form.inspectionKey} />
           </Group>
         )}
+        {type && type.inspector !== 'user' && !form.inspectorPersonId && !form.inspectorCompany.trim() && <Notice kind="warning">{t('inspection.inspectorMissing')}</Notice>}
         <InspectionResultField value={form.result} onChange={(result) => setForm({ ...form, result })} />
         {form.result !== 'passed' && <Notice kind="warning">{t(failed ? 'inspection.failedHint' : 'inspection.withDefectsHint')}</Notice>}
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
