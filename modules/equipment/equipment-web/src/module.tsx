@@ -3,7 +3,7 @@ import { VEHICLE_TAB_POINTS } from '@forga/masterdata-contracts';
 import { defineWebModule, useTranslation } from '@forga/web-sdk';
 import { EmptyState } from '@forga/web-ui';
 import { READ } from './api';
-import { DueTile } from './dashboard';
+import { DefectsTile, DueTile } from './dashboard';
 import { translations } from './i18n';
 import { BulkPage } from './pages/BulkPage';
 import { DefectsPage } from './pages/DefectsPage';
@@ -34,7 +34,10 @@ export default defineWebModule({
     { path: 'settings', element: <SettingsPage /> },
     { path: '*', element: <NotFound /> },
   ],
-  dashboard: [{ id: 'due', area: 'kpi', permission: READ, order: 60, component: DueTile }],
+  dashboard: [
+    { id: 'due', area: 'kpi', permission: READ, order: 60, component: DueTile },
+    { id: 'defects', area: 'kpi', permission: READ, order: 61, component: DefectsTile },
+  ],
   extensions: {
     'incidents.report.sections': { label: { de: 'Geräte', en: 'Equipment' }, permission: READ, component: ReportSection },
     'training.session.sections': { label: { de: 'Geräte', en: 'Equipment' }, permission: READ, component: SessionSection },

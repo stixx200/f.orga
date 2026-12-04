@@ -143,7 +143,7 @@ const de = {
     nextDueOn: 'Nächste Prüfung', recordedBy: 'Erfasst von', qualificationWarning: 'Prüfer ohne passende Qualifikation', cancelled: 'Storniert', changeReason: 'Grund der Änderung', clearedTrigger: 'Auslöser erledigt',
     form: 'Prüfformular', description: 'Beschreibung', inspectionId: 'Prüfung', findingName: 'Befund', findingResult: 'Befundergebnis', resolution: 'Behebung', reportedBy: 'Gemeldet von', reportedAt: 'Gemeldet am', resolvedAt: 'Behoben am',
   },
-  dashboard: { due: 'Prüfungen fällig', dueHint_one: '{{count}} davon gesperrt oder defekt', dueHint_other: '{{count}} davon gesperrt oder defekt' },
+  dashboard: { defects: 'Offene Mängel', due: 'Prüfungen fällig', dueHint_one: '{{count}} davon gesperrt oder defekt', dueHint_other: '{{count}} davon gesperrt oder defekt' },
   me: {
     title: 'Mangel melden', hint: 'Gerät über Inventarnummer oder Bezeichnung suchen; am Gerät geht es auch über den QR-Code.', item: 'Gerät', search: 'Inventarnummer, Bezeichnung, Barcode oder RFID',
     notFound: 'Kein Gerät gefunden.', scan: 'Scannen', scanTitle: 'Etikett oder Barcode scannen', scanNotFound: '„{{code}}“: kein Gerät gefunden, für das Sie einen Mangel melden können.',
@@ -327,7 +327,7 @@ const en: typeof de = {
     nextDueOn: 'Next inspection', recordedBy: 'Recorded by', qualificationWarning: 'Inspector without matching qualification', cancelled: 'Cancelled', changeReason: 'Reason for change', clearedTrigger: 'Trigger cleared',
     form: 'Inspection form', description: 'Description', inspectionId: 'Inspection', findingName: 'Finding', findingResult: 'Finding result', resolution: 'Resolution', reportedBy: 'Reported by', reportedAt: 'Reported on', resolvedAt: 'Resolved on',
   },
-  dashboard: { due: 'Inspections due', dueHint_one: '{{count}} of them blocked or defective', dueHint_other: '{{count}} of them blocked or defective' },
+  dashboard: { defects: 'Open defects', due: 'Inspections due', dueHint_one: '{{count}} of them blocked or defective', dueHint_other: '{{count}} of them blocked or defective' },
   me: {
     title: 'Report a defect', hint: 'Search the item by inventory number or name; at the item, the QR code works as well.', item: 'Item', search: 'Inventory number, name, barcode or RFID',
     notFound: 'No item found.', scan: 'Scan', scanTitle: 'Scan label or barcode', scanNotFound: '"{{code}}": no item found that you may report a defect for.',

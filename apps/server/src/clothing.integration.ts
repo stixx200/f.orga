@@ -280,6 +280,10 @@ describe('clothing store: checks, blocks and corrections', () => {
     const hits = (await get('/core/codes?code=ben-1', ben).expect(200)).body;
     expect(hits).toEqual([expect.objectContaining({ title: 'J-030 Einsatzjacke', to: '/me' })]);
     expect((await get('/core/codes?code=PSA-J-001', ben).expect(200)).body).toEqual([]);
+    // "My protective equipment": only the own pieces, with issue date and the next deadlines.
+    const mine = (await get('/clothing/me', ben).expect(200)).body as { items: { id: string; issuedOn: string }[] };
+    expect(mine.items.map((i) => i.id)).toEqual([own]);
+    expect(mine.items[0]!.issuedOn).toBe(today);
   });
 });
 
