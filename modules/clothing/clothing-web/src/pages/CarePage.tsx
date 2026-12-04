@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, SegmentedControl, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { Button, Checkbox, Group, SegmentedControl, SimpleGrid, Stack, Text, TextInput, Tooltip } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { useMemo, useState } from 'react';
 import type { CareKind, Item } from '@forga/clothing-contracts';
@@ -11,6 +11,52 @@ import { BlockBadges, Due, findByCode, ScanField, useUnknownCode } from '../part
  * Washing and impregnation of many textile pieces at once, e.g. after collecting them from the laundry. Pieces are
  * ticked or scanned (barcode, RFID chip). Impregnating always includes washing.
  */
+/** Washed pieces whose person still holds a swap garment: one step issues the piece and takes the swap garment back. */
+function SwapBack({ items, date }: { items: Item[]; date: string | null }) {
+  const { t } = useTranslation('clothing');
+  const articleName = useArticleName();
+  const personName = usePersonName();
+  const rows = items
+    .filter((swap) => swap.status === 'issued' && swap.swapForId)
+    .map((swap) => ({ swap, washed: items.find((i) => i.id === swap.swapForId && i.status === 'stock') }))
+    .filter((r): r is { swap: Item; washed: Item } => Boolean(r.washed));
+  const finish = useAction((row: { swap: Item; washed: Item }) => send('POST', `clothing/items/${row.washed.id}/finish-laundry`, { date, notes: '' }), {
+    success: t('care.swapBack.done'),
+    invalidate: [keys.all],
+  });
+  if (!rows.length) return null;
+  return (
+    <Panel title={t('care.swapBack.title')}>
+      <Stack gap="xs">
+        <Text size="xs" c="dimmed">{t('care.swapBack.hint')}</Text>
+        <DataTable<{ swap: Item; washed: Item }>
+          exportable={false}
+          rows={rows}
+          rowKey={(r) => r.washed.id}
+          columns={[
+            { key: 'washed', header: t('items.inventoryNumber'), render: (r) => <Group gap={4}><Text fw={700} size="sm">{r.washed.inventoryNumber}</Text><BlockBadges item={{ blockedBy: r.washed.blockedBy.filter((b) => b === 'laundry') }} /></Group> },
+            { key: 'article', header: t('items.article'), render: (r) => articleName(r.washed.articleKey) },
+            { key: 'person', header: t('care.swapBack.person'), render: (r) => personName(r.swap.holderId) },
+            { key: 'swap', header: t('care.swapBack.swap'), render: (r) => r.swap.inventoryNumber },
+            {
+              key: 'action',
+              header: '',
+              render: (r) => {
+                const waiting = r.washed.blockedBy.includes('laundry');
+                return (
+                  <Tooltip label={t('care.swapBack.waitsForWash')} disabled={!waiting}>
+                    <span><Button size="xs" disabled={waiting || !date} loading={finish.isPending} onClick={() => finish.mutate(r)}>{t('care.swapBack.action')}</Button></span>
+                  </Tooltip>
+                );
+              },
+            },
+          ]}
+        />
+      </Stack>
+    </Panel>
+  );
+}
+
 export function CarePage() {
   const { t, i18n } = useTranslation('clothing');
   const { data: articles = [] } = useArticles();
@@ -59,6 +105,7 @@ export function CarePage() {
           <TextInput label={t('care.place')} description={t('care.placeHint')} value={place} onChange={(e) => setPlace(e.currentTarget.value)} />
         </SimpleGrid>
       </Panel>
+      <SwapBack items={items} date={date} />
       <Group align="end" grow>
         <ScanField onCode={scan} />
         <TextInput type="search" label={t('items.search')} placeholder={t('care.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />

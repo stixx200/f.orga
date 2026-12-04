@@ -26,6 +26,7 @@ import {
   ItemIssueInput,
   ItemReturnInput,
   type PersonClothing,
+  FinishLaundryInput,
   ReturnManyInput,
   SizeProfileInput,
   type StockRow,
@@ -239,7 +240,7 @@ export class ClothingService {
         id: item.id, articleKey: item.articleKey, inventoryNumber: item.inventoryNumber, size: item.size, serialNumber: item.serialNumber,
         barcode: item.barcode ?? null, rfid: item.rfid ?? null,
         manufacturer: item.manufacturer, purchasedOn: item.purchasedOn ?? null, departmentId: item.departmentId, notes: item.notes, status: item.status,
-        holderId: item.holderId ?? null, issuedOn: item.issuedOn ?? null, lastWashedOn, lastImpregnatedOn, lastInspectedOn: last?.date ?? null,
+        holderId: item.holderId ?? null, issuedOn: item.issuedOn ?? null, swapForId: item.swapForId ?? null, lastWashedOn, lastImpregnatedOn, lastInspectedOn: last?.date ?? null,
         lastInspectionPassed: last ? last.passed : null, ...due, blockedBy, version: item.version,
       };
     });
@@ -373,7 +374,7 @@ export class ClothingService {
 
   /** Takes a piece back into stock, out of use with `retire`, or to the laundry with `laundry`. */
   async returnItem(user: AuthenticatedUser, id: string, input: Parsed<typeof ItemReturnInput>): Promise<Item> {
-    return (await this.returnMany(user, { date: input.date, notes: input.notes, items: [{ itemId: id, retire: input.retire, laundry: input.laundry }] }))[0];
+    return (await this.returnMany(user, { date: input.date, notes: input.notes, items: [{ itemId: id, retire: input.retire, laundry: input.laundry, swapItemId: null }] }))[0];
   }
 
   /** Takes several pieces back in one step (all or none), e.g. everything a person holds; retiring needs `clothing.manage`. */
@@ -383,8 +384,20 @@ export class ClothingService {
     const entries = [...new Map(input.items.map((e) => [e.itemId, e])).values()];
     const items = await Promise.all(entries.map((e) => this.load(em, user, e.itemId, ISSUE)));
     const textile = new Set((await em.find(ArticleEntity, { textile: true })).map((a) => a.key));
+    // Swap garments for pieces that go to the laundry: from stock, of the same article, not blocked, each used once.
+    const swapIds = entries.map((e) => e.swapItemId).filter((id): id is string => Boolean(id));
+    if (new Set(swapIds).size !== swapIds.length || swapIds.some((id) => entries.some((e) => e.itemId === id))) throw new BadRequestException({ code: 'clothing.swapInvalid' });
+    const swaps = new Map((await Promise.all(swapIds.map((id) => this.load(em, user, id, ISSUE)))).map((i) => [i.id, i]));
+    const swapBlocked = new Map((await this.toDtos(em, [...swaps.values()])).map((d) => [d.id, d.blockedBy.length > 0]));
     for (const [index, item] of items.entries()) {
       const entry = entries[index];
+      const swap = entry.swapItemId ? swaps.get(entry.swapItemId) : undefined;
+      if (entry.swapItemId) {
+        if (!entry.laundry || entry.retire) throw new BadRequestException({ code: 'clothing.swapOnlyForLaundry', number: item.inventoryNumber });
+        if (!swap || swap.status !== 'stock' || swap.articleKey !== item.articleKey || swapBlocked.get(swap.id)) {
+          throw new BadRequestException({ code: 'clothing.swapInvalid', number: swap?.inventoryNumber ?? item.inventoryNumber });
+        }
+      }
       if (item.status !== 'issued' || !item.holderId) throw new BadRequestException({ code: 'clothing.notIssued', number: item.inventoryNumber });
       if (item.issuedOn && input.date < item.issuedOn) throw new BadRequestException({ code: 'clothing.returnBeforeIssue', number: item.inventoryNumber });
       if (entry.laundry && !entry.retire && !textile.has(item.articleKey)) throw new BadRequestException({ code: 'clothing.notTextile', number: item.inventoryNumber });
@@ -398,10 +411,35 @@ export class ClothingService {
         personId: item.holderId!, kind: 'return', articleKey: item.articleKey, itemId: item.id, inventoryNumber: item.inventoryNumber, size: item.size, quantity: 1,
         date: input.date, notes: input.notes, retire, laundry: laundry && !retire, recordedBy: user.displayName, recordedById: user.id, recordedAt,
       });
-      Object.assign(item, { status: retire ? 'retired' : 'stock', holderId: null, issuedOn: null });
+      const person = item.holderId!;
+      Object.assign(item, { status: retire ? 'retired' : 'stock', holderId: null, issuedOn: null, swapForId: null });
+      const swap = entries[index].swapItemId ? swaps.get(entries[index].swapItemId!) : undefined;
+      if (swap) {
+        Object.assign(swap, { status: 'issued', holderId: person, issuedOn: input.date, swapForId: item.id });
+        em.create(IssueEntity, {
+          personId: person, kind: 'issue', articleKey: swap.articleKey, itemId: swap.id, inventoryNumber: swap.inventoryNumber,
+          size: swap.size, quantity: 1, date: input.date, notes: input.notes, recordedBy: user.displayName, recordedById: user.id, recordedAt,
+        });
+      }
     }
     await em.flush();
-    return this.toDtos(em, items);
+    return this.toDtos(em, [...items, ...swaps.values()]);
+  }
+
+  /**
+   * The washed piece is back: it is issued to the person who holds its swap garment, and the swap garment goes back
+   * into stock. Returns both pieces.
+   */
+  async finishLaundry(user: AuthenticatedUser, id: string, input: Parsed<typeof FinishLaundryInput>): Promise<Item[]> {
+    const em = this.em.fork();
+    await this.load(em, user, id, ISSUE);
+    const swap = await em.findOne(ClothingItemEntity, { swapForId: id, status: 'issued' });
+    if (!swap?.holderId) throw new BadRequestException({ code: 'clothing.noSwap' });
+    await this.load(em, user, swap.id, ISSUE);
+    if (swap.issuedOn && input.date < swap.issuedOn) throw new BadRequestException({ code: 'clothing.returnBeforeIssue', number: swap.inventoryNumber });
+    const washed = await this.issueMany(user, { personId: swap.holderId, itemIds: [id], date: input.date, notes: input.notes, acceptOverdueInspection: false });
+    const back = await this.returnMany(user, { date: input.date, notes: input.notes, items: [{ itemId: swap.id, retire: false, laundry: false, swapItemId: null }] });
+    return [...washed, ...back];
   }
 
   /** Takes a piece in stock out of use. */

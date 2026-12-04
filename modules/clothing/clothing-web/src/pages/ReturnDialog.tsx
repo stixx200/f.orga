@@ -1,10 +1,10 @@
-import { Button, Checkbox, Group, SegmentedControl, Stack, Text, Textarea } from '@mantine/core';
+import { Button, Checkbox, Group, SegmentedControl, Select, Stack, Text, Textarea } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { useState } from 'react';
 import type { Item } from '@forga/clothing-contracts';
 import { can, localDate, send, useSession, useTranslation } from '@forga/web-sdk';
 import { DataTable, ResponsiveDialog, useAction } from '@forga/web-ui';
-import { keys, MANAGE, useArticleName, useArticles } from '../api';
+import { keys, MANAGE, useArticleName, useArticles, useItems } from '../api';
 
 type Disposition = 'stock' | 'laundry' | 'retire';
 
@@ -21,6 +21,8 @@ export function ReturnDialog({ items, all = false, onClose }: { items: Item[]; a
   const textile = new Set(articles.filter((a) => a.textile).map((a) => a.key));
   const [selected, setSelected] = useState<Set<string>>(() => new Set(all ? items.map((i) => i.id) : []));
   const [dispositions, setDispositions] = useState<Record<string, Disposition>>({});
+  const [swaps, setSwaps] = useState<Record<string, string | null>>({});
+  const { data: stock = [] } = useItems({ status: 'stock' });
   const [date, setDate] = useState<string | null>(() => localDate());
   const [notes, setNotes] = useState('');
   const chosen = items.filter((i) => selected.has(i.id));
@@ -29,7 +31,7 @@ export function ReturnDialog({ items, all = false, onClose }: { items: Item[]; a
       send('POST', 'clothing/return', {
         date,
         notes,
-        items: chosen.map((i) => ({ itemId: i.id, retire: dispositions[i.id] === 'retire', laundry: dispositions[i.id] === 'laundry' })),
+        items: chosen.map((i) => ({ itemId: i.id, retire: dispositions[i.id] === 'retire', laundry: dispositions[i.id] === 'laundry', swapItemId: dispositions[i.id] === 'laundry' ? (swaps[i.id] ?? null) : null })),
       }),
     { success: t('returns.done', { count: chosen.length }), invalidate: [keys.all], onSuccess: onClose },
   );
@@ -80,6 +82,30 @@ export function ReturnDialog({ items, all = false, onClose }: { items: Item[]; a
             },
           ]}
         />
+        {chosen.some((i) => dispositions[i.id] === 'laundry') && (
+          <Stack gap="xs">
+            <Text size="sm" fw={700}>{t('returns.swapTitle')}</Text>
+            <Text size="xs" c="dimmed">{t('returns.swapHint')}</Text>
+            {chosen.filter((i) => dispositions[i.id] === 'laundry').map((i) => {
+              // Pieces of the same article from stock that can be issued; the same size first.
+              const options = stock
+                .filter((s) => s.articleKey === i.articleKey && s.id !== i.id && !s.blockedBy.length && !chosen.some((c) => c.id === s.id))
+                .toSorted((a, b) => Number(b.size === i.size) - Number(a.size === i.size) || a.inventoryNumber.localeCompare(b.inventoryNumber, undefined, { numeric: true }));
+              return (
+                <Select
+                  key={i.id}
+                  label={`${i.inventoryNumber} · ${articleName(i.articleKey)}`}
+                  placeholder={t('returns.swapNone')}
+                  data={options.map((s) => ({ value: s.id, label: `${s.inventoryNumber}${s.size ? ` · ${s.size}` : ''}` }))}
+                  value={swaps[i.id] ?? null}
+                  onChange={(v) => setSwaps((s) => ({ ...s, [i.id]: v }))}
+                  clearable
+                  searchable
+                />
+              );
+            })}
+          </Stack>
+        )}
         <Text size="xs" c="dimmed">{t('returns.hint')}</Text>
         <DateInput label={t('items.returnedOn')} value={date} onChange={setDate} maxDate={localDate()} valueFormat="DD.MM.YYYY" required />
         <Textarea label={t('items.notes')} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={1} />

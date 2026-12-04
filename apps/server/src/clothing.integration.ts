@@ -299,6 +299,30 @@ describe('clothing store: tasks, stock counting, checks and roles', () => {
     expect((await tasks(today)).some((t) => t.subject.id === boots && t.kind === 'clothing-defective')).toBe(false);
   });
 
+  it('hands out a swap garment while a piece is washed and swaps back in one step', async () => {
+    const washed = await piece('J-200', 'jacket', { size: '52', purchasedOn: '2026-01-15' });
+    const swap = await piece('J-201', 'jacket', { size: '52', purchasedOn: '2026-01-15' });
+    const trousers = await piece('H-200', 'trousers', { size: '52', purchasedOn: '2026-01-15' });
+    await post(`/clothing/items/${washed}/issue`, { personId: ids.wart, date: today }, officer).expect(200);
+    // Only for the laundry, only from stock and of the same article, each piece once.
+    expect((await post('/clothing/return', { date: today, items: [{ itemId: washed, swapItemId: swap }] }, officer).expect(400)).body).toMatchObject({ code: 'clothing.swapOnlyForLaundry' });
+    expect((await post('/clothing/return', { date: today, items: [{ itemId: washed, laundry: true, swapItemId: trousers }] }, officer).expect(400)).body).toMatchObject({ code: 'clothing.swapInvalid' });
+    expect((await post('/clothing/return', { date: today, items: [{ itemId: washed, laundry: true, swapItemId: washed }] }, officer).expect(400)).body).toMatchObject({ code: 'clothing.swapInvalid' });
+    expect((await item(washed)).status).toBe('issued');
+
+    const back = await post('/clothing/return', { date: today, items: [{ itemId: washed, laundry: true, swapItemId: swap }] }, officer).expect(200);
+    expect(back.body).toMatchObject([{ id: washed, status: 'stock', blockedBy: ['laundry'] }, { id: swap, status: 'issued', holderId: ids.wart, swapForId: washed }]);
+    // The washed piece cannot be swapped back before the washing is recorded.
+    expect((await post(`/clothing/items/${washed}/finish-laundry`, { date: today }, officer).expect(400)).body).toMatchObject({ code: 'clothing.awaitingLaundry' });
+    await post('/clothing/care', { itemIds: [washed], kind: 'wash', date: today }, officer).expect(201);
+    const done = await post(`/clothing/items/${washed}/finish-laundry`, { date: today }, officer).expect(200);
+    expect(done.body).toMatchObject([{ id: washed, status: 'issued', holderId: ids.wart }, { id: swap, status: 'stock', holderId: null, swapForId: null }]);
+    // No swap garment out: nothing to swap back.
+    expect((await post(`/clothing/items/${washed}/finish-laundry`, { date: today }, officer).expect(400)).body).toMatchObject({ code: 'clothing.noSwap' });
+    // The clothing history of the person shows both issues.
+    expect(((await get(`/clothing/persons/${ids.wart}`, officer).expect(200)).body.history as { itemId: string; kind: string }[]).filter((h) => h.itemId === swap).map((h) => h.kind)).toEqual(expect.arrayContaining(['issue', 'return']));
+  });
+
   it('reminds of a piece left at the laundry after the set days', async () => {
     const jacket = await piece('J-100', 'jacket', { size: '52', purchasedOn: '2026-01-15' });
     await post(`/clothing/items/${jacket}/issue`, { personId: ids.wart, date: today }, officer).expect(200);

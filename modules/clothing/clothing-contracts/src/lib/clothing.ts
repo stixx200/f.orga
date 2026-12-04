@@ -89,6 +89,8 @@ export const Item = z.object({
   /** Person holding the piece while `issued`. */
   holderId: z.uuid().nullable(),
   issuedOn: z.string().nullable(),
+  /** Set while the piece is issued as swap garment: the washed piece of the same person it stands in for. */
+  swapForId: z.uuid().nullable(),
   lastWashedOn: z.string().nullable(),
   lastImpregnatedOn: z.string().nullable(),
   /** Next impregnation per article interval; `null` = not required. */
@@ -185,9 +187,24 @@ export type ItemReturnInput = z.input<typeof ItemReturnInput>;
 export const ReturnManyInput = z.object({
   date,
   notes: text,
-  items: z.array(z.object({ itemId: z.uuid(), retire: z.boolean().default(false), laundry: z.boolean().default(false) })).min(1).max(100),
+  items: z
+    .array(
+      z.object({
+        itemId: z.uuid(),
+        retire: z.boolean().default(false),
+        laundry: z.boolean().default(false),
+        /** With `laundry`: a piece of the same article from stock that the person receives meanwhile (swap garment). */
+        swapItemId: z.uuid().nullable().default(null),
+      }),
+    )
+    .min(1)
+    .max(100),
 });
 export type ReturnManyInput = z.input<typeof ReturnManyInput>;
+
+/** The washed piece is back: it goes to the person who holds its swap garment, which comes back into stock. */
+export const FinishLaundryInput = z.object({ date, notes: text });
+export type FinishLaundryInput = z.input<typeof FinishLaundryInput>;
 
 export const IssueKind = z.enum(['issue', 'return']);
 export type IssueKind = z.infer<typeof IssueKind>;
