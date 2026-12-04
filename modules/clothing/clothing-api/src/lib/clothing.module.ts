@@ -45,6 +45,20 @@ export class ClothingModule implements OnModuleInit {
       max: 1,
       imagesOnly: true,
     });
+    // A piece may carry its own photo (another model of the same article); without one the page shows the article photo.
+    const piece = async (id: string) => (/^[0-9a-f-]{36}$/i.test(id) ? this.em.fork().findOne(ClothingItemEntity, { id }) : null);
+    this.attachments.register('clothing.item', {
+      read: async (user, id) => {
+        const item = await piece(id);
+        return Boolean(item) && (user.can(READ, item!.departmentId) || user.can(ISSUE, item!.departmentId) || user.can(SELF));
+      },
+      write: async (user, id) => {
+        const item = await piece(id);
+        return Boolean(item) && user.can(MANAGE, item!.departmentId);
+      },
+      max: 1,
+      imagesOnly: true,
+    });
     for (const definition of this.data.lists()) this.lists.register('clothing', definition);
     this.deadlines.register(this.data);
     this.search.register('clothing', (user, query) => this.data.search(user, query));

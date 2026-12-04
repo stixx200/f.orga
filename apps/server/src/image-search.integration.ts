@@ -95,6 +95,21 @@ describe('photo by address', () => {
     await get('/core/attachments/photos').expect(400);
   });
 
+  it('keeps its own photo per piece next to the photo of the article', async () => {
+    const departmentId = ((await get('/masterdata/departments').expect(200)).body as { id: string }[])[0]!.id;
+    const piece = (await post('/clothing/items', { articleKey: 'jacket', inventoryNumber: 'J-PHOTO', size: '52', departmentId }).expect(201)).body.id as string;
+    const own = `type=clothing.item&id=${piece}`;
+    expect((await get(`/core/attachments?${own}`).expect(200)).body).toEqual([]);
+    const created = await post(`/core/attachments/from-url?${own}`, { url: `${origin}/photo.png?v=3` }).expect(201);
+    expect(created.body).toMatchObject({ ownerType: 'clothing.item', ownerId: piece });
+    expect((await get('/core/attachments/photos?type=clothing.item').expect(200)).body).toEqual([{ ownerId: piece, id: created.body.id }]);
+    // The photo of the article stays untouched, and a user without rights in the clothing store sees neither.
+    expect(((await get('/core/attachments/photos?type=clothing.article').expect(200)).body as unknown[]).length).toBe(1);
+    await get(`/core/attachments?${own}`, leader).expect(404);
+    await post(`/core/attachments/from-url?${own}`, { url: `${origin}/photo.png?v=4` }, officer).expect(201);
+    expect((await get(`/core/attachments?${own}`).expect(200)).body).toHaveLength(1);
+  });
+
   it('refuses content that is no image, also if it claims to be one', async () => {
     expect((await post(`/core/attachments/from-url?${owner()}`, { url: `${origin}/page.html` }).expect(400)).body.code).toBe('attachments.urlNotImage');
     expect((await post(`/core/attachments/from-url?${owner()}`, { url: `${origin}/fake.png` }).expect(400)).body.code).toBe('attachments.urlNotImage');
