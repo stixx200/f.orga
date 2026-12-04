@@ -4,7 +4,7 @@ import { notifications } from '@mantine/notifications';
 import { IconSearch } from '@tabler/icons-react';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { BulkInspectionResult, Category, InspectionResult, InspectionType, Item } from '@forga/equipment-contracts';
+import type { BulkInspectionResult, InspectionResult, InspectionType, Item } from '@forga/equipment-contracts';
 import { vehicleLabel } from '@forga/masterdata-contracts';
 import { formatDate, localDate, send, upload, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
 import { ActionBar, DataTable, HeaderCheckbox, matchesSearch, PageHeader, Panel, ResetFilters, signalScan, useAction } from '@forga/web-ui';
