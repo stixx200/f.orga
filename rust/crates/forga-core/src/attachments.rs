@@ -246,13 +246,12 @@ async fn upload(
     headers: HeaderMap,
     Query(query): Query<OwnerQuery>,
     mut multipart: Multipart,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_csrf_for(&user, &headers)?;
     let owner_type = query.owner_type.unwrap_or_default();
-    let mut owner_id = query.id.unwrap_or_default();
+    let owner_id = query.id.unwrap_or_default();
     require_access(&auth, &user, &owner_type, &owner_id, "write").await?;
-    owner_id = locate(&auth, &owner_type, &owner_id).await;
 
     let mut file_name: Option<String> = None;
     let mut content_type: Option<String> = None;
@@ -310,7 +309,7 @@ async fn upload(
         },
     )
     .await?;
-    Ok(Json(stored))
+    Ok((StatusCode::CREATED, Json(stored)))
 }
 
 /// A file to store for a record (Nest `Attachments.store` input).

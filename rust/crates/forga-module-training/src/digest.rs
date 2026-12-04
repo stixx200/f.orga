@@ -73,7 +73,7 @@ async fn deadlines(db: Db, as_of: String) -> anyhow::Result<Vec<DeadlineInput>> 
             group: None,
             health: false,
             person_id: None,
-            to: Some(format!("/training/sessions/{id}")),
+            to: None,
             held: false,
         });
     }

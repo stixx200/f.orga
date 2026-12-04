@@ -952,14 +952,18 @@ async fn data(
 ) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
     let (data, _, _, _, _) = build(&auth, &user, &id, query, false).await?;
-    Ok(Json(json!({
+    let mut out = json!({
         "title": data.title,
-        "subtitle": data.subtitle,
         "columns": data.columns,
         "rows": data.rows,
         "personalData": data.personal_data,
         "purpose": data.purpose,
-    })))
+    });
+    // Nest leaves the key out when a list has no subtitle.
+    if let Some(subtitle) = data.subtitle {
+        out["subtitle"] = json!(subtitle);
+    }
+    Ok(Json(out))
 }
 
 async fn export(

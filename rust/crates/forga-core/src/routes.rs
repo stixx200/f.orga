@@ -90,9 +90,36 @@ async fn login(
     State(state): State<AppState>,
     jar: CookieJar,
     headers: HeaderMap,
-    Json(body): Json<LoginRequest>,
+    Json(raw): Json<serde_json::Value>,
 ) -> ApiResult<Response> {
     require_csrf(&headers)?;
+    // Zod reports every missing or wrongly typed field, not only the first one.
+    let mut issues = Vec::new();
+    for field in ["username", "password"] {
+        match raw.get(field) {
+            Some(serde_json::Value::String(_)) => {}
+            other => {
+                let received = match other {
+                    None => "undefined",
+                    Some(serde_json::Value::Null) => "null",
+                    Some(serde_json::Value::Bool(_)) => "boolean",
+                    Some(serde_json::Value::Number(_)) => "number",
+                    Some(serde_json::Value::Array(_)) => "array",
+                    Some(_) => "object",
+                };
+                issues.push(serde_json::json!({
+                    "path": field,
+                    "code": "invalid_type",
+                    "message": format!("Invalid input: expected string, received {received}"),
+                }));
+            }
+        }
+    }
+    if !issues.is_empty() {
+        return Err(crate::error::validation_failed(serde_json::Value::Array(issues)));
+    }
+    let body: LoginRequest = serde_json::from_value(raw)
+        .map_err(|_| ForgaError::new(StatusCode::BAD_REQUEST, "validation.failed"))?;
     if body.username.trim().is_empty() || body.password.is_empty() {
         return Err(ForgaError::new(
             StatusCode::BAD_REQUEST,

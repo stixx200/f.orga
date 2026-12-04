@@ -149,8 +149,8 @@ const CATEGORY_META: &[CategoryMeta] = &[
     },
     CategoryMeta {
         key: "backup.run-log",
-        name_de: "Sicherungsprotokoll",
-        name_en: "Backup run log",
+        name_de: "Protokoll der Datensicherung",
+        name_en: "Protocol of the backup",
         event_de: "Löschung bzw. Ende",
         event_en: "Deletion or end",
         default_years: Some(1),

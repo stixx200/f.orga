@@ -974,13 +974,12 @@ impl AuthState {
         let mut held = user.locked_permissions.clone();
         held.extend(user.permissions.clone());
         let step_up: Vec<String> = if mfa_enabled {
-            let mut ids: Vec<String> = held
-                .keys()
-                .filter(|p| is_step_up_permission(p))
-                .cloned()
-                .collect();
-            ids.sort();
-            ids
+            // In the order of the permission catalog (Nest: registry order of the manifests).
+            crate::permissions_catalog::all()
+                .iter()
+                .filter(|p| p.step_up && held.contains_key(&p.id))
+                .map(|p| p.id.clone())
+                .collect()
         } else {
             vec![]
         };
@@ -1270,14 +1269,7 @@ impl AuthState {
 
 /// Permissions that need a confirmed MFA step-up while MFA is enabled (Nest module manifests).
 pub fn is_step_up_permission(id: &str) -> bool {
-    id.starts_with("core.")
-        || id == "masterdata.persons.sensitive"
-        || id == "respiratory-protection.examinations"
-        || id == "incidents.injuries.read"
-        || id == "privacy.manage"
-        || id == "privacy.consents"
-        || id == "backup.manage"
-        || id == "core.audit.read"
+    crate::permissions_catalog::by_id(id).is_some_and(|p| p.step_up)
 }
 
 /// Nest `AuthService` grant expansion for a user (roles → permissions), without a session.

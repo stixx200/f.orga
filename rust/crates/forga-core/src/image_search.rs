@@ -571,7 +571,7 @@ async fn from_url(
     headers: HeaderMap,
     Query(query): Query<OwnerQuery>,
     Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_csrf_for(&user, &headers)?;
     let url = trimmed_len(body.get("url"), "url", 1, 2048)?;
@@ -592,7 +592,7 @@ async fn from_url(
         },
     )
     .await?;
-    Ok(Json(stored))
+    Ok((StatusCode::CREATED, Json(stored)))
 }
 
 async fn image_search(
@@ -620,7 +620,7 @@ async fn image_apply(
     headers: HeaderMap,
     Query(query): Query<OwnerQuery>,
     Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_csrf_for(&user, &headers)?;
     require_search()?;
@@ -638,7 +638,7 @@ async fn image_apply(
         };
     }
     require_access(&auth, &user, &owner_type, &owner_id, "write").await?;
-    Ok(Json(apply(&auth, &user, &owner_type, &owner_id, &Value::Object(request)).await?))
+    Ok((StatusCode::CREATED, Json(apply(&auth, &user, &owner_type, &owner_id, &Value::Object(request)).await?)))
 }
 
 async fn image_auto(
@@ -647,7 +647,7 @@ async fn image_auto(
     headers: HeaderMap,
     Query(query): Query<OwnerQuery>,
     Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_csrf_for(&user, &headers)?;
     require_search()?;
@@ -655,7 +655,7 @@ async fn image_auto(
     let owner_type = query.owner_type.unwrap_or_default();
     let owner_id = query.id.unwrap_or_default();
     require_access(&auth, &user, &owner_type, &owner_id, "write").await?;
-    Ok(Json(auto(&auth, &user, &owner_type, &owner_id, &q).await?))
+    Ok((StatusCode::CREATED, Json(auto(&auth, &user, &owner_type, &owner_id, &q).await?)))
 }
 
 #[cfg(test)]

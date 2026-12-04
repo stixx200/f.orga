@@ -62,6 +62,10 @@ impl ForgaError {
 
 impl IntoResponse for ForgaError {
     fn into_response(self) -> Response {
+        // A plain "not found" has no code in Nest: `NotFoundException()` answers `{ message, statusCode }`.
+        if self.status == StatusCode::NOT_FOUND && self.body.code == "not_found" {
+            return (self.status, Json(json!({ "message": "Not Found", "statusCode": 404 }))).into_response();
+        }
         (self.status, Json(self.body)).into_response()
     }
 }
