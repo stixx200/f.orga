@@ -1,29 +1,365 @@
-//! Equipment HTTP routes (Phase 4 – read APIs aligned with Nest DTOs).
+//! Equipment HTTP routes (Nest `ItemsController` / `CatalogController`).
 
+mod audit_references;
+mod catalog;
+mod digest;
 mod due;
+mod events;
+mod export;
+pub mod import_inventory;
+mod lists;
+mod ops;
+mod person_data;
+mod resolve;
+mod search;
+mod write;
+
+use forga_core::auth::AuthState;
+use uuid::Uuid;
+
+pub use events::register_events;
+
+/// Registers digest deadlines (Nest `EquipmentData` on module init).
+pub fn register_jobs() {
+    digest::register();
+}
+
+/// Registers equipment `describePerson` / erasure handlers.
+pub fn register_person_data() {
+    person_data::register_person_data();
+}
+
+/// Registers equipment search + code lookup (Nest `SearchRegistry` / `CodeRegistry`).
+pub fn register_search() {
+    search::register_search();
+}
+
+/// Nest `ExportRegistry.register('equipment', …)`.
+pub fn register_export() {
+    export::register_export();
+}
+
+/// Registers equipment ListRegistry templates.
+pub fn register_lists() {
+    lists::register_lists();
+}
+
+/// Registers equipment audit reference resolvers.
+pub fn register_audit_references() {
+    audit_references::register_audit_references();
+}
+
+/// Nest attachment access for equipment inspections / defects / items / inspection types.
+pub fn register_attachments() {
+    use forga_core::access::grant;
+    use forga_core::auth::AuthState;
+    use resolve::{INSPECTION_TYPE_ATTACHMENTS, READ, SETTINGS};
+
+    // Protocols and photos of inspections: readable like the item, written by inspectors.
+    forga_core::attachments::register(
+        "equipment.inspection",
+        |auth, user, id| Box::pin(attachment_inspection_read(auth, user, id)),
+        |auth, user, id| Box::pin(attachment_inspection_write(auth, user, id)),
+        None,
+        false,
+    );
+
+    // Photos of defects: readers of the item (or the reporter); writers like item write, or the reporter while open.
+    forga_core::attachments::register(
+        "equipment.defect",
+        |auth, user, id| Box::pin(attachment_defect_read(auth, user, id)),
+        |auth, user, id| Box::pin(attachment_defect_write(auth, user, id)),
+        None,
+        false,
+    );
+
+    // Photo and documents belong to the kind of device (category, type, name), not one inventory number.
+    forga_core::attachments::register_with_locate(
+        "equipment.item",
+        |auth, user, id| Box::pin(attachment_item_read(auth, user, id)),
+        |auth, user, id| Box::pin(attachment_item_write(auth, user, id)),
+        Some(1),
+        true,
+        |auth, id| Box::pin(attachment_item_locate(auth, id)),
+    );
+    forga_core::attachments::register_with_locate(
+        "equipment.item-document",
+        |auth, user, id| Box::pin(attachment_item_read(auth, user, id)),
+        |auth, user, id| Box::pin(attachment_item_write(auth, user, id)),
+        None,
+        false,
+        |auth, id| Box::pin(attachment_item_locate(auth, id)),
+    );
+
+    // Document of an inspection type: read like equipment, written in the settings.
+    forga_core::attachments::register(
+        INSPECTION_TYPE_ATTACHMENTS,
+        |_auth, user, _id| Box::pin(async move { grant(&user, READ).is_some() }),
+        |_auth, user, _id| Box::pin(async move { AuthState::can(&user, SETTINGS) }),
+        Some(1),
+        false,
+    );
+}
+
+async fn attachment_inspection_read(auth: AuthState, user: forga_core::auth::AuthedUser, id: String) -> bool {
+    use forga_core::access::can_in;
+    use resolve::READ;
+    use sqlx::Row;
+
+    let Ok(uuid) = Uuid::parse_str(&id) else {
+        return false;
+    };
+    let row = sqlx::query(
+        r#"select i.department_id
+           from equipment.inspection insp
+           join equipment.item i on i.id = insp.item_id
+           where insp.id = $1"#,
+    )
+    .bind(uuid)
+    .fetch_optional(&auth.db.pool)
+    .await
+    .ok()
+    .flatten();
+    row.is_some_and(|r| can_in(&user, READ, &r.get::<String, _>("department_id")))
+}
+
+async fn attachment_inspection_write(auth: AuthState, user: forga_core::auth::AuthedUser, id: String) -> bool {
+    use resolve::{breathing_categories, may, Action};
+    use sqlx::Row;
+
+    let Ok(uuid) = Uuid::parse_str(&id) else {
+        return false;
+    };
+    let row = sqlx::query(
+        r#"select i.department_id, i.category_key
+           from equipment.inspection insp
+           join equipment.item i on i.id = insp.item_id
+           where insp.id = $1"#,
+    )
+    .bind(uuid)
+    .fetch_optional(&auth.db.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some(row) = row else {
+        return false;
+    };
+    let dept: String = row.get("department_id");
+    let category: String = row.get("category_key");
+    let Ok(breathing) = breathing_categories(&auth.db.pool).await else {
+        return false;
+    };
+    may(&user, Action::Inspect, &dept, breathing.contains(&category))
+}
+
+async fn attachment_defect_read(auth: AuthState, user: forga_core::auth::AuthedUser, id: String) -> bool {
+    use forga_core::access::can_in;
+    use resolve::READ;
+    use sqlx::Row;
+
+    let Ok(uuid) = Uuid::parse_str(&id) else {
+        return false;
+    };
+    let row = sqlx::query(
+        r#"select i.department_id, d.reported_by_user_id
+           from equipment.defect d
+           join equipment.item i on i.id = d.item_id
+           where d.id = $1"#,
+    )
+    .bind(uuid)
+    .fetch_optional(&auth.db.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some(row) = row else {
+        return false;
+    };
+    let dept: String = row.get("department_id");
+    let reporter: Option<String> = row.get("reported_by_user_id");
+    can_in(&user, READ, &dept) || reporter.as_deref() == Some(&user.id.to_string())
+}
+
+async fn attachment_defect_write(auth: AuthState, user: forga_core::auth::AuthedUser, id: String) -> bool {
+    use resolve::{breathing_categories, may, Action};
+    use sqlx::Row;
+
+    let Ok(uuid) = Uuid::parse_str(&id) else {
+        return false;
+    };
+    let row = sqlx::query(
+        r#"select i.department_id, i.category_key, d.reported_by_user_id, d.status
+           from equipment.defect d
+           join equipment.item i on i.id = d.item_id
+           where d.id = $1"#,
+    )
+    .bind(uuid)
+    .fetch_optional(&auth.db.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some(row) = row else {
+        return false;
+    };
+    let dept: String = row.get("department_id");
+    let category: String = row.get("category_key");
+    let reporter: Option<String> = row.get("reported_by_user_id");
+    let status: String = row.get("status");
+    let Ok(breathing) = breathing_categories(&auth.db.pool).await else {
+        return false;
+    };
+    may(&user, Action::Write, &dept, breathing.contains(&category))
+        || (reporter.as_deref() == Some(&user.id.to_string()) && status == "reported")
+}
+
+async fn attachment_item_read(auth: AuthState, user: forga_core::auth::AuthedUser, id: String) -> bool {
+    use forga_core::access::can_in;
+    use resolve::READ;
+
+    item_candidates(&auth, &id)
+        .await
+        .into_iter()
+        .any(|(_, dept, _)| can_in(&user, READ, &dept))
+}
+
+async fn attachment_item_write(auth: AuthState, user: forga_core::auth::AuthedUser, id: String) -> bool {
+    use resolve::{breathing_categories, may, Action};
+
+    let Ok(breathing) = breathing_categories(&auth.db.pool).await else {
+        return false;
+    };
+    for (_, dept, category) in item_candidates(&auth, &id).await {
+        if may(&user, Action::Write, &dept, breathing.contains(&category)) {
+            return true;
+        }
+    }
+    false
+}
+
+async fn attachment_item_locate(auth: AuthState, id: String) -> String {
+    use resolve::equipment_group_key;
+    use sqlx::Row;
+
+    if let Ok(uuid) = Uuid::parse_str(&id) {
+        if let Ok(Some(row)) = sqlx::query("select category_key, type_key, name from equipment.item where id = $1")
+            .bind(uuid)
+            .fetch_optional(&auth.db.pool)
+            .await
+        {
+            return equipment_group_key(
+                &row.get::<String, _>("category_key"),
+                row.get::<Option<String>, _>("type_key").as_deref(),
+                &row.get::<String, _>("name"),
+            );
+        }
+    }
+    id
+}
+
+/// Item UUID or Nest `group:…` storage id → (id, department, category) candidates.
+async fn item_candidates(auth: &AuthState, id: &str) -> Vec<(Uuid, String, String)> {
+    use resolve::equipment_group_key;
+    use sqlx::Row;
+
+    if let Ok(uuid) = Uuid::parse_str(id) {
+        let row = sqlx::query("select department_id, category_key from equipment.item where id = $1")
+            .bind(uuid)
+            .fetch_optional(&auth.db.pool)
+            .await
+            .ok()
+            .flatten();
+        return row
+            .map(|r| {
+                vec![(
+                    uuid,
+                    r.get::<String, _>("department_id"),
+                    r.get::<String, _>("category_key"),
+                )]
+            })
+            .unwrap_or_default();
+    }
+    if !id.starts_with("group:") {
+        return Vec::new();
+    }
+    let rows = sqlx::query("select id, category_key, type_key, name, department_id from equipment.item")
+        .fetch_all(&auth.db.pool)
+        .await
+        .unwrap_or_default();
+    rows.into_iter()
+        .filter(|r| {
+            equipment_group_key(
+                &r.get::<String, _>("category_key"),
+                r.get::<Option<String>, _>("type_key").as_deref(),
+                &r.get::<String, _>("name"),
+            ) == id
+        })
+        .map(|r| {
+            (
+                r.get::<Uuid, _>("id"),
+                r.get::<String, _>("department_id"),
+                r.get::<String, _>("category_key"),
+            )
+        })
+        .collect()
+}
+
+/// Nest `EquipmentModule` history access for top-level historized entities (catalog + items).
+/// Inspections/defects are children of `equipment.item` and appear in the item history.
+pub fn register_history_access() {
+    use forga_core::access::can_in;
+    use forga_core::history_api::{self, HistoryAccess};
+    use resolve::{CATEGORY, EQUIPMENT_TYPE, INSPECTION_TYPE, ITEM, READ, SETTINGS};
+
+    history_api::register_permission(CATEGORY, SETTINGS);
+    history_api::register_permission(EQUIPMENT_TYPE, SETTINGS);
+    history_api::register_permission(INSPECTION_TYPE, SETTINGS);
+    history_api::register(ITEM, |auth, user, id| async move {
+        let Ok(uuid) = Uuid::parse_str(&id) else {
+            return Ok(HistoryAccess {
+                allowed: false,
+                hidden_fields: vec![],
+            });
+        };
+        let dept: Option<String> = sqlx::query_scalar("select department_id from equipment.item where id = $1")
+            .bind(uuid)
+            .fetch_optional(&auth.db.pool)
+            .await?;
+        let allowed = dept.is_some_and(|d| can_in(&user, READ, &d));
+        Ok(HistoryAccess {
+            allowed,
+            hidden_fields: vec![],
+        })
+    });
+}
 
 use std::collections::HashMap;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use axum_extra::extract::CookieJar;
+use axum::http::HeaderMap;
 use chrono::Utc;
 use chrono_tz::Europe::Berlin;
-use forga_core::auth::AuthState;
 use forga_core::error::ApiResult;
+use forga_core::guard::require_user;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
-use uuid::Uuid;
 
-use due::{compute_dues, is_blocked, with_intervals, LastInspection};
+use due::{compute_dues, is_blocked};
+use resolve::{
+    forbidden, inspections_from_keys, last_inspections, load_catalog, open_defect_counts, resolve_keys,
+    type_inspection_keys, visible_depts, READ,
+};
 
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
-        .route("/api/equipment/categories", get(categories))
-        .route("/api/equipment/types", get(types))
         .route("/api/equipment/items", get(items))
         .route("/api/equipment/defects", get(defects))
-        .with_state(auth)
+        .with_state(auth.clone())
+        .merge(catalog::routes(auth.clone()))
+        .merge(write::routes(auth.clone()))
+        .merge(ops::routes(auth))
 }
 
 fn berlin_today() -> String {
@@ -31,67 +367,54 @@ fn berlin_today() -> String {
     now.date_naive().format("%Y-%m-%d").to_string()
 }
 
-async fn categories(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
-    let rows = sqlx::query(
-        r#"select id, key, name, parent_key, tracking, breathing_apparatus, lock_when_overdue, version
-           from equipment.category order by key"#,
-    )
-    .fetch_all(&auth.db.pool)
-    .await?;
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            json!({
-                "id": r.get::<Uuid, _>("id").to_string(),
-                "key": r.get::<String, _>("key"),
-                "name": r.get::<Value, _>("name"),
-                "parentKey": r.get::<Option<String>, _>("parent_key"),
-                "tracking": r.get::<String, _>("tracking"),
-                "breathingApparatus": r.get::<bool, _>("breathing_apparatus"),
-                "lockWhenOverdue": r.get::<bool, _>("lock_when_overdue"),
-                "version": r.get::<i32, _>("version"),
-            })
-        })
-        .collect();
-    Ok(Json(json!(items)))
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ItemsQuery {
+    category_key: Option<String>,
+    department_id: Option<String>,
+    vehicle_id: Option<String>,
+    status: Option<String>,
+    q: Option<String>,
+    include_retired: Option<String>,
+    due_before: Option<String>,
+    without_label: Option<String>,
 }
 
-async fn types(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
-    let rows = sqlx::query(
-        r#"select id, key, name, category_key, manufacturer, model, inspections, properties, version
-           from equipment.equipment_type order by key"#,
-    )
-    .fetch_all(&auth.db.pool)
-    .await?;
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            json!({
-                "id": r.get::<Uuid, _>("id").to_string(),
-                "key": r.get::<String, _>("key"),
-                "name": r.get::<Value, _>("name"),
-                "categoryKey": r.get::<String, _>("category_key"),
-                "manufacturer": r.get::<String, _>("manufacturer"),
-                "model": r.get::<String, _>("model"),
-                "inspections": r.get::<Value, _>("inspections"),
-                "properties": r.get::<Value, _>("properties"),
-                "version": r.get::<i32, _>("version"),
-            })
-        })
-        .collect();
-    Ok(Json(json!(items)))
+#[derive(Deserialize, Default)]
+struct DefectsQuery {
+    open: Option<String>,
+    #[serde(rename = "itemId")]
+    item_id: Option<String>,
 }
 
-async fn defects(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
+async fn defects(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Query(query): Query<DefectsQuery>,
+) -> ApiResult<Json<Value>> {
+    let user = require_user(&auth, &jar, &headers).await?;
+    let depts = match visible_depts(&user, READ) {
+        Some(d) => d,
+        // Nest `@RequirePermissions(READ)` → 403 when the grant is missing.
+        None => return Err(forbidden(&[READ])),
+    };
+    let open_only = query.open.as_deref() == Some("true");
+    let item_id = query.item_id.as_deref().and_then(|s| Uuid::parse_str(s).ok());
     let rows = sqlx::query(
         r#"select d.id, d.item_id, i.name as item_name, i.inventory_number, i.category_key, i.department_id,
                   d.description, d.inspection_id, d.finding_name, d.finding_result, d.status, d.resolution,
                   d.reported_by, d.reported_at, d.resolved_at
            from equipment.defect d
            join equipment.item i on i.id = d.item_id
-           where d.status in ('reported', 'in-progress')
+           where ($1::text[] is null or i.department_id = any($1))
+             and (not $2 or d.status in ('reported', 'in-progress'))
+             and ($3::uuid is null or d.item_id = $3)
            order by d.reported_at desc"#,
     )
+    .bind(depts.as_ref())
+    .bind(open_only)
+    .bind(item_id)
     .fetch_all(&auth.db.pool)
     .await?;
     let items: Vec<Value> = rows
@@ -131,78 +454,143 @@ async fn defects(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
     Ok(Json(json!(items)))
 }
 
-async fn items(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
-    let today = berlin_today();
-    let type_rows = sqlx::query(
-        r#"select key, inspections from equipment.equipment_type"#,
+async fn items(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Query(query): Query<ItemsQuery>,
+) -> ApiResult<Json<Value>> {
+    let user = require_user(&auth, &jar, &headers).await?;
+    let depts = match visible_depts(&user, READ) {
+        Some(d) => d,
+        // Nest `@RequirePermissions(READ)` → 403 when the grant is missing.
+        None => return Err(forbidden(&[READ])),
+    };
+    let include_retired = query.include_retired.as_deref() == Some("true");
+    let without_label = query.without_label.as_deref() == Some("true");
+    let q = query.q.as_deref().unwrap_or("").trim();
+    let mut dtos = item_dtos_filtered(
+        &auth,
+        depts.as_ref(),
+        ItemFilter {
+            category_key: query.category_key.as_deref(),
+            department_id: query.department_id.as_deref(),
+            vehicle_id: query.vehicle_id.as_deref(),
+            status: query.status.as_deref(),
+            q,
+            include_retired,
+            without_label,
+            only: None,
+        },
     )
-    .fetch_all(&auth.db.pool)
     .await?;
-    let type_inspections: HashMap<String, Value> = type_rows
+    if let Some(due_before) = query.due_before.as_deref() {
+        dtos.retain(|i| {
+            i.get("nextDue")
+                .and_then(Value::as_str)
+                .is_some_and(|d| d <= due_before)
+        });
+    }
+    Ok(Json(json!(dtos)))
+}
+
+pub(crate) struct ItemFilter<'a> {
+    pub category_key: Option<&'a str>,
+    pub department_id: Option<&'a str>,
+    pub vehicle_id: Option<&'a str>,
+    pub status: Option<&'a str>,
+    pub q: &'a str,
+    pub include_retired: bool,
+    pub without_label: bool,
+    pub only: Option<&'a [Uuid]>,
+}
+
+/// Item DTOs (due dates, blocked, open defects): all matching items, or exactly the items `only` (any status).
+pub(crate) async fn item_dtos(auth: &AuthState, only: Option<&[Uuid]>) -> ApiResult<Vec<Value>> {
+    item_dtos_filtered(
+        auth,
+        None,
+        ItemFilter {
+            category_key: None,
+            department_id: None,
+            vehicle_id: None,
+            status: None,
+            q: "",
+            include_retired: true,
+            without_label: false,
+            only,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn item_dtos_filtered(
+    auth: &AuthState,
+    visible: Option<&Vec<String>>,
+    filter: ItemFilter<'_>,
+) -> ApiResult<Vec<Value>> {
+    let today = berlin_today();
+    let catalog = load_catalog(&auth.db.pool).await?;
+    let type_keys = type_inspection_keys(&auth.db.pool).await?;
+    let locking: HashMap<String, bool> = sqlx::query(r#"select key, lock_when_overdue from equipment.category"#)
+        .fetch_all(&auth.db.pool)
+        .await?
         .into_iter()
-        .map(|r| (r.get::<String, _>("key"), r.get::<Value, _>("inspections")))
+        .map(|r| (r.get::<String, _>("key"), r.get::<bool, _>("lock_when_overdue")))
         .collect();
 
-    let locking: HashMap<String, bool> = sqlx::query(
-        r#"select key, lock_when_overdue from equipment.category"#,
-    )
-    .fetch_all(&auth.db.pool)
-    .await?
-    .into_iter()
-    .map(|r| (r.get::<String, _>("key"), r.get::<bool, _>("lock_when_overdue")))
-    .collect();
+    let q_pat = if filter.q.is_empty() {
+        None
+    } else {
+        Some(format!("%{}%", filter.q))
+    };
+    let rfid_pat = filter.q.is_empty().then_some(None).unwrap_or_else(|| {
+        let n: String = filter
+            .q
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != ':' && *c != '-')
+            .flat_map(|c| c.to_uppercase())
+            .collect();
+        Some(format!("%{n}%"))
+    });
 
     let item_rows = sqlx::query(
         r#"select id, inventory_number, name, type_key, category_key, serial_number, barcode, rfid,
                   manufacturer, year_built, purchased_on, price, properties, department_id, vehicle_id,
-                  station_id, loading_place, location, quantity, expires_on, inspections, interval_overrides,
+                  station_id, loading_place, location, quantity, expires_on, inspection_keys, interval_overrides,
                   status, triggered, retirement, for_vehicle_id, label_printed_at, notes, created_on, version
            from equipment.item
-           where status <> 'retired'
+           where ($1::uuid[] is not null and id = any($1))
+              or ($1::uuid[] is null
+                  and ($2::text[] is null or department_id = any($2))
+                  and ($3::text is null or category_key = $3)
+                  and ($4::text is null or department_id = $4)
+                  and ($5::text is null or vehicle_id = $5)
+                  and ($6::text is null or status = $6)
+                  and ($6::text is not null or $7 or status <> 'retired')
+                  and (not $8 or label_printed_at is null)
+                  and ($9::text is null
+                       or name ilike $9 or inventory_number ilike $9 or serial_number ilike $9
+                       or barcode ilike $9 or location ilike $9 or rfid ilike $10))
            order by inventory_number
            limit 5000"#,
     )
+    .bind(filter.only)
+    .bind(visible)
+    .bind(filter.category_key)
+    .bind(filter.department_id)
+    .bind(filter.vehicle_id)
+    .bind(filter.status)
+    .bind(filter.include_retired)
+    .bind(filter.without_label)
+    .bind(q_pat.as_deref())
+    .bind(rfid_pat.as_deref())
     .fetch_all(&auth.db.pool)
     .await?;
 
     let ids: Vec<Uuid> = item_rows.iter().map(|r| r.get("id")).collect();
-    let mut last_by_item: HashMap<Uuid, HashMap<String, LastInspection>> = HashMap::new();
-    let mut open_defects: HashMap<Uuid, i64> = HashMap::new();
-
-    if !ids.is_empty() {
-        let insp = sqlx::query(
-            r#"select item_id, inspection_key, date, next_due_on, result
-               from equipment.inspection
-               where cancelled = false and item_id = any($1)
-               order by date desc, id desc"#,
-        )
-        .bind(&ids)
-        .fetch_all(&auth.db.pool)
-        .await?;
-        for r in insp {
-            let item_id: Uuid = r.get("item_id");
-            let key: String = r.get("inspection_key");
-            let per = last_by_item.entry(item_id).or_default();
-            per.entry(key).or_insert(LastInspection {
-                date: r.get("date"),
-                next_due_on: r.get("next_due_on"),
-                result: r.get("result"),
-            });
-        }
-
-        let defs = sqlx::query(
-            r#"select item_id, count(*)::bigint as n
-               from equipment.defect
-               where status in ('reported', 'in-progress') and item_id = any($1)
-               group by item_id"#,
-        )
-        .bind(&ids)
-        .fetch_all(&auth.db.pool)
-        .await?;
-        for r in defs {
-            open_defects.insert(r.get("item_id"), r.get("n"));
-        }
-    }
+    let last_by_item = last_inspections(&auth.db.pool, &ids).await?;
+    let open_defects = open_defect_counts(&auth.db.pool, &ids).await?;
 
     let items: Vec<Value> = item_rows
         .into_iter()
@@ -211,18 +599,11 @@ async fn items(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
             let status: String = r.get("status");
             let type_key: Option<String> = r.get("type_key");
             let category_key: String = r.get("category_key");
-            let own: Option<Value> = r.get("inspections");
-            let own_inspections = own.is_some();
-            let base_inspections = own.unwrap_or_else(|| {
-                type_key
-                    .as_ref()
-                    .and_then(|k| type_inspections.get(k).cloned())
-                    .unwrap_or_else(|| json!([]))
-            });
+            let own: Option<Value> = r.get("inspection_keys");
+            let (keys, own_inspections) = resolve_keys(own.as_ref(), type_key.as_deref(), &type_keys);
             let overrides: Value = r.get("interval_overrides");
             let override_map = overrides.as_object().cloned().unwrap_or_default();
-            let insp_list = base_inspections.as_array().cloned().unwrap_or_default();
-            let inspections = with_intervals(&insp_list, &override_map);
+            let inspections = inspections_from_keys(&keys, &catalog, &override_map);
 
             let triggered: Value = r.get("triggered");
             let triggered_map = triggered.as_object().cloned().unwrap_or_default();
@@ -245,10 +626,7 @@ async fn items(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
                     for_vehicle.is_none(),
                 )
             };
-            let mut due_dates: Vec<&str> = dues
-                .iter()
-                .filter_map(|d| d.get("dueOn").and_then(|v| v.as_str()))
-                .collect();
+            let mut due_dates: Vec<&str> = dues.iter().filter_map(|d| d.get("dueOn").and_then(|v| v.as_str())).collect();
             due_dates.sort();
             let next_due = due_dates.first().map(|s| json!(s)).unwrap_or(Value::Null);
             let lock = locking.get(&category_key).copied().unwrap_or(false);
@@ -276,6 +654,7 @@ async fn items(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
                 "quantity": r.get::<i32, _>("quantity"),
                 "expiresOn": r.get::<Option<String>, _>("expires_on"),
                 "inspections": inspections,
+                "inspectionKeys": if own_inspections { json!(keys) } else { Value::Null },
                 "ownInspections": own_inspections,
                 "intervalOverrides": overrides,
                 "status": status,
@@ -291,5 +670,5 @@ async fn items(State(auth): State<AuthState>) -> ApiResult<Json<Value>> {
             })
         })
         .collect();
-    Ok(Json(json!(items)))
+    Ok(items)
 }

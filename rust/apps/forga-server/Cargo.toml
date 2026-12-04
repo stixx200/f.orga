@@ -15,7 +15,17 @@ forga-module-masterdata = { path = "../../crates/forga-module-masterdata" }
 forga-module-equipment = { path = "../../crates/forga-module-equipment" }
 forga-module-clothing = { path = "../../crates/forga-module-clothing" }
 forga-module-training = { path = "../../crates/forga-module-training" }
+forga-module-duty-officer = { path = "../../crates/forga-module-duty-officer" }
 forga-module-respiratory = { path = "../../crates/forga-module-respiratory" }
+forga-module-compensation = { path = "../../crates/forga-module-compensation" }
+forga-module-promotions = { path = "../../crates/forga-module-promotions" }
+forga-module-cost-recovery = { path = "../../crates/forga-module-cost-recovery" }
+forga-module-incidents = { path = "../../crates/forga-module-incidents" }
+forga-module-backup = { path = "../../crates/forga-module-backup" }
+forga-module-privacy = { path = "../../crates/forga-module-privacy" }
+forga-module-mp-feuer = { path = "../../crates/forga-module-mp-feuer" }
+forga-module-personal = { path = "../../crates/forga-module-personal" }
+forga-module-info-terminal = { path = "../../crates/forga-module-info-terminal" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 serde_json = { workspace = true }

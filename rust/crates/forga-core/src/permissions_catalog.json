@@ -1,0 +1,762 @@
+[
+  {
+    "id": "backup.manage",
+    "name": {
+      "de": "Datensicherung einrichten, sichern, herunterladen und wiederherstellen",
+      "en": "Set up, create, download and restore backups"
+    },
+    "scope": "brigade",
+    "stepUp": true,
+    "privileged": true
+  },
+  {
+    "id": "backup.notify",
+    "name": {
+      "de": "E-Mail bei fehlgeschlagener Datensicherung",
+      "en": "E-mail when a backup fails"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "clothing.issue",
+    "name": {
+      "de": "Ausgeben, zurücknehmen, Wäsche und Prüfungen erfassen",
+      "en": "Issue, take back, record washing and inspections"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "clothing.manage",
+    "name": {
+      "de": "Bestand verwalten (Stücke erfassen, aussondern)",
+      "en": "Manage stock (record pieces, retire)"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "clothing.read",
+    "name": {
+      "de": "Schutzausrüstung einsehen",
+      "en": "View protective equipment"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "clothing.self",
+    "name": {
+      "de": "Eigene Schutzausrüstung sehen",
+      "en": "See own protective equipment"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "clothing.settings.manage",
+    "name": {
+      "de": "Einstellungen der Kleiderkammer",
+      "en": "Clothing store settings"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "compensation.approve",
+    "name": {
+      "de": "Auszahlungslauf sachlich richtig zeichnen",
+      "en": "Approve payout runs as factually correct"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "compensation.items.manual",
+    "name": {
+      "de": "Posten von Hand erfassen",
+      "en": "Record manual items"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "compensation.read",
+    "name": {
+      "de": "Entschädigungen lesen",
+      "en": "Read compensation"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "compensation.runs",
+    "name": {
+      "de": "Auszahlungsläufe",
+      "en": "Payout runs"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "compensation.runs.read",
+    "name": {
+      "de": "Auszahlungsläufe einsehen",
+      "en": "View payout runs"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "compensation.self",
+    "name": {
+      "de": "Eigene Entschädigung sehen",
+      "en": "See own compensation"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "compensation.settings.manage",
+    "name": {
+      "de": "Satzung und Pauschalen einstellen",
+      "en": "Configure statute and allowances"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "core.audit.read",
+    "name": {
+      "de": "Audit-Log lesen",
+      "en": "Read audit log"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "core.data.export",
+    "name": {
+      "de": "Vollexport und Auskunft (DSGVO)",
+      "en": "Full export and data access requests"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "core.modules.manage",
+    "name": {
+      "de": "Module verwalten",
+      "en": "Manage modules"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "core.retention.manage",
+    "name": {
+      "de": "Aussonderung bearbeiten (Archiv anbieten, Fristablauf ausführen)",
+      "en": "Process retention (offer to the archive, execute expiry)"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "core.roles.manage",
+    "name": {
+      "de": "Rollen verwalten",
+      "en": "Manage roles"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "core.settings.manage",
+    "name": {
+      "de": "Einstellungen verwalten",
+      "en": "Manage settings"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "core.tokens.manage",
+    "name": {
+      "de": "API-Tokens verwalten",
+      "en": "Manage API tokens"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "core.users.impersonate",
+    "name": {
+      "de": "Als anderer Benutzer anmelden",
+      "en": "Log in as another user"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "core.users.manage",
+    "name": {
+      "de": "Benutzer verwalten",
+      "en": "Manage users"
+    },
+    "scope": "brigade",
+    "stepUp": true
+  },
+  {
+    "id": "cost-recovery.issue",
+    "name": {
+      "de": "Kostenbescheide erlassen",
+      "en": "Issue cost notices"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "cost-recovery.read",
+    "name": {
+      "de": "Kostenbescheide lesen",
+      "en": "Read cost notices"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "cost-recovery.refund",
+    "name": {
+      "de": "Erstattungen von Überzahlungen",
+      "en": "Refunds of overpayments"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "cost-recovery.settings.manage",
+    "name": {
+      "de": "Satztabellen und Textbausteine",
+      "en": "Rate tables and text blocks"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "cost-recovery.write",
+    "name": {
+      "de": "Kostenbescheide bearbeiten",
+      "en": "Edit cost notices"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "duty-officer.read",
+    "name": {
+      "de": "EvD-Dienst und EvD-Berichte einsehen",
+      "en": "View duty officer roster and reports"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "duty-officer.reports.manage",
+    "name": {
+      "de": "EvD-Berichte verwalten (vorprüfen, „Kein EvD bei diesem Einsatz“)",
+      "en": "Manage duty officer reports (pre-review, \"no duty officer at this incident\")"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "duty-officer.reports.write",
+    "name": {
+      "de": "EvD-Berichte schreiben",
+      "en": "Write duty officer reports"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "duty-officer.roster.manage",
+    "name": {
+      "de": "EvD-Dienstplan pflegen",
+      "en": "Manage duty officer roster"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "duty-officer.settings.manage",
+    "name": {
+      "de": "Einstellungen Einsatzleiter vom Dienst",
+      "en": "Duty officer settings"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "equipment.breathing.inspect",
+    "name": {
+      "de": "Atemschutzgeräte prüfen",
+      "en": "Inspect breathing apparatus"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "equipment.breathing.notify",
+    "name": {
+      "de": "E-Mail bei neuen Mängeln an Atemschutzgeräten",
+      "en": "E-mail about new defects of breathing apparatus"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "equipment.breathing.write",
+    "name": {
+      "de": "Atemschutzgeräte pflegen (Status, Mängel)",
+      "en": "Maintain breathing apparatus (status, defects)"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "equipment.defects.notify",
+    "name": {
+      "de": "E-Mail bei neuen Mängeln",
+      "en": "E-mail about new defects"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "equipment.defects.report",
+    "name": {
+      "de": "Mängel melden",
+      "en": "Report defects"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "equipment.inspect",
+    "name": {
+      "de": "Prüfungen buchen",
+      "en": "Record inspections"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "equipment.read",
+    "name": {
+      "de": "Geräte lesen",
+      "en": "Read equipment"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "equipment.settings.manage",
+    "name": {
+      "de": "Kategorien und Gerätetypen",
+      "en": "Categories and equipment types"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "equipment.trigger",
+    "name": {
+      "de": "Prüfungen fällig setzen",
+      "en": "Mark inspections due"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "equipment.write",
+    "name": {
+      "de": "Geräte pflegen",
+      "en": "Maintain equipment"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "incidents.api.create",
+    "name": {
+      "de": "Einsätze per API anlegen",
+      "en": "Create incidents via API"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "incidents.compensation.export",
+    "name": {
+      "de": "Entschädigung exportieren",
+      "en": "Export compensation"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "incidents.costs",
+    "name": {
+      "de": "Kosten und Bemerkungen des Einsatzes eintragen",
+      "en": "Enter costs and notes of incidents"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "incidents.injuries.read",
+    "name": {
+      "de": "Verletzte und Getötete im Personal sehen",
+      "en": "See injured and killed in the personnel"
+    },
+    "scope": "department",
+    "stepUp": true
+  },
+  {
+    "id": "incidents.reports.delete",
+    "name": {
+      "de": "Einsatzberichte löschen",
+      "en": "Delete incident reports"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "incidents.reports.read",
+    "name": {
+      "de": "Einsatzberichte lesen",
+      "en": "Read incident reports"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "incidents.reports.release",
+    "name": {
+      "de": "Einsatzberichte freigeben",
+      "en": "Release incident reports"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "incidents.reports.review",
+    "name": {
+      "de": "Einsatzberichte vorprüfen (zurückgeben, Verfasser erinnern)",
+      "en": "Pre-review incident reports (return, remind authors)"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "incidents.reports.unlock",
+    "name": {
+      "de": "Sperre aufheben",
+      "en": "Unlock reports"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "incidents.reports.write",
+    "name": {
+      "de": "Einsatzberichte schreiben",
+      "en": "Write incident reports"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "incidents.self",
+    "name": {
+      "de": "Eigene Einsätze sehen",
+      "en": "See own incidents"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "incidents.settings.manage",
+    "name": {
+      "de": "Einstellungen Einsatzberichte",
+      "en": "Incident report settings"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "incidents.statistics",
+    "name": {
+      "de": "Jahresstatistik",
+      "en": "Annual statistics"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "info-terminal.manage",
+    "name": {
+      "de": "Infoterminals anlegen, Link anzeigen, widerrufen",
+      "en": "Create info terminals, show their link, revoke them"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "info-terminal.read",
+    "name": {
+      "de": "Infoterminals der eigenen Abteilungen sehen",
+      "en": "See the info terminals of own departments"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "info-terminal.settings.manage",
+    "name": {
+      "de": "Einstellungen Infoterminal",
+      "en": "Info terminal settings"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "masterdata.catalogs.manage",
+    "name": {
+      "de": "Kataloge verwalten",
+      "en": "Manage catalogs"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "masterdata.courses.plan",
+    "name": {
+      "de": "Lehrgänge planen und Teilnahmen eintragen",
+      "en": "Plan courses and record attendances"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "masterdata.licenses.check",
+    "name": {
+      "de": "Führerscheine kontrollieren",
+      "en": "Check driving licences"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "masterdata.lists.contact",
+    "name": {
+      "de": "Listen mit Kontaktdaten ausgeben (Telefonliste, Mitgliederliste zur Kontaktaufnahme)",
+      "en": "Run lists with contact details (phone list, member list for contacting)"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "masterdata.organization.manage",
+    "name": {
+      "de": "Organisation bearbeiten",
+      "en": "Manage organization"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "masterdata.persons.directory",
+    "name": {
+      "de": "Personenverzeichnis (nur Name, Status und Abteilung)",
+      "en": "Person directory (name, status and department only)"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "masterdata.persons.read",
+    "name": {
+      "de": "Personen lesen (Personalakte)",
+      "en": "Read persons (personnel file)"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "masterdata.persons.sensitive",
+    "name": {
+      "de": "Sensible Personendaten",
+      "en": "Sensitive personal data"
+    },
+    "scope": "department",
+    "stepUp": true
+  },
+  {
+    "id": "masterdata.persons.write",
+    "name": {
+      "de": "Personen bearbeiten",
+      "en": "Edit persons"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "masterdata.self",
+    "name": {
+      "de": "Eigene Daten sehen und Kontaktdaten ändern",
+      "en": "See own data and change contact details"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "masterdata.settings.manage",
+    "name": {
+      "de": "Regeln der Feuerwehrsatzung einstellen",
+      "en": "Configure the rules of the fire brigade statute"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "mp-feuer.read",
+    "name": {
+      "de": "Verlauf der Datenübernahmen lesen",
+      "en": "Read the history of data transfers"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "mp-feuer.transfer",
+    "name": {
+      "de": "MP-Feuer-Datenübernahme durchführen",
+      "en": "Run the MP-Feuer data transfer"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "personal.manage",
+    "name": {
+      "de": "Persönlichen Zugang anlegen, Link anzeigen, per E-Mail senden, widerrufen",
+      "en": "Create a personal access link, show it, send it by e-mail, revoke it"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "personal.read",
+    "name": {
+      "de": "Persönliche Zugänge der eigenen Abteilungen sehen",
+      "en": "See personal access links of own departments"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "privacy.consents",
+    "name": {
+      "de": "Einwilligungen von Personen erfassen und widerrufen",
+      "en": "Record and withdraw consents of persons"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "privacy.manage",
+    "name": {
+      "de": "Datenschutz verwalten (Anfragen, Einschränkung, Datenschutzhinweis)",
+      "en": "Manage data protection (requests, restriction, privacy notice)"
+    },
+    "scope": "brigade",
+    "stepUp": true,
+    "privileged": true
+  },
+  {
+    "id": "promotions.decide",
+    "name": {
+      "de": "Beförderungen beschließen und durchführen",
+      "en": "Decide and carry out promotions"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "promotions.exclude",
+    "name": {
+      "de": "Von Beförderungen ausschließen",
+      "en": "Exclude from promotions"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "promotions.propose",
+    "name": {
+      "de": "Beförderungen vorschlagen",
+      "en": "Propose promotions"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "promotions.read",
+    "name": {
+      "de": "Beförderungslisten lesen",
+      "en": "Read promotion lists"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "promotions.settings.manage",
+    "name": {
+      "de": "Beförderungsregeln einstellen",
+      "en": "Configure promotion rules"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "respiratory-protection.evidence",
+    "name": {
+      "de": "Nachweise erfassen",
+      "en": "Record evidence"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "respiratory-protection.examinations",
+    "name": {
+      "de": "Eignungsuntersuchungen (Gesundheitsdaten)",
+      "en": "Medical examinations (health data)"
+    },
+    "scope": "department",
+    "stepUp": true
+  },
+  {
+    "id": "respiratory-protection.notify",
+    "name": {
+      "de": "E-Mail beim Wechsel auf Rot",
+      "en": "E-mail when the status turns red"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "respiratory-protection.read",
+    "name": {
+      "de": "Atemschutztauglichkeit lesen",
+      "en": "Read respiratory protection fitness"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "respiratory-protection.self",
+    "name": {
+      "de": "Eigene Atemschutz-Nachweise sehen",
+      "en": "See own respiratory protection records"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "respiratory-protection.settings.manage",
+    "name": {
+      "de": "Tauglichkeitsregel einstellen",
+      "en": "Configure the fitness rule"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "training.attendance",
+    "name": {
+      "de": "Anwesenheit erfassen",
+      "en": "Record attendance"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "training.close",
+    "name": {
+      "de": "Dienste abschließen",
+      "en": "Close sessions"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "training.plan",
+    "name": {
+      "de": "Dienste planen",
+      "en": "Plan sessions"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "training.read",
+    "name": {
+      "de": "Dienste lesen",
+      "en": "Read sessions"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "training.self",
+    "name": {
+      "de": "Eigene Dienste sehen und sich entschuldigen",
+      "en": "See own sessions and send excuses"
+    },
+    "scope": "department"
+  },
+  {
+    "id": "training.settings.manage",
+    "name": {
+      "de": "Diensttypen verwalten",
+      "en": "Manage session types"
+    },
+    "scope": "brigade"
+  }
+]

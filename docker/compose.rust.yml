@@ -1,0 +1,45 @@
+# Rust server (forga-server) beside the Nest server on the same database. Overlay for docker/compose.yml, which stays
+# unchanged: the service `forga` (Nest, port FORGA_PORT, default 8080) keeps running, `forga-rust` listens on
+# FORGA_RUST_PORT (default 3002).
+#
+#   docker compose --env-file docker/.env -f docker/compose.yml -f docker/compose.rust.yml up -d --build db forga forga-rust
+#   curl http://localhost:3002/api/core/health
+#
+# Only Rust (database + Rust server, no Nest; the schema must already exist, e.g. from an earlier Nest start):
+#   docker compose --env-file docker/.env -f docker/compose.yml -f docker/compose.rust.yml up -d --build db forga-rust
+#
+# Dual run: both servers use the same database. Background jobs must run on one side only, so by default they are
+# switched off here (FORGA_RUST_SCHEDULERS=off). Set FORGA_RUST_SCHEDULERS=on to let Rust run them, and switch them off
+# in Nest (FORGA_*_SCHEDULER=off) at the same time.
+services:
+  forga-rust:
+    build:
+      context: ../rust
+      dockerfile: Dockerfile
+    image: forga-rust:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://forga_app:${FORGA_DB_APP_PASSWORD:?FORGA_DB_APP_PASSWORD is missing}@db:5432/forga
+      FORGA_STAGE: ${FORGA_STAGE:-production}
+      FORGA_LISTEN: 0.0.0.0:3002
+      FORGA_SETUP_TOKEN: ${FORGA_SETUP_TOKEN:-}
+      FORGA_PUBLIC_URL: ${FORGA_PUBLIC_URL:-}
+      FORGA_TRUST_PROXY: ${FORGA_TRUST_PROXY:-}
+      FORGA_SECURE_COOKIES: ${FORGA_SECURE_COOKIES:-false}
+      FORGA_SECRET_KEY: ${FORGA_SECRET_KEY:-}
+      FORGA_BACKUP_ROOT: /backups
+      # Comma separated module IDs this process owns (strangler); some jobs only act for owned modules (e.g. privacy).
+      FORGA_RUST_MODULES: ${FORGA_RUST_MODULES:-}
+      FORGA_RETENTION_SCHEDULER: ${FORGA_RUST_SCHEDULERS:-off}
+      FORGA_DIGEST_SCHEDULER: ${FORGA_RUST_SCHEDULERS:-off}
+      FORGA_STATUS_SCHEDULER: ${FORGA_RUST_SCHEDULERS:-off}
+      FORGA_PRIVACY_SCHEDULER: ${FORGA_RUST_SCHEDULERS:-off}
+      FORGA_BACKUP_SCHEDULER: ${FORGA_RUST_SCHEDULERS:-off}
+      RUST_LOG: ${FORGA_RUST_LOG:-info}
+    volumes:
+      - ${FORGA_BACKUP_DIR:-forga-backups}:/backups
+    ports:
+      - '${FORGA_RUST_PORT:-3002}:3002'
+    depends_on:
+      db:
+        condition: service_healthy

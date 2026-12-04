@@ -81,3 +81,6 @@ MPTRA_*.zip
 *.forgabackup
 # Certificates of the Caddy service
 docker/certs/
+
+# Rust build outputs (also the shared target directory next to the worktree)
+/f.orga-rust-shared-target/

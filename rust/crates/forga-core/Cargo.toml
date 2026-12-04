@@ -11,12 +11,15 @@ anyhow = { workspace = true }
 axum = { workspace = true }
 axum-extra = { workspace = true }
 base64 = { workspace = true }
+calamine = { workspace = true }
+rust_xlsxwriter = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 cookie = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 http = { workspace = true }
+lettre = { workspace = true }
 openidconnect = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
@@ -32,3 +35,4 @@ tokio = { workspace = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
+zip = { workspace = true }

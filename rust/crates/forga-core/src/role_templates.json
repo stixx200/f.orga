@@ -1,0 +1,342 @@
+[
+  {
+    "key": "administrator",
+    "name": {
+      "de": "Administrator",
+      "en": "Administrator"
+    },
+    "description": {
+      "de": "Alle Rechte",
+      "en": "All permissions"
+    },
+    "permissions": [
+      "*"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "commander",
+    "name": {
+      "de": "Kommandant",
+      "en": "Commander"
+    },
+    "description": {
+      "de": "Fachlich alles, Berichte freigeben",
+      "en": "All business functions, release reports"
+    },
+    "permissions": [
+      "clothing.read",
+      "clothing.self",
+      "compensation.approve",
+      "compensation.read",
+      "compensation.runs.read",
+      "compensation.self",
+      "core.audit.read",
+      "cost-recovery.issue",
+      "cost-recovery.read",
+      "cost-recovery.write",
+      "duty-officer.*",
+      "equipment.defects.report",
+      "equipment.read",
+      "incidents.*",
+      "info-terminal.*",
+      "masterdata.*",
+      "mp-feuer.*",
+      "personal.*",
+      "privacy.consents",
+      "promotions.*",
+      "respiratory-protection.read",
+      "training.*"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "department-commander",
+    "name": {
+      "de": "Abteilungskommandant",
+      "en": "Department commander"
+    },
+    "description": {
+      "de": "Personen und Berichte der Abteilung",
+      "en": "Persons and reports of the department"
+    },
+    "permissions": [
+      "clothing.read",
+      "clothing.self",
+      "compensation.read",
+      "compensation.self",
+      "equipment.defects.report",
+      "equipment.read",
+      "equipment.write",
+      "incidents.reports.read",
+      "incidents.reports.review",
+      "incidents.reports.write",
+      "incidents.self",
+      "info-terminal.manage",
+      "info-terminal.read",
+      "masterdata.courses.plan",
+      "masterdata.licenses.check",
+      "masterdata.lists.contact",
+      "masterdata.organization.manage",
+      "masterdata.persons.directory",
+      "masterdata.persons.read",
+      "masterdata.persons.sensitive",
+      "masterdata.persons.write",
+      "masterdata.self",
+      "personal.manage",
+      "personal.read",
+      "privacy.consents",
+      "promotions.propose",
+      "promotions.read",
+      "respiratory-protection.evidence",
+      "respiratory-protection.notify",
+      "respiratory-protection.read",
+      "respiratory-protection.self",
+      "training.attendance",
+      "training.close",
+      "training.plan",
+      "training.read",
+      "training.self"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "group-leader",
+    "name": {
+      "de": "Gruppenführer",
+      "en": "Group leader"
+    },
+    "description": {
+      "de": "Einsatzberichte schreiben",
+      "en": "Write incident reports"
+    },
+    "permissions": [
+      "clothing.self",
+      "compensation.self",
+      "equipment.defects.report",
+      "equipment.read",
+      "incidents.reports.read",
+      "incidents.reports.write",
+      "incidents.self",
+      "info-terminal.read",
+      "masterdata.persons.read",
+      "masterdata.self",
+      "personal.read",
+      "respiratory-protection.read",
+      "respiratory-protection.self",
+      "training.attendance",
+      "training.read",
+      "training.self"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "course-coordinator",
+    "name": {
+      "de": "Lehrgangsbeauftragter",
+      "en": "Course coordinator"
+    },
+    "description": {
+      "de": "Lehrgangsvormerkungen und -anmeldungen planen, Teilnahmen eintragen",
+      "en": "Plan course nominations and registrations, record attendances"
+    },
+    "permissions": [
+      "clothing.self",
+      "compensation.self",
+      "incidents.self",
+      "masterdata.courses.plan",
+      "masterdata.persons.read",
+      "masterdata.self",
+      "respiratory-protection.self",
+      "training.read",
+      "training.self"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "breathing-apparatus-officer",
+    "name": {
+      "de": "Atemschutzgerätewart",
+      "en": "Breathing apparatus officer"
+    },
+    "description": {
+      "de": "",
+      "en": ""
+    },
+    "permissions": [
+      "clothing.self",
+      "equipment.breathing.inspect",
+      "equipment.breathing.notify",
+      "equipment.breathing.write",
+      "equipment.defects.report",
+      "equipment.read",
+      "incidents.reports.read",
+      "incidents.self",
+      "masterdata.persons.read",
+      "masterdata.self",
+      "respiratory-protection.*",
+      "respiratory-protection.evidence",
+      "respiratory-protection.examinations",
+      "respiratory-protection.read",
+      "training.read",
+      "training.self"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "equipment-officer",
+    "name": {
+      "de": "Gerätewart",
+      "en": "Equipment officer"
+    },
+    "description": {
+      "de": "",
+      "en": ""
+    },
+    "permissions": [
+      "clothing.self",
+      "compensation.self",
+      "equipment.defects.notify",
+      "equipment.defects.report",
+      "equipment.inspect",
+      "equipment.read",
+      "equipment.settings.manage",
+      "equipment.trigger",
+      "equipment.write",
+      "incidents.self",
+      "masterdata.persons.read",
+      "masterdata.self",
+      "respiratory-protection.self",
+      "training.self"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "member",
+    "name": {
+      "de": "Mitglied",
+      "en": "Member"
+    },
+    "description": {
+      "de": "Eigene Daten, Nachweise, Entschuldigungen, Mängelmeldung",
+      "en": "Own data, records, excuses, defect reports"
+    },
+    "permissions": [
+      "clothing.self",
+      "compensation.self",
+      "equipment.defects.report",
+      "incidents.self",
+      "masterdata.self",
+      "respiratory-protection.self",
+      "training.self"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "administration",
+    "name": {
+      "de": "Verwaltung / Kasse",
+      "en": "Administration / treasury"
+    },
+    "description": {
+      "de": "Entschädigungen, Listen, Statistik",
+      "en": "Compensation, lists, statistics"
+    },
+    "permissions": [
+      "clothing.self",
+      "compensation.items.manual",
+      "compensation.read",
+      "compensation.runs",
+      "compensation.runs.read",
+      "compensation.self",
+      "compensation.settings.manage",
+      "cost-recovery.*",
+      "duty-officer.read",
+      "duty-officer.roster.manage",
+      "incidents.compensation.export",
+      "incidents.reports.read",
+      "incidents.self",
+      "incidents.statistics",
+      "masterdata.persons.read",
+      "masterdata.persons.sensitive",
+      "masterdata.self",
+      "respiratory-protection.self",
+      "training.read",
+      "training.self"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "clothing-officer",
+    "name": {
+      "de": "Kleiderkammerwart",
+      "en": "Clothing store officer"
+    },
+    "description": {
+      "de": "",
+      "en": ""
+    },
+    "permissions": [
+      "clothing.*",
+      "compensation.self",
+      "equipment.defects.report",
+      "incidents.self",
+      "masterdata.persons.read",
+      "masterdata.self",
+      "respiratory-protection.self",
+      "training.self"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "duty-officer",
+    "name": {
+      "de": "Einsatzführungsdienst",
+      "en": "Duty officer"
+    },
+    "description": {
+      "de": "",
+      "en": ""
+    },
+    "permissions": [
+      "duty-officer.read",
+      "duty-officer.reports.write",
+      "incidents.reports.read",
+      "incidents.self",
+      "masterdata.persons.directory"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "equipment-due",
+    "name": {
+      "de": "Geräteprüfungen fällig",
+      "en": "Equipment inspections due"
+    },
+    "description": {
+      "de": "",
+      "en": ""
+    },
+    "permissions": [
+      "equipment.read",
+      "equipment.trigger"
+    ],
+    "permissionsAllDepartments": []
+  },
+  {
+    "key": "equipment-inspections",
+    "name": {
+      "de": "Geräteprüfungen",
+      "en": "Equipment inspections"
+    },
+    "description": {
+      "de": "",
+      "en": ""
+    },
+    "permissions": [
+      "equipment.inspect",
+      "equipment.read"
+    ],
+    "permissionsAllDepartments": []
+  }
+]

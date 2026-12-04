@@ -1,0 +1,19 @@
+[package]
+name = "forga-module-privacy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+forga-core = { path = "../forga-core" }
+anyhow = { workspace = true }
+axum = { workspace = true }
+axum-extra = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }

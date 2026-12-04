@@ -1,14 +1,37 @@
 //! TOTP compatible with Nest `libs/core/core-api/src/lib/security/totp.ts`.
 
 use hmac::{Hmac, Mac};
+use rand::{thread_rng, Rng, RngCore};
 use sha1::Sha1;
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 type HmacSha1 = Hmac<Sha1>;
 
 const BASE32: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+pub const TOTP_DIGITS: u32 = 6;
 pub const TOTP_PERIOD_SECONDS: u64 = 30;
 pub const TOTP_WINDOW: i64 = 1;
+/// Recovery codes: no 0/O and 1/I/L (Nest `RECOVERY_ALPHABET`).
+const RECOVERY_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+pub fn base32_encode(data: &[u8]) -> String {
+    let mut bits: u32 = 0;
+    let mut value: u32 = 0;
+    let mut output = String::new();
+    for &byte in data {
+        value = (value << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            output.push(BASE32[((value >> (bits - 5)) & 31) as usize] as char);
+            bits -= 5;
+        }
+    }
+    if bits > 0 {
+        output.push(BASE32[((value << (5 - bits)) & 31) as usize] as char);
+    }
+    output
+}
 
 pub fn base32_decode(text: &str) -> Option<Vec<u8>> {
     let clean: String = text
@@ -29,6 +52,66 @@ pub fn base32_decode(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(bytes)
+}
+
+/// New random secret (160 bits, Base32) — Nest `generateTotpSecret`.
+pub fn generate_totp_secret() -> String {
+    let mut bytes = [0u8; 20];
+    thread_rng().fill_bytes(&mut bytes);
+    base32_encode(&bytes)
+}
+
+/// `otpauth://` URI for authenticator apps — Nest `otpauthUri`.
+pub fn otpauth_uri(issuer: &str, account: &str, secret: &str) -> String {
+    let label = urlencoding_path(&format!("{issuer}:{account}"));
+    format!(
+        "otpauth://totp/{label}?secret={secret}&issuer={}&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_PERIOD_SECONDS}",
+        urlencoding_query(issuer),
+    )
+}
+
+fn urlencoding_path(value: &str) -> String {
+    // Nest uses `encodeURIComponent` for the label path segment.
+    urlencoding_query(value)
+}
+
+fn urlencoding_query(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Ten recovery codes like `7KQ2-MX9V` (Nest `generateRecoveryCodes`).
+pub fn generate_recovery_codes(count: usize) -> Vec<String> {
+    let mut rng = thread_rng();
+    (0..count)
+        .map(|_| {
+            let chars: String = (0..8)
+                .map(|_| {
+                    let i = rng.gen_range(0..RECOVERY_ALPHABET.len());
+                    RECOVERY_ALPHABET[i] as char
+                })
+                .collect();
+            format!("{}-{}", &chars[..4], &chars[4..])
+        })
+        .collect()
+}
+
+/// SHA-256 hex of the normalised recovery code (Nest `hashRecoveryCode`).
+pub fn hash_recovery_code(code: &str) -> String {
+    let normalized: String = code
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    let mut hasher = Sha256::new();
+    hasher.update(normalized.as_bytes());
+    hex::encode(hasher.finalize())
 }
 
 fn hotp(key: &[u8], counter: u64) -> String {

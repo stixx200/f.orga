@@ -121,7 +121,8 @@ pub struct ElevatedResponse {
 #[derive(Debug, Clone, Serialize)]
 pub struct ApiError {
     pub code: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Extra fields of the error (e.g. `number`), sent flat next to `code` like Nest (`{ code, number }`); must be an object.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub params: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<String>>,

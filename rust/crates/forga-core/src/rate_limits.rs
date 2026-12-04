@@ -27,12 +27,17 @@ fn entry_id(scope: &str, key: &str) -> String {
 pub async fn blocked(db: &Db, scope: &str, key: &str) -> ApiResult<bool> {
     let id = entry_id(scope, key);
     let now = Utc::now();
-    let until: Option<chrono::DateTime<Utc>> = sqlx::query_scalar(
-        r#"select blocked_until from core.rate_limit where id = $1"#,
-    )
-    .bind(&id)
-    .fetch_optional(&db.pool)
-    .await?;
+    // `blocked_until` is null until the limit is exceeded. Do not use
+    // `query_scalar::<DateTime>().fetch_optional()` — a present row with a null
+    // column is an UnexpectedNullError (sqlx treats the Option as "row missing").
+    let row = sqlx::query(r#"select blocked_until from core.rate_limit where id = $1"#)
+        .bind(&id)
+        .fetch_optional(&db.pool)
+        .await?;
+    let until: Option<chrono::DateTime<Utc>> = match row {
+        Some(r) => r.get("blocked_until"),
+        None => None,
+    };
     Ok(until.map(|t| t > now).unwrap_or(false))
 }
 

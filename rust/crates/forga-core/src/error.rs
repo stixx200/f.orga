@@ -1,3 +1,5 @@
+use std::fmt;
+
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -12,6 +14,14 @@ pub struct ForgaError {
     pub body: ApiError,
 }
 
+impl fmt::Display for ForgaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.body.code, self.status)
+    }
+}
+
+impl std::error::Error for ForgaError {}
+
 impl ForgaError {
     pub fn new(status: StatusCode, code: impl Into<String>) -> Self {
         Self {
@@ -24,6 +34,24 @@ impl ForgaError {
                 issues: None,
             },
         }
+    }
+
+    /// Extra fields sent next to `code` (object), e.g. `json!({ "number": "AH-1" })`.
+    pub fn with_params(mut self, params: serde_json::Value) -> Self {
+        self.body.params = Some(params);
+        self
+    }
+
+    pub fn bad_request(code: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, code)
+    }
+
+    pub fn conflict(code: impl Into<String>) -> Self {
+        Self::new(StatusCode::CONFLICT, code)
+    }
+
+    pub fn not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found")
     }
 
     pub fn with_enrolled(mut self, enrolled: bool) -> Self {

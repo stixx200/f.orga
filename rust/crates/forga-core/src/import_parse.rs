@@ -1,4 +1,7 @@
-//! CSV parsing matching Nest `parse.ts` (`parseCsv`).
+//! CSV / ICS / XLSX parsing matching Nest `parse.ts`.
+
+use calamine::{Data, Reader, Xlsx};
+use std::io::Cursor;
 
 use crate::import_normalize::ParsedTable;
 
@@ -188,6 +191,71 @@ pub fn parse_ics(text: &str) -> ParsedTable {
         headers: ICS_HEADERS.iter().map(|s| (*s).to_string()).collect(),
         rows,
     }
+}
+
+fn cell_text(value: &Data) -> String {
+    match value {
+        Data::Empty => String::new(),
+        Data::String(s) => s.trim().to_string(),
+        Data::Float(f) => {
+            // Whole numbers without decimals (common for IDs).
+            if f.fract() == 0.0 && *f >= i64::MIN as f64 && *f <= i64::MAX as f64 {
+                format!("{}", *f as i64)
+            } else {
+                format!("{f}")
+            }
+        }
+        Data::Int(i) => i.to_string(),
+        Data::Bool(b) => b.to_string(),
+        Data::DateTime(dt) => {
+            // Excel serial → approximate ISO via calamine's excel date.
+            if let Some(naive) = dt.as_datetime() {
+                let iso = naive.format("%Y-%m-%dT%H:%M:%S").to_string();
+                if iso.ends_with("T00:00:00") {
+                    iso[..10].to_string()
+                } else {
+                    iso
+                }
+            } else {
+                String::new()
+            }
+        }
+        Data::DateTimeIso(s) | Data::DurationIso(s) => s.trim().to_string(),
+        Data::Error(_) => String::new(),
+    }
+}
+
+/// Reads the first worksheet; first non-empty row = headings (Nest `parseXlsx`).
+pub fn parse_xlsx(bytes: &[u8]) -> Result<ParsedTable, &'static str> {
+    // Nest refuses zip bombs via central-directory size; refuse huge buffers here.
+    if bytes.len() > 10 * 1024 * 1024 {
+        return Err("imports.fileTooLarge");
+    }
+    let mut workbook: Xlsx<_> =
+        Xlsx::new(Cursor::new(bytes)).map_err(|_| "imports.unsupportedFormat")?;
+    let sheet_name = workbook
+        .sheet_names()
+        .first()
+        .cloned()
+        .ok_or("imports.empty")?;
+    let range = workbook
+        .worksheet_range(&sheet_name)
+        .map_err(|_| "imports.empty")?;
+    let mut raw_rows: Vec<Vec<String>> = Vec::new();
+    for row in range.rows() {
+        let cells: Vec<String> = row.iter().map(cell_text).collect();
+        if cells.iter().any(|c| !c.is_empty()) {
+            raw_rows.push(cells);
+        }
+    }
+    if raw_rows.is_empty() {
+        return Ok(ParsedTable {
+            headers: vec![],
+            rows: vec![],
+        });
+    }
+    let headers = raw_rows.remove(0);
+    Ok(trim_table(headers, raw_rows))
 }
 
 #[cfg(test)]

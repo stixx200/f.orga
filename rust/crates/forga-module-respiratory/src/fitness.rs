@@ -23,6 +23,9 @@ pub struct FitnessRule {
     pub examination_interval: String,
     pub incident_replaces_exercise: bool,
     pub lead_days: i32,
+    /// Atemschutzstrecke: fixed work in kJ / duration in minutes of a run (`None` = not set).
+    pub track_kilojoules: Option<i32>,
+    pub track_minutes: Option<i32>,
 }
 
 impl Default for FitnessRule {
@@ -44,7 +47,61 @@ impl Default for FitnessRule {
             examination_interval: "by-age".into(),
             incident_replaces_exercise: true,
             lead_days: 60,
+            track_kilojoules: None,
+            track_minutes: None,
         }
+    }
+}
+
+impl FitnessRule {
+    /// Rule of the setting `respiratory-protection.rule`: stored fields over the defaults (`FitnessRule.parse`).
+    /// A stored value of the wrong type falls back to the default of that field.
+    pub fn from_value(value: &Value) -> Self {
+        let mut rule = Self::default();
+        let flag = |key: &str, into: &mut bool| {
+            if let Some(v) = value.get(key).and_then(Value::as_bool) {
+                *into = v;
+            }
+        };
+        let int = |key: &str, into: &mut i32| {
+            if let Some(v) = value.get(key).and_then(Value::as_i64) {
+                *into = v as i32;
+            }
+        };
+        let opt = |key: &str, into: &mut Option<i32>| {
+            if let Some(v) = value.get(key) {
+                *into = v.as_i64().map(|v| v as i32);
+            }
+        };
+        flag("examination", &mut rule.examination);
+        flag("briefing", &mut rule.briefing);
+        flag("stressExercise", &mut rule.stress_exercise);
+        flag("exercise", &mut rule.exercise);
+        flag("chemicalSuit", &mut rule.chemical_suit);
+        flag("incidentReplacesExercise", &mut rule.incident_replaces_exercise);
+        if let Some(w) = value.get("window").and_then(Value::as_str) {
+            if w == "twelve-months" || w == "calendar-year" {
+                rule.window = w.into();
+            }
+        }
+        int("minKilojoules", &mut rule.min_kilojoules);
+        int("minKilojoulesFrom50", &mut rule.min_kilojoules_from_50);
+        int("minimumAge", &mut rule.minimum_age);
+        int("olderFromAge", &mut rule.older_from_age);
+        int("examinationMonths", &mut rule.examination_months);
+        int("examinationMonthsOlder", &mut rule.examination_months_older);
+        int("examinationMonthsOlderLight", &mut rule.examination_months_older_light);
+        int("leadDays", &mut rule.lead_days);
+        opt("trackKilojoules", &mut rule.track_kilojoules);
+        opt("trackMinutes", &mut rule.track_minutes);
+        match value.get("examinationInterval") {
+            Some(Value::String(s)) if s == "by-age" => {}
+            Some(Value::Number(n)) if matches!(n.as_i64(), Some(1..=3)) => {
+                rule.examination_interval = n.to_string();
+            }
+            _ => {}
+        }
+        rule
     }
 }
 

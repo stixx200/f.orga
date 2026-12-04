@@ -1,0 +1,24 @@
+[package]
+name = "forga-module-info-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+forga-core = { path = "../forga-core" }
+forga-module-incidents = { path = "../forga-module-incidents" }
+axum = { workspace = true }
+axum-extra = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+cookie = { workspace = true }
+hex = { workspace = true }
+hmac = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
