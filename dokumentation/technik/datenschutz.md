@@ -32,7 +32,7 @@ Die Verwaltung des Datenschutzes ist das Modul **Datenschutz** (`privacy`, `modu
 
 Die Anmeldung bleibt wie bisher (Passwort oder Konto der Gemeinde über OIDC). Einen zweiten Faktor fragt f.orga erst ab, wenn jemand sensible Daten oder die Verwaltung öffnet; danach gilt die Bestätigung **30 Minuten für diese Sitzung**. Wer nie sensible Daten öffnet (die meisten Mitglieder, Mein Bereich), braucht keinen zweiten Faktor. Die 30 Minuten sind fest (`STEP_UP_MINUTES`).
 
-Unter **Einstellungen → Sicherheit → Anmeldung** schaltet `security.mfaEnabled` den zweiten Faktor für die ganze Feuerwehr aus (Standard: an). Ausgeschaltet reichen Passwort oder Konto der Gemeinde: Rechte mit `stepUp` und Endpunkte mit `@StepUp()` wirken ohne Bestätigung, `GET /api/core/step-up` antwortet `204`, die Sitzung meldet `mfa.enabled: false` und leere `stepUpPermissions`, in der Benutzerliste ist `mfaNeeded` falsch. Eingerichtete Faktoren bleiben gespeichert und gelten wieder, sobald der Schalter an ist. Ohne `FORGA_SECRET_KEY` sind die Bereiche mit Step-up nur gesperrt, solange der zweite Faktor verlangt wird.
+Unter **Einstellungen → Sicherheit → Anmeldung** schaltet `security.mfaEnabled` den zweiten Faktor für die ganze Feuerwehr ein (Standard: aus). Ausgeschaltet reichen Passwort oder Konto der Gemeinde: Rechte mit `stepUp` und Endpunkte mit `@StepUp()` wirken ohne Bestätigung, `GET /api/core/step-up` antwortet `204`, die Sitzung meldet `mfa.enabled: false` und leere `stepUpPermissions`, in der Benutzerliste ist `mfaNeeded` falsch. Eingerichtete Faktoren bleiben gespeichert und gelten wieder, sobald der Schalter an ist. Ohne `FORGA_SECRET_KEY` sind die Bereiche mit Step-up nur gesperrt, solange der zweite Faktor verlangt wird.
 
 ### Faktor
 
@@ -796,6 +796,10 @@ Das Verzeichnis listet unter „Technische Empfänger und Auftragsverarbeiter“
 - `GET /api/cost-recovery/incidents/:id/offense` nur für Leser eines Berichts des Einsatzes oder mit `cost-recovery.read`, `cost-recovery.write`, `incidents.costs`; sonst `404 cost-recovery.unknownIncident`.
 - Kalender-Abo der Dienste: Tokens werden in konstanter Zeit verglichen; jede Abteilung hat eine eigene Adresse mit eigenem, aus dem Feed-Token abgeleitetem Token (HMAC), das nur ihre Dienste liefert. `GET /api/training/feed-links` liefert die Adressen für die Verwalter der Einstellungen.
 - `GET /api/mp-feuer/runs/<keine UUID>` antwortet `404 mp-feuer.runNotFound` statt `500`.
+
+## Bildersuche im Internet
+
+Die Suche nach Fotos für Geräte, Fahrzeuge und Kleidungsartikel überträgt nur Suchbegriffe aus den Sachdaten (Bezeichnung, Hersteller, Fahrzeugtyp) an Openverse bzw. Wikimedia Commons, ausgelöst von einem Benutzer, ohne Personendaten, ohne Cookies und ohne Benutzerkennung. Der Browser des Benutzers verbindet sich nicht mit den Anbietern: Der Server lädt Vorschauen und gewählte Bilder selbst (Content-Security-Policy `img-src 'self' data: blob:`), entfernt Metadaten und speichert sie lokal mit Urheber, Lizenz und Quelle. Personen haben kein Foto. Mit `FORGA_IMAGE_SEARCH=false` entfällt die Übermittlung ganz; Einzelheiten zu Netzwerk und Grenzen der Anbieter stehen in [Betrieb](betrieb.md#datenschutz-im-betrieb).
 
 ## Tests (Phase 5)
 

@@ -55,14 +55,15 @@ export class EquipmentRetention {
     const defects = await em.find(DefectEntity, { item: { $in: itemIds } }, { fields: ['id', 'item'] });
     const items = await em.find(EquipmentItemEntity, { id: { $in: itemIds } }, { fields: ['id', 'categoryKey', 'typeKey', 'name'] });
     const groupOf = new Map(items.map((item) => [item.id, equipmentGroupKey(item)]));
-    const [a, b, photos, documents] = await Promise.all([
+    const [a, b, photos, documents, vehicleDocuments] = await Promise.all([
       this.attachments.count('equipment.inspection', inspections.map((i) => i.id)),
       this.attachments.count('equipment.defect', defects.map((d) => d.id)),
       this.attachments.count('equipment.item', [...new Set(groupOf.values())]),
       this.attachments.count('equipment.item-document', [...new Set(groupOf.values())]),
+      this.attachments.count('equipment.vehicle-document', itemIds),
     ]);
     const counts = new Map<string, number>();
-    for (const [id, key] of groupOf) counts.set(id, (photos.get(key) ?? 0) + (documents.get(key) ?? 0));
+    for (const [id, key] of groupOf) counts.set(id, (photos.get(key) ?? 0) + (documents.get(key) ?? 0) + (vehicleDocuments.get(id) ?? 0));
     for (const i of inspections) counts.set(i.item.id, (counts.get(i.item.id) ?? 0) + (a.get(i.id) ?? 0));
     for (const d of defects) counts.set(d.item.id, (counts.get(d.item.id) ?? 0) + (b.get(d.id) ?? 0));
     return { inspections, defects, counts };
@@ -89,7 +90,7 @@ export class EquipmentRetention {
           { label: { de: 'Mängel', en: 'Defects' }, value: String(found.length) },
         ],
         data: { item: wrap(i).toObject(), inspections: own.map((x) => ({ ...wrap(x).toObject(), item: i.id })), defects: found.map((d) => ({ ...wrap(d).toObject(), item: i.id })) },
-        attachments: [{ ownerType: 'equipment.item', ownerId: equipmentGroupKey(i) }, { ownerType: 'equipment.item-document', ownerId: equipmentGroupKey(i) }, ...own.map((x) => ({ ownerType: 'equipment.inspection', ownerId: x.id })), ...found.map((d) => ({ ownerType: 'equipment.defect', ownerId: d.id }))],
+        attachments: [{ ownerType: 'equipment.item', ownerId: equipmentGroupKey(i) }, { ownerType: 'equipment.item-document', ownerId: equipmentGroupKey(i) }, { ownerType: 'equipment.vehicle-document', ownerId: i.id }, ...own.map((x) => ({ ownerType: 'equipment.inspection', ownerId: x.id })), ...found.map((d) => ({ ownerType: 'equipment.defect', ownerId: d.id }))],
       };
     });
   }
@@ -103,6 +104,7 @@ export class EquipmentRetention {
     const orphaned = [...new Set(going.map((item) => equipmentGroupKey(item)))].filter((key) => !kept.has(key));
     await this.attachments.removeFor('equipment.item', orphaned);
     await this.attachments.removeFor('equipment.item-document', orphaned);
+    await this.attachments.removeFor('equipment.vehicle-document', [...ids]);
     await this.attachments.removeFor('equipment.inspection', inspections.map((i) => i.id));
     await this.attachments.removeFor('equipment.defect', defects.map((d) => d.id));
     await em.nativeDelete(HistoryEntry, { $or: [{ entity: 'equipment.item', entityId: { $in: [...ids] } }, { parentEntity: 'equipment.item', parentId: { $in: [...ids] } }] });

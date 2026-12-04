@@ -6,7 +6,7 @@ import { api, send, SESSION_QUERY_KEY, useTranslation } from '@forga/web-sdk';
 import { Notice, Panel, StatusBadge, useAction } from '@forga/web-ui';
 
 const SETTINGS_KEY = ['core', 'settings', 'security'] as const;
-const DEFAULTS: Settings = { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: false, notifyImpersonation: true, idleMinutesPrivileged: 60, idleMinutesOther: 480, allowRemember: true };
+const DEFAULTS: Settings = { mfaEnabled: false, mailHealthWithoutNames: true, mailAllWithoutNames: false, notifyImpersonation: true, idleMinutesPrivileged: 60, idleMinutesOther: 480, allowRemember: true };
 
 /**
  * "Settings → Security" (data protection concept, tab "Sicherheit"): the state of HTTPS and of the installation, and

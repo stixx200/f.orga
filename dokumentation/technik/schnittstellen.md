@@ -151,8 +151,8 @@ Schemas aus `@forga/masterdata-contracts`. „Abteilungsbezogen“ heißt: Das R
 | `POST`, `PUT` | `/masterdata/stations`, `/masterdata/stations/:id` | `masterdata.organization.manage`, abteilungsbezogen (alte und neue Abteilung) | Wache anlegen/ändern (`StationInput`) |
 | `DELETE` | `/masterdata/stations/:id` | `masterdata.organization.manage`, abteilungsbezogen | Unbenutzte Wache löschen. Fehler: `masterdata.stationHasVehicles`, `masterdata.inUse` (Bereitschaft in Berichten) |
 | `GET` | `/masterdata/vehicles?departmentId=&includeRetired=` | angemeldet | Fahrzeuge, ausgesonderte nur mit `includeRetired=true` |
-| `POST`, `PUT` | `/masterdata/vehicles`, `/masterdata/vehicles/:id` | `masterdata.organization.manage`, abteilungsbezogen (alte und neue Abteilung) | Fahrzeug anlegen/ändern (`VehicleInput`). Sitzplätze und Statistik-Kategorie kommen ohne Angabe vom Fahrzeugtyp. Fehler: `catalog.unknownKey`, `masterdata.statisticsCategoryRequired`, `masterdata.unknownStation` |
-| `DELETE` | `/masterdata/vehicles/:id` | `masterdata.organization.manage`, abteilungsbezogen | Nie genutztes Fahrzeug löschen. Fehler: `masterdata.inUse` (in Berichten); genutzte Fahrzeuge werden ausgesondert (`status: retired`) |
+| `POST`, `PUT` | `/masterdata/vehicles`, `/masterdata/vehicles/:id` | `masterdata.organization.manage`, abteilungsbezogen (alte und neue Abteilung) | Fahrzeug anlegen/ändern (`VehicleInput`, beim Ändern mit der geladenen `version`: `conflict.stale`). Sitzplätze und Statistik-Kategorie kommen ohne Angabe vom Fahrzeugtyp. Danach folgt das Ereignis `masterdata.vehicle.changed` (Gerätedatei des Fahrzeugs im Modul Geräte). Fehler: `catalog.unknownKey`, `masterdata.statisticsCategoryRequired`, `masterdata.unknownStation` |
+| `DELETE` | `/masterdata/vehicles/:id` | `masterdata.organization.manage`, abteilungsbezogen | Nie genutztes Fahrzeug löschen; eine leere Gerätedatei des Fahrzeugs wird mit entfernt. Fehler: `masterdata.inUse` (in Berichten, oder die Gerätedatei hat Prüfungen, Mängel, Verwendungen oder Dokumente); genutzte Fahrzeuge werden ausgesondert (`status: retired`) |
 
 **Personen.** Alle Endpunkte außer der Liste (dort genügt `masterdata.persons.directory`) brauchen `masterdata.persons.read`, ändernde zusätzlich `masterdata.persons.write`, jeweils abteilungsbezogen. Personen außerhalb der eigenen Abteilungen ergeben `404`. Ändernde Endpunkte liefern die vollständige Person (`Person`) zurück.
 
@@ -224,6 +224,18 @@ Unbekannte Katalogschlüssel ergeben `400` mit `catalog.unknownKey`.
 ```json
 { "code": "validation.failed", "issues": [{ "path": "name", "code": "too_small", "message": "…" }] }
 ```
+
+## Equipment: Fahrzeuge
+
+Gerätedatei eines Fahrzeugs der Stammdaten (siehe [Fahrzeuge als Geräte](architektur.md#fahrzeuge-als-geräte)); die übrigen Pfade des Moduls stehen in der Architektur.
+
+| Methode | Pfad | Berechtigung | Zweck |
+| --- | --- | --- | --- |
+| `GET` | `/equipment/items?forVehicleId=` | `equipment.read` | Filter der Geräteliste auf das Gerät des Fahrzeugs (zusätzlich zu `vehicleId`, dem Fahrzeug, auf dem Geräte verladen sind); `includeRetired=true` auch für ausgesonderte |
+| `GET` | `/equipment/vehicles/:vehicleId/item` | `equipment.read` in der Abteilung des Fahrzeugs | Gerätedatei (`Item`) des Fahrzeugs; `404`, solange es keine gibt |
+| `POST` | `/equipment/vehicles/:vehicleId/item` | `equipment.write` in der Abteilung des Fahrzeugs | Legt die fehlende Gerätedatei an (idempotent) und liefert sie; `404` bei unbekanntem Fahrzeug |
+| `POST` | `/equipment/vehicles/sync` | `equipment.settings.manage` | Gleicht alle Fahrzeuge mit ihren Geräten ab: `{ created, updated, retired, reactivated, removed }`; ergänzt fehlende Kategorie und Typen der Fahrzeuge |
+| `GET`, `POST`, `DELETE` | `/core/attachments?type=equipment.vehicle-document&id=<Geräte-ID>` | lesen `equipment.read`, ändern `equipment.write` (Abteilung des Geräts) | Dokumente nur dieses Fahrzeugs (Zulassung, HU-Bericht, Versicherung) |
 
 ## Incidents
 

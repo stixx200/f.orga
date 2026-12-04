@@ -3,14 +3,15 @@ import { DateInput } from '@mantine/dates';
 import { QRCodeSVG } from 'qrcode.react';
 import { useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
-import type { Defect, Inspection, Item, ItemIncident, ItemSummary } from '@forga/equipment-contracts';
-import { apiUrl, can, formatDate, formatMoney, localDate, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
+import type { Defect, Item, ItemIncident, ItemSummary } from '@forga/equipment-contracts';
+import { can, formatDate, formatMoney, localDate, send, useSession, useTranslation } from '@forga/web-sdk';
 import { Attachments, DataTable, EmptyState, HistoryTimeline, Notice, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
-import { keys, READ, useCategoryName, useDefects, useDepartments, useInspections, useItem, useItemAccess, useItemIncidents, useLabelBase, usePersons, usePlace } from '../api';
-import { RecordedFormText, RoutineDocumentButton } from '../forms';
-import { AttachmentsDialog, DefectPhotoInput, DueDate, ItemPhoto, ItemStatusBadge, uploadDefectPhoto, useDefectText } from '../parts';
+import { keys, READ, useCategoryName, useDepartments, useItem, useItemAccess, useItemIncidents, useLabelBase, usePlace } from '../api';
+import { DefectPhotoInput, ItemPhoto, itemImageQuery, ItemStatusBadge, uploadDefectPhoto } from '../parts';
 import { InspectionDialog } from './InspectionDialog';
+import { InspectionStart } from './InspectionStart';
 import { ItemDialog } from './ItemDialog';
+import { DefectsTab, InspectionsTab } from './ItemTabs';
 
 const TABS = ['data', 'inspections', 'defects', 'incidents', 'history'] as const;
 
@@ -70,166 +71,6 @@ function RetireDialog({ item, onClose }: { item: Item; onClose: () => void }) {
   );
 }
 
-/** Cancels an inspection recorded by mistake; it stays in the history with the reason. */
-function CancelInspectionDialog({ inspection, title, onClose }: { inspection: Inspection; title: string; onClose: () => void }) {
-  const { t } = useTranslation('equipment');
-  const { t: common } = useTranslation('common');
-  const [reason, setReason] = useState('');
-  const save = useAction(() => send('POST', `equipment/inspections/${inspection.id}/cancel`, { reason }), { success: t('inspection.cancelled'), invalidate: [keys.all], onSuccess: onClose });
-  return (
-    <ResponsiveDialog
-      opened
-      onClose={onClose}
-      title={t('inspection.cancel')}
-      actions={
-        <Group justify="flex-end">
-          <Button variant="default" onClick={onClose}>{common('actions.cancel')}</Button>
-          <Button color="red" loading={save.isPending} disabled={reason.trim().length < 3} onClick={() => save.mutate(undefined)}>{t('inspection.cancel')}</Button>
-        </Group>
-      }
-    >
-      <Text size="sm">{title}</Text>
-      <Text size="sm" c="dimmed">{t('inspection.cancelHint')}</Text>
-      <TextInput label={t('inspection.reason')} value={reason} onChange={(e) => setReason(e.currentTarget.value)} required data-autofocus />
-    </ResponsiveDialog>
-  );
-}
-
-function InspectionsTab({ item, canInspect }: { item: Item; canInspect: boolean }) {
-  const { t, i18n } = useTranslation('equipment');
-  const localized = useLocalized();
-  const { data = [] } = useInspections(item.id);
-  const { data: persons = [] } = usePersons();
-  const [recording, setRecording] = useState<string | null>(null);
-  const [correcting, setCorrecting] = useState<Inspection | null>(null);
-  const [cancelling, setCancelling] = useState<Inspection | null>(null);
-  const [files, setFiles] = useState<Inspection | null>(null);
-  const trigger = useAction((inspectionKey: string) => send('POST', `equipment/items/${item.id}/trigger`, { inspectionKey }), { invalidate: [keys.all] });
-  const name = (key: string) => {
-    const type = item.inspections.find((x) => x.key === key);
-    return type ? localized(type.name) : key;
-  };
-  const inspector = (i: Inspection) => i.inspectorCompany || persons.find((p) => p.id === i.inspectorPersonId)?.lastName || i.recordedBy;
-  return (
-    <Stack gap="md">
-      <Panel title={t('inspection.dues')}>
-        <DataTable
-          rows={item.dues}
-          rowKey={(d) => d.key}
-          empty={t('inspection.none')}
-          columns={[
-            { key: 'name', header: t('inspection.type'), render: (d) => <Text size="sm" fw={700}>{localized(d.name)}</Text> },
-            { key: 'trigger', header: t('inspection.trigger'), render: (d) => t(`trigger.${item.inspections.find((x) => x.key === d.key)?.trigger ?? 'periodic'}`) },
-            {
-              key: 'interval',
-              header: t('inspection.interval'),
-              render: (d) => {
-                const months = item.inspections.find((x) => x.key === d.key)?.intervalMonths;
-                return months ? `${t('inspection.months', { count: months })}${item.intervalOverrides[d.key] ? ` (${t('inspection.overridden')})` : ''}` : '–';
-              },
-            },
-            { key: 'last', header: t('inspection.last'), render: (d) => formatDate(d.lastDate, i18n.language) },
-            { key: 'due', header: t('inspection.due'), render: (d) => <DueDate dueOn={d.dueOn} notRecorded={d.notRecorded} /> },
-            {
-              key: 'actions',
-              header: '',
-              align: 'right',
-              render: (d) =>
-                canInspect && (
-                  <Group gap={4} justify="flex-end">
-                    {item.inspections.find((x) => x.key === d.key)?.trigger !== 'periodic' && !d.dueOn && (
-                      <Button size="compact-xs" variant="default" onClick={() => trigger.mutate(d.key)}>{t('inspection.makeDue')}</Button>
-                    )}
-                    <Button size="compact-xs" onClick={() => setRecording(d.key)}>{t('inspection.inspect')}</Button>
-                  </Group>
-                ),
-            },
-          ]}
-        />
-      </Panel>
-      <Panel title={t('inspection.history')}>
-        <DataTable<Inspection>
-          rows={data}
-          rowKey={(i) => i.id}
-          empty={t('inspection.noHistory')}
-          columns={[
-            { key: 'date', header: t('inspection.date'), render: (i) => <Text size="sm" td={i.cancelled ? 'line-through' : undefined}>{formatDate(i.date, i18n.language)}</Text> },
-            { key: 'type', header: t('inspection.type'), render: (i) => name(i.inspectionKey) },
-            {
-              key: 'result',
-              header: t('inspection.result'),
-              render: (i) =>
-                i.cancelled ? <StatusBadge tone="neutral">{t('inspection.cancelledBadge')}</StatusBadge> : <StatusBadge tone={i.result === 'passed' ? 'done' : i.result === 'failed' ? 'error' : 'warning'}>{t(`result.${i.result}`)}</StatusBadge>,
-            },
-            { key: 'by', header: t('inspection.inspector'), render: (i) => <>{inspector(i)}{i.qualificationWarning && <Text size="xs" c="orange.8">{t('inspection.qualificationWarning')}</Text>}</> },
-            {
-              key: 'notes',
-              header: t('inspection.notes'),
-              render: (i) => (
-                <>
-                  {[i.measurements, i.notes].filter(Boolean).join(' · ')}
-                  <RecordedFormText form={i.form} />
-                  {i.changeReason &&<Text size="xs" c="dimmed">{t(i.cancelled ? 'inspection.cancelReason' : 'inspection.correctionReason', { reason: i.changeReason })}</Text>}
-                </>
-              ),
-            },
-            { key: 'next', header: t('inspection.nextDue'), render: (i) => formatDate(i.nextDueOn, i18n.language) },
-            {
-              key: 'report',
-              header: '',
-              align: 'right',
-              render: (i) => (
-                <Group gap={4} justify="flex-end">
-                  <RoutineDocumentButton inspectionKey={i.inspectionKey} />
-                  <Button size="compact-xs" variant="subtle" onClick={() => setFiles(i)}>{t('attachmentsButton')}</Button>
-                  <Button size="compact-xs" variant="subtle" component="a" href={apiUrl('core/lists/equipment.inspection-report/export/pdf', { inspectionId: i.id, lang: i18n.language })} target="_blank">{t('protocol.single')}</Button>
-                  {canInspect && !i.cancelled && (
-                    <Menu position="bottom-end">
-                      <Menu.Target><Button size="compact-xs" variant="subtle">{t('item.more')}</Button></Menu.Target>
-                      <Menu.Dropdown>
-                        <Menu.Item onClick={() => setCorrecting(i)}>{t('inspection.correct')}</Menu.Item>
-                        <Menu.Item color="red" onClick={() => setCancelling(i)}>{t('inspection.cancel')}</Menu.Item>
-                      </Menu.Dropdown>
-                    </Menu>
-                  )}
-                </Group>
-              ),
-            },
-          ]}
-        />
-      </Panel>
-      {recording && <InspectionDialog item={item} inspectionKey={recording} onClose={() => setRecording(null)} />}
-      {correcting && <InspectionDialog item={item} inspection={correcting} onClose={() => setCorrecting(null)} />}
-      {cancelling && <CancelInspectionDialog inspection={cancelling} title={`${name(cancelling.inspectionKey)} · ${formatDate(cancelling.date, i18n.language)}`} onClose={() => setCancelling(null)} />}
-      {files && <AttachmentsDialog title={`${name(files.inspectionKey)} · ${formatDate(files.date, i18n.language)}`} type="equipment.inspection" id={files.id} editable={canInspect} onClose={() => setFiles(null)} />}
-    </Stack>
-  );
-}
-
-function DefectsTab({ item, canWrite }: { item: Item; canWrite: boolean }) {
-  const { t, i18n } = useTranslation('equipment');
-  const { data = [] } = useDefects({ itemId: item.id });
-  const text = useDefectText();
-  const [files, setFiles] = useState<Defect | null>(null);
-  return (
-    <>
-      <DataTable<Defect>
-        rows={data}
-        rowKey={(d) => d.id}
-        empty={t('defect.none')}
-        columns={[
-          { key: 'date', header: t('defect.reportedAt'), render: (d) => formatDate(d.reportedAt, i18n.language) },
-          { key: 'description', header: t('defect.description'), render: (d) => <><Text size="sm">{text(d)}</Text>{d.resolution && <Text size="xs" c="dimmed">{d.resolution}</Text>}</> },
-          { key: 'by', header: t('defect.by'), render: (d) => d.reportedBy },
-          { key: 'status', header: t('fields.status'), render: (d) => <StatusBadge tone={d.status === 'fixed' ? 'done' : d.status === 'retired' || d.status === 'withdrawn' ? 'neutral' : 'error'}>{t(`defectStatus.${d.status}`)}</StatusBadge> },
-          { key: 'files', header: '', align: 'right', render: (d) => <Button size="compact-xs" variant="subtle" onClick={() => setFiles(d)}>{t('attachmentsButton')}</Button> },
-        ]}
-      />
-      {files && <AttachmentsDialog title={text(files)} type="equipment.defect" id={files.id} editable={canWrite} onClose={() => setFiles(null)} />}
-    </>
-  );
-}
-
 /** Incident reports the item was used in; a click opens the report. */
 function IncidentsTab({ item }: { item: Item }) {
   const { t, i18n } = useTranslation('equipment');
@@ -286,6 +127,8 @@ export function ItemPage() {
   const { data: departments = [] } = useDepartments();
   const { data: item, isLoading } = useItem(id);
   const [dialog, setDialog] = useState<'edit' | 'inspect' | 'defect' | 'retire' | null>(() => (params.get('report') === 'defect' ? 'defect' : null));
+  // The inspection chosen in the start dialog, opened for recording.
+  const [carryOut, setCarryOut] = useState<string | null>(null);
   const status = useAction((next: string) => send('PUT', `equipment/items/${id}/status`, { status: next }), { invalidate: [keys.all] });
   const tab = TABS.find((x) => x === params.get('tab')) ?? 'data';
   if (!item) return isLoading ? <Loader m="xl" /> : <EmptyState title={t('item.notFound')} />;
@@ -325,8 +168,9 @@ export function ItemPage() {
         actions={
           !retired && (
             <Group gap="sm">
+              {item.forVehicleId && <Button variant="default" onClick={() => navigate(`/masterdata/vehicles/${item.forVehicleId}`)}>{t('vehicle.open')}</Button>}
               {canReport && <Button variant="default" onClick={() => setDialog('defect')}>{t('defect.report')}</Button>}
-              {canInspect && item.inspections.length > 0 && <Button onClick={() => setDialog('inspect')}>{t('inspection.inspect')}</Button>}
+              {canInspect && <Button onClick={() => setDialog('inspect')}>{t('inspection.start')}</Button>}
               {canWrite && <Button variant="default" onClick={() => setDialog('edit')}>{t('item.edit')}</Button>}
               {canWrite && (
                 <Menu position="bottom-end">
@@ -343,7 +187,7 @@ export function ItemPage() {
           )
         }
       />
-      {retired && item.retirement && <Notice kind="info">{t('item.retiredOn', { date: formatDate(item.retirement.date, i18n.language), reason: item.retirement.reason })}</Notice>}
+      {retired && item.retirement && <Notice kind="info">{t('item.retiredOn', { date: formatDate(item.retirement.date, i18n.language), reason: i18n.exists(`equipment:vehicle.retiredReason.${item.retirement.reason}`) ? t(`vehicle.retiredReason.${item.retirement.reason}`) : item.retirement.reason })}</Notice>}
       {item.blocked && !retired && <Notice kind="error">{t('item.blocked')}</Notice>}
       {item.status === 'in-inspection' && <Notice kind="warning">{t('item.awaitingInspection')}</Notice>}
       {item.openDefects > 0 && <Notice kind="error">{t('item.openDefects', { count: item.openDefects })}</Notice>}
@@ -366,11 +210,12 @@ export function ItemPage() {
               <Grid.Col span={{ base: 12, md: 4 }}>
               <Stack gap="lg">
                 <Panel title={t('item.photo')}>
-                  <ItemPhoto id={item.id} editable={canWrite && !retired} />
+                  <ItemPhoto id={item.id} editable={canWrite && !retired} searchQuery={itemImageQuery(item)} />
                   <Text size="xs" c="dimmed" ta="center">{t('item.sharedFiles')}</Text>
                 </Panel>
                 <Panel title={t('item.documents')}>
-                  <Attachments type="equipment.item-document" id={item.id} editable={canWrite && !retired} hint={t('item.sharedFiles')} />
+                  {/* Vehicles keep their own files; other equipment shares them per category, type and name. */}
+                  <Attachments type={item.forVehicleId ? 'equipment.vehicle-document' : 'equipment.item-document'} id={item.id} editable={canWrite && !retired} hint={item.forVehicleId ? t('vehicle.documentsHint') : t('item.sharedFiles')} />
                 </Panel>
                 <Panel title={t('item.qr')}>
                 <Stack align="center" gap={4}>
@@ -394,7 +239,8 @@ export function ItemPage() {
         <Notice kind="info">{t('item.reportOnly')}</Notice>
       )}
       {dialog === 'edit' && <ItemDialog item={item} onClose={() => setDialog(null)} />}
-      {dialog === 'inspect' && <InspectionDialog item={item} onClose={() => setDialog(null)} />}
+      {dialog === 'inspect' && <InspectionStart item={item} onChoose={(key) => { setDialog(null); setCarryOut(key); }} onClose={() => setDialog(null)} />}
+      {carryOut && <InspectionDialog item={item} inspectionKey={carryOut} onClose={() => setCarryOut(null)} />}
       {dialog === 'defect' && canReport && <DefectDialog item={item} onClose={() => setDialog(null)} />}
       {dialog === 'retire' && <RetireDialog item={item} onClose={() => setDialog(null)} />}
     </Stack>

@@ -423,6 +423,8 @@ const texts: Translations = {
       admissionDecidedByHint: 'z. B. Feuerwehrausschuss; erscheint bei Aufnahme und Übernahme',
       probationQualifications: 'In der Probezeit zu erwerben',
       probationQualificationsHint: 'Qualifikationen aus dem Katalog, z. B. Grundausbildung',
+      headerQualifications: 'Als Label beim Namen anzeigen',
+      headerQualificationsHint: 'Nur diese Qualifikationen erscheinen auf der Personenseite neben dem Namen; leer = keine',
       ages: 'Altersgrenzen (Jahre)',
       minimumAgeYouth: 'Mindestalter Jugendfeuerwehr',
       minimumAgeOperational: 'Mindestalter Einsatzabteilung',
@@ -752,6 +754,11 @@ const texts: Translations = {
       designation: 'Bezeichnung', radioCallSign: 'Funkrufname', type: 'Fahrzeugtyp', typeHint: 'Normbesatzung {{crew}} · {{seats}} Plätze', licensePlate: 'Kennzeichen',
       department: 'Abteilung', station: 'Wache', seats: 'Plätze', seatsHint: 'Leer = Plätze des Fahrzeugtyps.', statisticsCategory: 'Statistik-Kategorie',
       statisticsHint: 'Leer = Kategorie des Fahrzeugtyps.', yearBuilt: 'Baujahr', commissionedOn: 'In Dienst seit', status: 'Status', decommissionedOn: 'Außer Dienst seit', notes: 'Bemerkungen',
+    },
+    vehiclePage: {
+      tabs: { master: 'Stammdaten', history: 'Historie' }, notFound: 'Fahrzeug nicht gefunden.', historyVehicle: 'Stammdaten des Fahrzeugs',
+      retire: 'Aussondern', retireTitle: 'Fahrzeug aussondern?', retireConfirm: '{{name}} wird ausgesondert und sofort gespeichert, zusammen mit den Änderungen im Formular. Prüfungen, Mängel und Dokumente bleiben erhalten.', retired: 'Das Fahrzeug ist ausgesondert. Es erscheint nicht mehr in Auswahllisten; seine Prüfungen, Mängel und Dokumente bleiben erhalten.',
+      readOnly: 'Sie dürfen dieses Fahrzeug ansehen, aber nicht ändern.', unsaved: 'Ungespeicherte Änderungen', allSaved: 'Alles gespeichert',
     },
     vehicleStatus: { 'in-service': 'in Dienst', 'out-of-service': 'außer Dienst', retired: 'ausgesondert' },
     departmentType: {
@@ -1184,6 +1191,8 @@ const texts: Translations = {
       admissionDecidedByHint: 'e.g. fire brigade committee; shown on admission and transfer',
       probationQualifications: 'To acquire during probation',
       probationQualificationsHint: 'Qualifications of the catalog, e.g. basic training',
+      headerQualifications: 'Show as label next to the name',
+      headerQualificationsHint: 'Only these qualifications appear next to the name on the person page; empty = none',
       ages: 'Age limits (years)',
       minimumAgeYouth: 'Minimum age youth fire brigade',
       minimumAgeOperational: 'Minimum age operational department',
@@ -1513,6 +1522,11 @@ const texts: Translations = {
       designation: 'Designation', radioCallSign: 'Radio call sign', type: 'Vehicle type', typeHint: 'Standard crew {{crew}} · {{seats}} seats', licensePlate: 'License plate',
       department: 'Department', station: 'Station', seats: 'Seats', seatsHint: 'Empty = seats of the vehicle type.', statisticsCategory: 'Statistics category',
       statisticsHint: 'Empty = category of the vehicle type.', yearBuilt: 'Year built', commissionedOn: 'In service since', status: 'Status', decommissionedOn: 'Out of service since', notes: 'Notes',
+    },
+    vehiclePage: {
+      tabs: { master: 'Master data', history: 'History' }, notFound: 'Vehicle not found.', historyVehicle: 'Master data of the vehicle',
+      retire: 'Retire', retireTitle: 'Retire vehicle?', retireConfirm: '{{name}} is retired and saved right away, together with the changes in the form. Inspections, defects and documents are kept.', retired: 'The vehicle is retired. It no longer appears in selections; its inspections, defects and documents are kept.',
+      readOnly: 'You may view this vehicle but not change it.', unsaved: 'Unsaved changes', allSaved: 'All saved',
     },
     vehicleStatus: { 'in-service': 'in service', 'out-of-service': 'out of service', retired: 'retired' },
     departmentType: {

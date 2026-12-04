@@ -127,6 +127,12 @@ describe('lists', () => {
   });
 });
 
+// The respiratory protection module judges wearers by the real date, so the dates of these tests follow it.
+const today = new Date().toLocaleDateString('sv', { timeZone: 'Europe/Berlin' });
+const plusDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const thisMonday = plusDays(today, -((new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7));
+const berlin = (date: string, hour: number) => new Date(`${date}T${String(hour).padStart(2, '0')}:00:00${new Date(`${date}T12:00:00Z`).toLocaleString('en', { timeZone: 'Europe/Berlin', timeZoneName: 'short' }).includes('GMT+2') ? '+02:00' : '+01:00'}`);
+
 describe('deadlines and digest', () => {
   it('computes deadlines from the data and mails the weekly digest', async () => {
     const persons = (await get('/masterdata/persons')).body as { id: string; lastName: string }[];
@@ -134,10 +140,10 @@ describe('deadlines and digest', () => {
     await post(`/masterdata/persons/${keller.id}/qualifications`, {
       qualification: 'breathing-apparatus',
       acquiredOn: '2024-01-01',
-      validUntil: '2026-12-01',
+      validUntil: plusDays(today, 30),
     }).expect(201);
 
-    const all = (await get('/core/tasks?asOf=2026-11-01')).body as { kind: string; stage: string; subject: { label: string } }[];
+    const all = (await get(`/core/tasks?asOf=${today}`)).body as { kind: string; stage: string; subject: { label: string } }[];
     // As a breathing apparatus wearer, Keller also gets the deadlines of the respiratory protection module.
     expect(all.filter((t) => t.kind.startsWith('breathing-apparatus-')).length).toBeGreaterThan(0);
     const tasks = all.filter((t) => !t.kind.startsWith('breathing-apparatus-'));
@@ -148,7 +154,7 @@ describe('deadlines and digest', () => {
     expect(tasks.some((t) => t.subject.label === 'Alt, Karl')).toBe(false);
 
     // No e-mail address: no digest.
-    expect(await test.app.get(DigestService).send('2026-11-01')).toBe(0);
+    expect(await test.app.get(DigestService).send(today)).toBe(0);
     const session = (await get('/core/session')).body;
     const { roles } = (await get(`/core/users/${session.user.id}`)).body;
     await test.http
@@ -173,11 +179,11 @@ describe('deadlines and digest', () => {
     const digest = test.app.get(DigestService);
     // POST /digest in the previous test records the digest and its e-mails for Berlin "today"; when that is this Monday, clear them so the schedule can run.
     await test.app.get(EntityManager).fork().nativeDelete(AuditEntry, { action: { $in: ['reminders.digest-sent', 'reminders.digest-mail'] } });
-    const monday = new Date('2026-11-02T08:00:00+01:00');
-    expect(await digest.sendIfScheduled(new Date('2026-11-03T08:00:00+01:00'))).toBeNull();
-    expect(await digest.sendIfScheduled(new Date('2026-11-02T06:00:00+01:00'))).toBeNull();
+    const monday = berlin(thisMonday, 8);
+    expect(await digest.sendIfScheduled(berlin(plusDays(thisMonday, 1), 8))).toBeNull();
+    expect(await digest.sendIfScheduled(berlin(thisMonday, 6))).toBeNull();
     expect(await digest.sendIfScheduled(monday)).toBe(1);
-    expect(await digest.sendIfScheduled(new Date('2026-11-02T19:00:00+01:00'))).toBeNull();
+    expect(await digest.sendIfScheduled(berlin(thisMonday, 19))).toBeNull();
     expect(test.app.get(MailService).sent.at(-1)!.subject).toBe('f.orga: 5 deadline(s)');
   });
 });

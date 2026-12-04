@@ -255,14 +255,14 @@ describe('e-mails without health details (L18)', () => {
     expect(text).toContain('Atemschutz-Unterweisung fällig – Test, Jonas');
 
     // All deadlines without names.
-    await put('/core/settings/security', { mailHealthWithoutNames: true, mailAllWithoutNames: true }).expect(200);
+    await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: true }).expect(200);
     await test.app.get(DigestService).send(asOf, { resend: true });
     expect(mail.sent.at(-1)!.text).not.toContain('Test, Jonas');
     // Switched off: names again.
-    await put('/core/settings/security', { mailHealthWithoutNames: false, mailAllWithoutNames: false }).expect(200);
+    await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: false, mailAllWithoutNames: false }).expect(200);
     await test.app.get(DigestService).send(asOf, { resend: true });
     expect(mail.sent.at(-1)!.text).toContain('Eignungsuntersuchung erforderlich – Test, Jonas');
-    await put('/core/settings/security', { mailHealthWithoutNames: true, mailAllWithoutNames: false }).expect(200);
+    await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: false }).expect(200);
     // Only managers read the section.
     await get('/core/settings/security', reader).expect(403);
   });
