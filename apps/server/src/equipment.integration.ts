@@ -109,6 +109,9 @@ describe('equipment', () => {
     const twin = (await post('/equipment/items', { inventoryNumber: 'AS-PA-0002', name: 'Pressluftatmer 1', typeKey: 'scba', categoryKey: 'breathing', departmentId: ids.musterstadt }, officer).expect(201)).body as { id: string };
     const shared = (await get(`/core/attachments?type=equipment.item&id=${twin.id}`, officer).expect(200)).body as { id: string }[];
     expect(shared.map((a) => a.id)).toEqual([again.id]);
+    // The thumbnail index names the photo for every item of that kind of device.
+    const index = (await get('/equipment/item-photos', officer).expect(200)).body as { ownerId: string; id: string }[];
+    expect(index).toEqual(expect.arrayContaining([{ ownerId: ids.scba, id: again.id }, { ownerId: twin.id, id: again.id }]));
     const document = (await test.http.post(`/api/core/attachments?type=equipment.item-document&id=${twin.id}`).set('Cookie', officer).set(UI).attach('file', Buffer.from('%PDF-1.4'), { filename: 'blatt.pdf', contentType: 'application/pdf' }).expect(201)).body as { id: string };
     const documents = (await get(`/core/attachments?type=equipment.item-document&id=${ids.scba}`, officer).expect(200)).body as { id: string }[];
     expect(documents.map((a) => a.id)).toEqual([document.id]);
