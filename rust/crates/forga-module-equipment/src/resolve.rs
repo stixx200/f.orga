@@ -307,9 +307,14 @@ pub async fn qualification_warning(
     pool: &PgPool,
     inspector: &str,
     inspector_person_id: Option<&str>,
+    inspector_company: &str,
     date: &str,
     breathing: bool,
 ) -> ApiResult<bool> {
+    // A type that needs more than a plain user without any inspector (neither a person nor a company) warns, too.
+    if inspector != "user" && inspector_person_id.is_none() && inspector_company.trim().is_empty() {
+        return Ok(true);
+    }
     let expected = match inspector {
         "competent-person" => Some(if breathing {
             "breathing-apparatus-officer"

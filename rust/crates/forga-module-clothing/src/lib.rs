@@ -204,7 +204,7 @@ pub(crate) async fn load_item_rows(pool: &sqlx::PgPool, include_retired: bool) -
         sqlx::query(
             r#"select id, article_key, inventory_number, size, serial_number, barcode, rfid,
                       manufacturer, purchased_on, department_id, notes, status, holder_id, issued_on,
-                      created_on, version
+                      swap_for_id, created_on, version
                from clothing.item
                order by inventory_number"#,
         )
@@ -214,7 +214,7 @@ pub(crate) async fn load_item_rows(pool: &sqlx::PgPool, include_retired: bool) -
         sqlx::query(
             r#"select id, article_key, inventory_number, size, serial_number, barcode, rfid,
                       manufacturer, purchased_on, department_id, notes, status, holder_id, issued_on,
-                      created_on, version
+                      swap_for_id, created_on, version
                from clothing.item
                where status <> 'retired'
                order by inventory_number"#,
@@ -437,6 +437,7 @@ pub(crate) async fn to_item_dtos_from_pool(pool: &sqlx::PgPool, item_rows: Vec<s
             "status": status,
             "holderId": r.get::<Option<String>, _>("holder_id"),
             "issuedOn": issued_on,
+            "swapForId": r.get::<Option<String>, _>("swap_for_id"),
             "lastWashedOn": last_washed_on,
             "lastImpregnatedOn": last_impregnated_on,
             "lastInspectedOn": last.as_ref().map(|(d, _)| d.clone()),

@@ -41,7 +41,7 @@ const SIZE_PROFILE: &str = "clothing.size_profile";
 const RECEIPT: &str = "clothing.consumable_receipt";
 
 const ITEM_COLS: &str = "id, article_key, inventory_number, size, serial_number, barcode, rfid, manufacturer, \
-    purchased_on, department_id, notes, status, holder_id, issued_on, created_on, version";
+    purchased_on, department_id, notes, status, holder_id, issued_on, swap_for_id, created_on, version";
 const ISSUE_COLS: &str = "id, person_id, kind, article_key, item_id, inventory_number, size, quantity, date, notes, \
     retire, laundry, recorded_by, recorded_by_id, cancelled_at, cancelled_by, cancel_reason, recorded_at";
 
@@ -56,6 +56,7 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/clothing/issue", post(issue_many))
         .route("/api/clothing/items/{id}/return", post(return_item))
         .route("/api/clothing/return", post(return_many))
+        .route("/api/clothing/items/{id}/finish-laundry", post(finish_laundry))
         .route("/api/clothing/items/{id}/retire", post(retire_item))
         .route("/api/clothing/items/{id}/inspections", post(inspect))
         .route("/api/clothing/inspections", post(inspect_many))
@@ -807,14 +808,33 @@ async fn set_item_state(
     holder_id: Option<&str>,
     issued_on: Option<&str>,
 ) -> ApiResult<()> {
+    set_item_state_swap(conn, actor, id, status, holder_id, issued_on, None).await
+}
+
+/// Like [`set_item_state`]; `swap_for` `Some(value)` also sets the swap garment link (`Some(None)` clears it), `None`
+/// leaves it as it is (Nest `Object.assign(item, { swapForId })`).
+async fn set_item_state_swap(
+    conn: &mut PgConnection,
+    actor: &HistoryActor,
+    id: Uuid,
+    status: &str,
+    holder_id: Option<&str>,
+    issued_on: Option<&str>,
+    swap_for: Option<Option<&str>>,
+) -> ApiResult<()> {
     let before = history::load_fields(conn, ITEM, id, &[], &[]).await?.unwrap_or_default();
-    sqlx::query("update clothing.item set status = $2, holder_id = $3, issued_on = $4 where id = $1")
-        .bind(id)
-        .bind(status)
-        .bind(holder_id)
-        .bind(issued_on)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "update clothing.item set status = $2, holder_id = $3, issued_on = $4,
+                swap_for_id = case when $5 then $6 else swap_for_id end where id = $1",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(holder_id)
+    .bind(issued_on)
+    .bind(swap_for.is_some())
+    .bind(swap_for.flatten())
+    .execute(&mut *conn)
+    .await?;
     if history::record_updated(conn, actor, ITEM, id, None, &before, &[]).await? {
         history::bump_version(conn, ITEM, id).await?;
     }
@@ -1058,6 +1078,9 @@ struct ReturnEntry {
     retire: bool,
     #[serde(default)]
     laundry: bool,
+    /// With `laundry`: a piece of the same article from stock that the person receives meanwhile (swap garment).
+    #[serde(default)]
+    swap_item_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1096,9 +1119,43 @@ async fn return_pieces(auth: &AuthState, user: &AuthedUser, date: &str, notes: &
         .await?
         .into_iter()
         .collect();
+    // Swap garments for pieces that go to the laundry: from stock, of the same article, not blocked, each used once.
+    let swap_ids: Vec<String> = order.iter().filter_map(|id| by_id[id].swap_item_id.clone()).collect();
+    let distinct: HashSet<&String> = swap_ids.iter().collect();
+    if distinct.len() != swap_ids.len() || swap_ids.iter().any(|id| by_id.contains_key(id)) {
+        return Err(bad("clothing.swapInvalid", json!({})));
+    }
+    let mut swaps: HashMap<String, ItemRec> = HashMap::new();
+    for id in &swap_ids {
+        let swap = load_item(&mut tx, user, id, ISSUE).await?;
+        swaps.insert(swap.id.to_string(), swap);
+    }
+    let swap_uuids: Vec<Uuid> = swaps.values().map(|s| s.id).collect();
+    let swap_blocked: HashMap<String, bool> = item_dtos(auth, &swap_uuids)
+        .await?
+        .iter()
+        .map(|d| {
+            (
+                d.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
+                d.get("blockedBy").and_then(Value::as_array).is_some_and(|b| !b.is_empty()),
+            )
+        })
+        .collect();
     for (item, id) in items.iter().zip(&order) {
         let entry = &by_id[id];
         let number = &item.inventory_number;
+        if let Some(swap_id) = &entry.swap_item_id {
+            if !entry.laundry || entry.retire {
+                return Err(bad("clothing.swapOnlyForLaundry", json!({ "number": number })));
+            }
+            let swap = swaps.get(swap_id.to_lowercase().as_str());
+            if swap.is_none_or(|s| s.status != "stock" || s.article_key != item.article_key || *swap_blocked.get(&s.id.to_string()).unwrap_or(&false)) {
+                return Err(bad(
+                    "clothing.swapInvalid",
+                    json!({ "number": swap.map(|s| s.inventory_number.clone()).unwrap_or_else(|| number.clone()) }),
+                ));
+            }
+        }
         if item.status != "issued" || item.holder_id.is_none() {
             return Err(bad("clothing.notIssued", json!({ "number": number })));
         }
@@ -1135,11 +1192,97 @@ async fn return_pieces(auth: &AuthState, user: &AuthedUser, date: &str, notes: &
             recorded_at,
         )
         .await?;
-        set_item_state(&mut tx, &actor, item.id, if entry.retire { "retired" } else { "stock" }, None, None).await?;
+        let person = item.holder_id.clone().unwrap_or_default();
+        set_item_state_swap(&mut tx, &actor, item.id, if entry.retire { "retired" } else { "stock" }, None, None, Some(None)).await?;
+        if let Some(swap) = entry.swap_item_id.as_ref().and_then(|id| swaps.get(id.to_lowercase().as_str())) {
+            let item_link = item.id.to_string();
+            set_item_state_swap(&mut tx, &actor, swap.id, "issued", Some(&person), Some(date), Some(Some(&item_link))).await?;
+            insert_issue(
+                &mut tx,
+                user,
+                NewIssue {
+                    person_id: &person,
+                    kind: "issue",
+                    article_key: &swap.article_key,
+                    item_id: Some(swap.id),
+                    inventory_number: Some(&swap.inventory_number),
+                    size: &swap.size,
+                    quantity: 1,
+                    date,
+                    notes,
+                    retire: false,
+                    laundry: false,
+                },
+                recorded_at,
+            )
+            .await?;
+        }
     }
     tx.commit().await?;
-    let uuids: Vec<Uuid> = items.iter().map(|i| i.id).collect();
+    let mut uuids: Vec<Uuid> = items.iter().map(|i| i.id).collect();
+    uuids.extend(order.iter().filter_map(|id| by_id[id].swap_item_id.as_ref().and_then(|s| swaps.get(s.to_lowercase().as_str())).map(|s| s.id)));
     item_dtos(auth, &uuids).await
+}
+
+#[derive(Deserialize)]
+struct FinishLaundryBody {
+    date: String,
+    #[serde(default)]
+    notes: String,
+}
+
+/// The washed piece is back: it is issued to the person who holds its swap garment, and the swap garment goes back
+/// into stock. Returns both pieces (Nest `finishLaundry`).
+async fn finish_laundry(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Reply {
+    let user = authorize(&auth, &jar, &headers, ISSUE).await?;
+    let body: FinishLaundryBody = parse_body(body)?;
+    check_date("date", &body.date)?;
+    let notes = text("notes", &body.notes, 500)?;
+    let swap = {
+        let mut conn = auth.db.pool.acquire().await?;
+        load_item(&mut conn, &user, &id, ISSUE).await?;
+        let row = sqlx::query("select id, holder_id from clothing.item where swap_for_id = $1 and status = 'issued'")
+            .bind(&id.to_lowercase())
+            .fetch_optional(&mut *conn)
+            .await?;
+        let Some(row) = row else { return Err(bad("clothing.noSwap", json!({}))) };
+        let holder: Option<String> = row.get("holder_id");
+        let Some(holder) = holder else { return Err(bad("clothing.noSwap", json!({}))) };
+        let swap = load_item(&mut conn, &user, &row.get::<Uuid, _>("id").to_string(), ISSUE).await?;
+        (swap, holder)
+    };
+    let (swap, holder) = swap;
+    if swap.issued_on.as_deref().is_some_and(|on| body.date.as_str() < on) {
+        return Err(bad("clothing.returnBeforeIssue", json!({ "number": swap.inventory_number })));
+    }
+    let mut washed = issue_pieces(
+        &auth,
+        &user,
+        IssueInput {
+            person_id: holder,
+            date: body.date.clone(),
+            notes: notes.clone(),
+            accept_overdue_inspection: false,
+            item_ids: vec![id],
+        },
+    )
+    .await?;
+    let back = return_pieces(
+        &auth,
+        &user,
+        &body.date,
+        &notes,
+        vec![ReturnEntry { item_id: swap.id.to_string(), retire: false, laundry: false, swap_item_id: None }],
+    )
+    .await?;
+    washed.extend(back);
+    ok(json!(washed))
 }
 
 fn return_input(body: &ReturnBody, single: bool) -> ApiResult<(String, String)> {
@@ -1150,6 +1293,9 @@ fn return_input(body: &ReturnBody, single: bool) -> ApiResult<(String, String)> 
         }
         for (i, entry) in body.items.iter().enumerate() {
             parse_uuid(&format!("items.{i}.itemId"), &entry.item_id)?;
+            if let Some(swap) = &entry.swap_item_id {
+                parse_uuid(&format!("items.{i}.swapItemId"), swap)?;
+            }
         }
     }
     Ok((body.date.clone(), text("notes", &body.notes, 500)?))
@@ -1165,7 +1311,7 @@ async fn return_item(
     let user = authorize(&auth, &jar, &headers, ISSUE).await?;
     let body: ReturnBody = parse_body(body)?;
     let (date, notes) = return_input(&body, true)?;
-    let entry = ReturnEntry { item_id: id, retire: body.retire, laundry: body.laundry };
+    let entry = ReturnEntry { item_id: id, retire: body.retire, laundry: body.laundry, swap_item_id: None };
     let items = return_pieces(&auth, &user, &date, &notes, vec![entry]).await?;
     ok(items.into_iter().next().unwrap_or(Value::Null))
 }

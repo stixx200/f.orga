@@ -770,7 +770,7 @@ async fn inspect(
     let interval = type_.get("intervalMonths").and_then(Value::as_i64);
     let next = next_due(interval, &body.date, &body.result, body.next_due_on.as_deref());
     let inspector = type_.get("inspector").and_then(Value::as_str).unwrap_or("competent-person");
-    let warning = qualification_warning(&auth.db.pool, inspector, body.inspector_person_id.as_deref(), &body.date, breathing).await?;
+    let warning = qualification_warning(&auth.db.pool, inspector, body.inspector_person_id.as_deref(), &body.inspector_company, &body.date, breathing).await?;
 
     let triggered_row: Value = sqlx::query_scalar("select triggered from equipment.item where id = $1")
         .bind(id)
@@ -1064,7 +1064,7 @@ async fn bulk_inspect(State(auth): State<AuthState>, jar: CookieJar, headers: He
             let next = next_due(interval, &insp.date, &insp.result, None);
             let inspector = type_.get("inspector").and_then(Value::as_str).unwrap_or("competent-person");
             let warning =
-                qualification_warning(&auth.db.pool, inspector, insp.inspector_person_id.as_deref(), &insp.date, breathing.contains(&cat))
+                qualification_warning(&auth.db.pool, inspector, insp.inspector_person_id.as_deref(), &insp.inspector_company, &insp.date, breathing.contains(&cat))
                     .await?;
             let mut triggered: Map<String, Value> = sqlx::query_scalar::<_, Value>("select triggered from equipment.item where id = $1")
                 .bind(item_id)
@@ -1334,7 +1334,7 @@ async fn correct_inspection(
     let interval = type_.get("intervalMonths").and_then(Value::as_i64);
     let next = next_due(interval, &body.date, &body.result, body.next_due_on.as_deref());
     let inspector = type_.get("inspector").and_then(Value::as_str).unwrap_or("competent-person");
-    let warning = qualification_warning(&auth.db.pool, inspector, body.inspector_person_id.as_deref(), &body.date, breathing).await?;
+    let warning = qualification_warning(&auth.db.pool, inspector, body.inspector_person_id.as_deref(), &body.inspector_company, &body.date, breathing).await?;
     let recorded = insp.get::<Option<Value>, _>("form");
     let form = if recorded.as_ref().and_then(|f| f.get("kind")).and_then(Value::as_str) == Some("fillable") {
         let fields = recorded

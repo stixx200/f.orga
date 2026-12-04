@@ -15,6 +15,7 @@ const LIST_NAMES: &[(&str, (&str, &str))] = &[
     ("cost-recovery.open", ("Offene Bescheide", "Open notices")),
     ("cost-recovery.without-notice", ("Kostenpflichtige Einsätze ohne Bescheid", "Chargeable incidents without notice")),
     ("cost-recovery.year", ("Bescheide je Jahr", "Notices per year")),
+    ("equipment.counts", ("Bestandszählung", "Stock count")),
     ("equipment.defects", ("Offene Mängel", "Open defects")),
     ("equipment.due", ("Fällige Prüfungen", "Inspections due")),
     ("equipment.inspection-report", ("Prüfprotokoll", "Inspection report")),

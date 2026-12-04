@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use forga_core::lists::{
-    list_column, list_param, list_title, meta_from_catalog, register_choice_parameter, register_list,
+    list_column, list_param, list_param_select, list_title, meta_from_catalog, register_choice_parameter, register_list,
     ListData, ListParamDef,
 };
 use serde_json::{json, Value};
@@ -246,6 +246,7 @@ fn checklist_text(checklist: &Value, language: &str) -> String {
 /// Registers equipment list templates.
 pub fn register_lists() {
     register_inventory();
+    register_counts();
     register_due();
     register_loading();
     register_inspections();
@@ -256,33 +257,320 @@ pub fn register_lists() {
     register_stock();
 }
 
+const SORTS: [(&str, &str, &str); 6] = [
+    ("number", "Inventarnummer", "Inventory number"),
+    ("name", "Bezeichnung", "Name"),
+    ("type", "Gerätetyp", "Equipment type"),
+    ("department", "Abteilung", "Department"),
+    ("location", "Standort", "Location"),
+    ("vehicle", "Fahrzeug", "Vehicle"),
+];
+
+/// Compares texts like `localeCompare` with `numeric: true` (digit runs by value, otherwise case-insensitive).
+fn natural_cmp(a: &str, b: &str, numeric: bool) -> std::cmp::Ordering {
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    if !numeric {
+        return a.cmp(&b);
+    }
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, _) => return std::cmp::Ordering::Less,
+            (_, None) => return std::cmp::Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let mut n = String::new();
+                while let Some(&c) = x.peek() {
+                    if c.is_ascii_digit() { n.push(c); x.next(); } else { break; }
+                }
+                let mut m = String::new();
+                while let Some(&d) = y.peek() {
+                    if d.is_ascii_digit() { m.push(d); y.next(); } else { break; }
+                }
+                let (n, m) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
+                let ord = n.len().cmp(&m.len()).then_with(|| n.cmp(m));
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(c), Some(d)) => {
+                if c != d {
+                    return c.cmp(&d);
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+/// Municipal asset number: a property "Anlagennummer" (or "Asset number") of the equipment type, when it has one.
+fn asset_number(item: &Value) -> String {
+    item.get("properties")
+        .and_then(Value::as_object)
+        .and_then(|props| {
+            props.iter().find(|(name, _)| {
+                let n = name.trim().to_lowercase();
+                n == "anlagennummer" || n == "asset number"
+            })
+        })
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+struct InventoryRow {
+    item: Value,
+    place: String,
+    category: String,
+    type_name: String,
+    department: String,
+    vehicle: String,
+}
+
+/// The items of the filters, with the names the sort and the columns need (Nest `inventoryItems`).
+async fn inventory_rows(
+    auth: &forga_core::auth::AuthState,
+    user: &forga_core::auth::AuthedUser,
+    params: &Value,
+    language: &str,
+) -> forga_core::error::ApiResult<Vec<InventoryRow>> {
+    let Some(visible) = visible_depts(user, WRITE) else {
+        return Ok(vec![]);
+    };
+    let get = |key: &str| params.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let items = item_dtos_filtered(
+        auth,
+        visible.as_ref(),
+        ItemFilter {
+            category_key: get("categoryKey"),
+            type_key: get("typeKey"),
+            for_vehicle_id: None,
+            department_id: get("departmentId"),
+            vehicle_id: get("vehicleId"),
+            status: None,
+            q: "",
+            include_retired: false,
+            without_label: false,
+            only: None,
+        },
+    )
+    .await?;
+    let (vehicles, stations) = places(auth).await?;
+    let categories = category_names(auth, language).await?;
+    let type_names: HashMap<String, String> = sqlx::query("select key, name from equipment.equipment_type")
+        .fetch_all(&auth.db.pool)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let name: Value = r.get("name");
+            let label = name
+                .get(language)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| name.get("de").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string();
+            (r.get::<String, _>("key"), label)
+        })
+        .collect();
+    let departments: HashMap<String, String> = sqlx::query("select id::text as id, short_name, name from masterdata.department")
+        .fetch_all(&auth.db.pool)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let short: String = r.get("short_name");
+            (r.get("id"), if short.is_empty() { r.get("name") } else { short })
+        })
+        .collect();
+    let station = get("stationId");
+    Ok(items
+        .into_iter()
+        .filter(|i| station.is_none_or(|s| i.get("stationId").and_then(Value::as_str) == Some(s)))
+        .map(|item| {
+            let cat = item.get("categoryKey").and_then(Value::as_str).unwrap_or("").to_string();
+            let type_name = item
+                .get("typeKey")
+                .and_then(Value::as_str)
+                .and_then(|k| type_names.get(k))
+                .cloned()
+                .unwrap_or_default();
+            let department = item
+                .get("departmentId")
+                .and_then(Value::as_str)
+                .and_then(|d| departments.get(d))
+                .cloned()
+                .unwrap_or_default();
+            let vehicle = item
+                .get("vehicleId")
+                .and_then(Value::as_str)
+                .map(|v| vehicles.get(v).cloned().unwrap_or_default())
+                .unwrap_or_default();
+            InventoryRow {
+                place: place_of(&item, &vehicles, &stations),
+                category: categories.get(&cat).cloned().unwrap_or(cat),
+                type_name,
+                department,
+                vehicle,
+                item,
+            }
+        })
+        .collect())
+}
+
+/// Filter choices: what the visible items actually have, filtered by the typed text (Nest `parameters`).
+fn register_inventory_choices(list_id: &'static str) {
+    async fn present(
+        auth: &forga_core::auth::AuthState,
+        user: &forga_core::auth::AuthedUser,
+        field: &str,
+    ) -> forga_core::error::ApiResult<std::collections::HashSet<String>> {
+        let Some(visible) = visible_depts(user, WRITE) else {
+            return Ok(Default::default());
+        };
+        let items = item_dtos_filtered(
+            auth,
+            visible.as_ref(),
+            ItemFilter {
+                category_key: None,
+                type_key: None,
+                for_vehicle_id: None,
+                department_id: None,
+                vehicle_id: None,
+                status: None,
+                q: "",
+                include_retired: false,
+                without_label: false,
+                only: None,
+            },
+        )
+        .await?;
+        Ok(items.iter().filter_map(|i| i.get(field).and_then(Value::as_str).map(str::to_string)).collect())
+    }
+    fn options(mut found: Vec<(String, String)>, query: &str, language: &str) -> Value {
+        let query = query.trim().to_lowercase();
+        found.retain(|(_, label)| query.is_empty() || label.to_lowercase().contains(&query));
+        found.sort_by(|a, b| natural_cmp(&a.1, &b.1, false));
+        let _ = language;
+        Value::Array(found.into_iter().map(|(value, label)| json!({ "value": value, "label": label })).collect())
+    }
+    register_choice_parameter(list_id, "categoryKey", |auth, user, query, language| async move {
+        let keys = present(&auth, &user, "categoryKey").await?;
+        let names = category_names(&auth, &language).await?;
+        Ok(options(keys.into_iter().map(|k| { let label = names.get(&k).cloned().unwrap_or_else(|| k.clone()); (k, label) }).collect(), &query, &language))
+    });
+    register_choice_parameter(list_id, "typeKey", |auth, user, query, language| async move {
+        let keys = present(&auth, &user, "typeKey").await?;
+        let rows = sqlx::query("select key, name from equipment.equipment_type").fetch_all(&auth.db.pool).await?;
+        let found = rows
+            .into_iter()
+            .filter(|r| keys.contains(&r.get::<String, _>("key")))
+            .map(|r| {
+                let name: Value = r.get("name");
+                let label = name.get(language.as_str()).and_then(Value::as_str).filter(|s| !s.is_empty()).or_else(|| name.get("de").and_then(Value::as_str)).unwrap_or("").to_string();
+                (r.get::<String, _>("key"), label)
+            })
+            .collect();
+        Ok(options(found, &query, &language))
+    });
+    register_choice_parameter(list_id, "stationId", |auth, user, query, language| async move {
+        let ids = present(&auth, &user, "stationId").await?;
+        let rows = sqlx::query("select id::text as id, name from masterdata.station").fetch_all(&auth.db.pool).await?;
+        let found = rows.into_iter().filter(|r| ids.contains(&r.get::<String, _>("id"))).map(|r| (r.get("id"), r.get("name"))).collect();
+        Ok(options(found, &query, &language))
+    });
+    register_choice_parameter(list_id, "vehicleId", |auth, user, query, language| async move {
+        let ids = present(&auth, &user, "vehicleId").await?;
+        let rows = sqlx::query("select id::text as id, coalesce(nullif(radio_call_sign, ''), designation) as label from masterdata.vehicle where status <> 'retired'")
+            .fetch_all(&auth.db.pool)
+            .await?;
+        let found = rows.into_iter().filter(|r| ids.contains(&r.get::<String, _>("id"))).map(|r| (r.get("id"), r.get("label"))).collect();
+        Ok(options(found, &query, &language))
+    });
+}
+
+fn inventory_params(with_view_options: bool) -> Vec<ListParamDef> {
+    let mut params = vec![
+        department_param(),
+        list_param("categoryKey", "Kategorie", "Category", "choice"),
+        list_param("typeKey", "Gerätetyp", "Equipment type", "choice"),
+        list_param("stationId", "Wache", "Station", "choice"),
+        list_param("vehicleId", "Fahrzeug", "Vehicle", "choice"),
+    ];
+    if with_view_options {
+        params.push(list_param_select("sort", "Sortierung", "Sort by", &SORTS));
+        params.push(list_param_select(
+            "checklist",
+            "Mit Spalten zum Abhaken",
+            "With columns to tick off",
+            &[("yes", "Ja (Geprüft, Bemerkung)", "Yes (checked, remark)")],
+        ));
+    }
+    params
+}
+
 fn register_inventory() {
     let meta = meta_from_catalog("equipment.inventory", WRITE, false)
         .expect("catalog")
+        .with_description(
+            "Bestandsliste für die Inventur, filterbar und sortierbar, auf Wunsch mit Spalten zum Abhaken",
+            "Stock list for the stocktaking, filterable and sortable, with columns to tick off on request",
+        )
         .with_orientation("landscape")
-        .with_parameters(vec![department_param()]);
+        .with_parameters(inventory_params(true));
     let name = meta.name.clone();
-    let columns = json!([
+    let base = json!([
         list_column("number", "Inventar-Nr.", "Inventory no.", None, None),
+        list_column("asset", "Anlagen-Nr.", "Asset no.", None, None),
         list_column("name", "Gerät", "Item", Some(2.0), None),
+        list_column("type", "Gerätetyp", "Equipment type", Some(1.5), None),
         list_column("category", "Kategorie", "Category", None, None),
+        list_column("department", "Abteilung", "Department", None, None),
         list_column("serial", "Seriennr.", "Serial no.", None, None),
         list_column("place", "Standort", "Location", Some(1.5), None),
         list_column("quantity", "Menge", "Qty", Some(0.6), Some("right")),
+        list_column("purchasedOn", "Angeschafft", "Purchased", None, None),
+        list_column("price", "Preis", "Price", Some(0.8), Some("right")),
         list_column("status", "Status", "Status", None, None),
         list_column("next", "Nächste Prüfung", "Next inspection", None, None),
     ]);
+    let tick = json!([
+        list_column("checked", "Geprüft", "Checked", Some(0.7), Some("center")),
+        list_column("remark", "Bemerkung", "Remark", Some(2.0), None),
+    ]);
     register_list(meta, move |auth, user, params, language, _purpose| {
-        let columns = columns.clone();
+        let base = base.clone();
+        let tick = tick.clone();
         let name = name.clone();
         async move {
-            let department_id = params.get("departmentId").and_then(Value::as_str);
-            let items = list_items(&auth, &user, department_id, false, None).await?;
-            let (vehicles, stations) = places(&auth).await?;
-            let categories = category_names(&auth, &language).await?;
-            let rows: Vec<Value> = items
-                .into_iter()
-                .map(|i| {
+            let rows = inventory_rows(&auth, &user, &params, &language).await?;
+            let sort = params.get("sort").and_then(Value::as_str).filter(|s| SORTS.iter().any(|(k, _, _)| k == s)).unwrap_or("number");
+            let key = |r: &InventoryRow| -> String {
+                match sort {
+                    "name" => r.item.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                    "type" => r.type_name.clone(),
+                    "department" => r.department.clone(),
+                    "location" => r.place.clone(),
+                    "vehicle" => r.vehicle.clone(),
+                    _ => r.item.get("inventoryNumber").and_then(Value::as_str).unwrap_or("").to_string(),
+                }
+            };
+            let number = |r: &InventoryRow| r.item.get("inventoryNumber").and_then(Value::as_str).unwrap_or("").to_string();
+            let mut sorted = rows;
+            sorted.sort_by(|a, b| natural_cmp(&key(a), &key(b), true).then_with(|| natural_cmp(&number(a), &number(b), true)));
+            let sort_label = SORTS.iter().find(|(k, _, _)| *k == sort).map(|(_, de, en)| if language == "en" { *en } else { *de }).unwrap_or("");
+            let with_ticks = params.get("checklist").and_then(Value::as_str) == Some("yes");
+            let columns = if with_ticks {
+                let mut all = base.as_array().cloned().unwrap_or_default();
+                all.extend(tick.as_array().cloned().unwrap_or_default());
+                Value::Array(all)
+            } else {
+                base
+            };
+            let out: Vec<Value> = sorted
+                .iter()
+                .map(|r| {
+                    let i = &r.item;
                     let status = i.get("status").and_then(Value::as_str).unwrap_or("");
                     let blocked = i.get("blocked").and_then(Value::as_bool).unwrap_or(false);
                     let status_text = if blocked {
@@ -290,22 +578,108 @@ fn register_inventory() {
                     } else {
                         status_label(status, &language)
                     };
-                    let cat = i.get("categoryKey").and_then(Value::as_str).unwrap_or("");
                     json!({
                         "number": i.get("inventoryNumber"),
+                        "asset": asset_number(i),
                         "name": i.get("name"),
-                        "category": categories.get(cat).cloned().unwrap_or_else(|| cat.to_string()),
+                        "type": r.type_name,
+                        "category": r.category,
+                        "department": r.department,
                         "serial": i.get("serialNumber"),
-                        "place": place_of(&i, &vehicles, &stations),
+                        "place": r.place,
                         "quantity": i.get("quantity"),
+                        "purchasedOn": i.get("purchasedOn"),
+                        "price": i.get("price"),
                         "status": status_text,
                         "next": i.get("nextDue"),
+                        "checked": "",
+                        "remark": "",
                     })
                 })
                 .collect();
             Ok(ListData {
                 title: list_title(&name, &language),
-                subtitle: None,
+                subtitle: Some(format!("{sort_label} · {}", out.len())),
+                columns,
+                rows: Value::Array(out),
+                personal_data: false,
+                purpose: None,
+                person_ids: None,
+            })
+        }
+    });
+    register_inventory_choices("equipment.inventory");
+}
+
+/// How many items of which type are where (sum of the quantities), with the totals per type and overall.
+fn register_counts() {
+    let meta = meta_from_catalog("equipment.counts", WRITE, false)
+        .expect("catalog")
+        .with_description(
+            "Anzahl je Gerätetyp und Standort mit Summen, zum Vergleich bei der Inventur",
+            "Count per equipment type and location with totals, for comparison at the stocktaking",
+        )
+        .with_orientation("portrait")
+        .with_parameters(inventory_params(false));
+    let name = meta.name.clone();
+    let columns = json!([
+        list_column("type", "Gerätetyp", "Equipment type", Some(2.0), None),
+        list_column("category", "Kategorie", "Category", None, None),
+        list_column("place", "Standort", "Location", Some(2.0), None),
+        list_column("count", "Anzahl", "Count", Some(0.7), Some("right")),
+    ]);
+    register_list(meta, move |auth, user, params, language, _purpose| {
+        let columns = columns.clone();
+        let name = name.clone();
+        async move {
+            let items = inventory_rows(&auth, &user, &params, &language).await?;
+            let de = language != "en";
+            let none = if de { "(ohne Typ)" } else { "(no type)" };
+            let nowhere = if de { "(ohne Standort)" } else { "(no location)" };
+            // (type, category, place) → count, keeping the key of Nest: category key, name and place.
+            let mut order: Vec<String> = Vec::new();
+            let mut groups: HashMap<String, (String, String, String, i64)> = HashMap::new();
+            for r in &items {
+                let item_name = r.item.get("name").and_then(Value::as_str).unwrap_or("");
+                let label = if !r.type_name.is_empty() { r.type_name.as_str() } else if !item_name.is_empty() { item_name } else { none };
+                let category_key = r.item.get("categoryKey").and_then(Value::as_str).unwrap_or("");
+                let key = format!("{category_key}\u{0}{label}\u{0}{}", r.place);
+                let quantity = r.item.get("quantity").and_then(Value::as_i64).unwrap_or(1);
+                let entry = groups.entry(key.clone()).or_insert_with(|| {
+                    order.push(key.clone());
+                    (
+                        if r.type_name.is_empty() { none.to_string() } else { r.type_name.clone() },
+                        r.category.clone(),
+                        if r.place.is_empty() { nowhere.to_string() } else { r.place.clone() },
+                        0,
+                    )
+                });
+                entry.3 += quantity;
+            }
+            let mut sorted: Vec<(String, String, String, i64)> = order.iter().filter_map(|k| groups.get(k).cloned()).collect();
+            let lang_en = !de;
+            let _ = lang_en;
+            sorted.sort_by(|a, b| {
+                natural_cmp(&a.1, &b.1, false)
+                    .then_with(|| natural_cmp(&a.0, &b.0, false))
+                    .then_with(|| natural_cmp(&a.2, &b.2, false))
+            });
+            let total = if de { "Summe" } else { "Total" };
+            let mut rows: Vec<Value> = Vec::new();
+            for (i, group) in sorted.iter().enumerate() {
+                rows.push(json!({ "type": group.0, "category": group.1, "place": group.2, "count": group.3 }));
+                let last_of_kind = sorted.get(i + 1).is_none_or(|next| next.0 != group.0 || next.1 != group.1);
+                if last_of_kind {
+                    let same: Vec<&(String, String, String, i64)> = sorted.iter().filter(|g| g.0 == group.0 && g.1 == group.1).collect();
+                    if same.len() > 1 {
+                        rows.push(json!({ "type": format!("{total} {}", group.0), "category": "", "place": "", "count": same.iter().map(|g| g.3).sum::<i64>() }));
+                    }
+                }
+            }
+            rows.push(json!({ "type": total, "category": "", "place": "", "count": sorted.iter().map(|g| g.3).sum::<i64>() }));
+            Ok(ListData {
+                title: list_title(&name, &language),
+                subtitle: Some(items.len().to_string()),
                 columns,
                 rows: Value::Array(rows),
                 personal_data: false,
@@ -314,6 +688,7 @@ fn register_inventory() {
             })
         }
     });
+    register_inventory_choices("equipment.counts");
 }
 
 fn register_due() {
