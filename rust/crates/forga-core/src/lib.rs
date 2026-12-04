@@ -3,6 +3,7 @@
 pub mod access;
 pub mod access_log;
 pub mod attachments;
+pub mod image_search;
 pub mod assets_write;
 pub mod audit_api;
 pub mod audit_references;

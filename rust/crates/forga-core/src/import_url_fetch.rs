@@ -166,22 +166,89 @@ pub async fn fetch_calendar_opts(
     max_bytes: usize,
     max_redirects: u32,
 ) -> Result<FetchedCalendar, UrlImportError> {
-    let mut url = calendar_url(raw)?;
-    for redirects in 0..=max_redirects {
-        let (host, address) = allowed_address(&url, allow_private).await?;
+    let target = calendar_url(raw)?;
+    let fetched = safe_fetch(
+        target.as_str(),
+        &SafeFetchOptions {
+            allow_private,
+            timeout_ms,
+            max_bytes,
+            max_redirects,
+            accept: "text/calendar, */*;q=0.5".to_string(),
+            user_agent: "f.orga calendar import".to_string(),
+            protocols: vec!["https", "http"],
+        },
+    )
+    .await?;
+    let text = String::from_utf8_lossy(&fetched.body).into_owned();
+    let trimmed = text.trim_start_matches('\u{feff}');
+    if !trimmed.trim_start().to_ascii_uppercase().starts_with("BEGIN:VCALENDAR") {
+        return Err(UrlImportError::new("imports.urlNotCalendar"));
+    }
+    Ok(FetchedCalendar { text, url: fetched.url })
+}
+
+/// Options of [`safe_fetch`] (Nest `SafeFetchOptions`).
+#[derive(Debug, Clone)]
+pub struct SafeFetchOptions {
+    pub allow_private: bool,
+    pub timeout_ms: u64,
+    pub max_bytes: usize,
+    pub max_redirects: u32,
+    pub accept: String,
+    pub user_agent: String,
+    /// Allowed URL schemes (without `:`).
+    pub protocols: Vec<&'static str>,
+}
+
+impl Default for SafeFetchOptions {
+    fn default() -> Self {
+        Self {
+            allow_private: false,
+            timeout_ms: 15_000,
+            max_bytes: 10 * 1024 * 1024,
+            max_redirects: 3,
+            accept: "*/*".to_string(),
+            user_agent: "f.orga".to_string(),
+            protocols: vec!["http", "https"],
+        }
+    }
+}
+
+/// What [`safe_fetch`] read: the body, the final address (after redirects) and the declared content type.
+pub struct SafeFetched {
+    pub body: Vec<u8>,
+    pub url: Url,
+    pub content_type: String,
+}
+
+/// Fetches an address server-side (Nest `safeFetch`): every address, also after redirects, is checked against
+/// private networks, the connection goes to the checked address, at most `max_redirects` redirects, `timeout_ms`
+/// and `max_bytes` apply.
+pub async fn safe_fetch(raw: &str, options: &SafeFetchOptions) -> Result<SafeFetched, UrlImportError> {
+    let check = |candidate: &str| -> Result<Url, UrlImportError> {
+        let parsed = Url::parse(candidate).map_err(|_| UrlImportError::new("imports.urlInvalid"))?;
+        let host_ok = parsed.host_str().map(|h| !h.is_empty()).unwrap_or(false);
+        if !options.protocols.contains(&parsed.scheme()) || !host_ok || candidate.len() > 2048 {
+            return Err(UrlImportError::new("imports.urlInvalid"));
+        }
+        Ok(parsed)
+    };
+    let mut url = check(raw.trim())?;
+    for redirects in 0..=options.max_redirects {
+        let (host, address) = allowed_address(&url, options.allow_private).await?;
         let port = url.port_or_known_default().unwrap_or(80);
         let socket = SocketAddr::new(address, port);
         let client = reqwest::Client::builder()
             .redirect(Policy::none())
-            .timeout(Duration::from_millis(timeout_ms))
+            .timeout(Duration::from_millis(options.timeout_ms))
             .resolve(&host, socket)
             .build()
             .map_err(|_| UrlImportError::new("imports.urlUnreachable"))?;
-
         let response = client
             .get(url.clone())
-            .header("accept", "text/calendar, */*;q=0.5")
-            .header("user-agent", "f.orga calendar import")
+            .header("accept", options.accept.as_str())
+            .header("user-agent", options.user_agent.as_str())
             .send()
             .await
             .map_err(|_| UrlImportError::new("imports.urlUnreachable"))?;
@@ -199,13 +266,13 @@ pub async fn fetch_calendar_opts(
                     serde_json::json!({ "status": status }),
                 ));
             };
-            if redirects >= max_redirects {
+            if redirects >= options.max_redirects {
                 return Err(UrlImportError::new("imports.urlTooManyRedirects"));
             }
-            url = Url::parse(&location)
+            let next = Url::parse(&location)
                 .or_else(|_| url.join(&location))
-                .map_err(|_| UrlImportError::new("imports.urlInvalid"))
-                .and_then(|u| calendar_url(u.as_str()))?;
+                .map_err(|_| UrlImportError::new("imports.urlInvalid"))?;
+            url = check(next.as_str())?;
             continue;
         }
         if !(200..300).contains(&status) {
@@ -215,10 +282,16 @@ pub async fn fetch_calendar_opts(
             ));
         }
         if let Some(len) = response.content_length() {
-            if len as usize > max_bytes {
+            if len as usize > options.max_bytes {
                 return Err(UrlImportError::new("imports.urlTooLarge"));
             }
         }
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         let mut body = Vec::new();
         let mut response = response;
         while let Some(chunk) = response
@@ -226,18 +299,12 @@ pub async fn fetch_calendar_opts(
             .await
             .map_err(|_| UrlImportError::new("imports.urlUnreachable"))?
         {
-            if body.len() + chunk.len() > max_bytes {
+            if body.len() + chunk.len() > options.max_bytes {
                 return Err(UrlImportError::new("imports.urlTooLarge"));
             }
             body.extend_from_slice(&chunk);
         }
-        let text = String::from_utf8_lossy(&body).into_owned();
-        let trimmed = text.trim_start_matches('\u{feff}');
-        let start = trimmed.trim_start();
-        if !start.to_ascii_uppercase().starts_with("BEGIN:VCALENDAR") {
-            return Err(UrlImportError::new("imports.urlNotCalendar"));
-        }
-        return Ok(FetchedCalendar { text, url });
+        return Ok(SafeFetched { body, url, content_type });
     }
     Err(UrlImportError::new("imports.urlTooManyRedirects"))
 }

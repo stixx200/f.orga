@@ -234,6 +234,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(forga_core::plugins_api::routes(auth.clone()))
         .merge(forga_core::audit_api::routes(auth.clone()))
         .merge(forga_core::attachments::routes(auth.clone()))
+        .merge(forga_core::image_search::routes(auth.clone()))
         .merge(forga_core::data_api::routes(auth.clone()))
         .merge(forga_core::onboarding::routes(auth.clone()))
         .merge(forga_core::core_tasks::routes(auth.clone()))

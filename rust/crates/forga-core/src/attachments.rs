@@ -135,8 +135,22 @@ fn to_dto(row: &sqlx::postgres::PgRow) -> Value {
         "size": row.get::<i32, _>("size"),
         "createdBy": row.get::<String, _>("created_by"),
         "createdAt": created_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+        "source": parse_source(row.try_get::<Option<String>, _>("source").ok().flatten()),
     })
 }
+
+/// JSON of an `AttachmentSource` (photos found on the internet), `null` when absent or unreadable.
+fn parse_source(raw: Option<String>) -> Value {
+    raw.and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or(Value::Null)
+}
+
+/// The image type of the content (magic bytes), or `None` (Nest `sniffImageType`).
+pub fn sniff_image_type(data: &[u8]) -> Option<&'static str> {
+    ["image/png", "image/jpeg", "image/webp"]
+        .into_iter()
+        .find(|t| matches_type(data, t))
+}
+
 
 async fn allowed(
     auth: &AuthState,
@@ -158,7 +172,7 @@ async fn allowed(
     Ok(check(auth.clone(), user.clone(), owner_id.to_string()).await)
 }
 
-async fn locate(auth: &AuthState, owner_type: &str, owner_id: &str) -> String {
+pub async fn locate(auth: &AuthState, owner_type: &str, owner_id: &str) -> String {
     let locate = {
         let map = registry().read().ok();
         map.and_then(|m| m.get(owner_type).and_then(|a| a.locate.clone()))
@@ -169,7 +183,7 @@ async fn locate(auth: &AuthState, owner_type: &str, owner_id: &str) -> String {
     }
 }
 
-async fn require_access(
+pub async fn require_access(
     auth: &AuthState,
     user: &AuthedUser,
     owner_type: &str,
@@ -191,6 +205,7 @@ async fn require_access(
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
         .route("/api/core/attachments", get(list).post(upload))
+        .route("/api/core/attachments/photos", get(photos))
         .route("/api/core/attachments/{id}/file", get(file))
         .route("/api/core/attachments/{id}", delete(remove))
         .with_state(auth)
@@ -215,7 +230,7 @@ async fn list(
     require_access(&auth, &user, &owner_type, &owner_id, "read").await?;
     let stored_id = locate(&auth, &owner_type, &owner_id).await;
     let rows = sqlx::query(
-        r#"select id, owner_type, owner_id, file_name, content_type, size, created_by, created_at
+        r#"select id, owner_type, owner_id, file_name, content_type, size, created_by, created_at, source
            from core.attachment where owner_type = $1 and owner_id = $2 order by created_at asc"#,
     )
     .bind(&owner_type)
@@ -266,23 +281,6 @@ async fn upload(
     if bytes.len() > ATTACHMENT_MAX_SIZE {
         return Err(ForgaError::bad_request("attachments.type"));
     }
-    if !ATTACHMENT_TYPES.contains(&mime.as_str()) || !matches_type(&bytes, &mime) {
-        return Err(ForgaError::bad_request("attachments.type"));
-    }
-    let (max, images_only) = {
-        let map = registry()
-            .read()
-            .map_err(|_| ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal.error"))?;
-        let access = map.get(&owner_type);
-        (
-            access.and_then(|a| a.max).unwrap_or(ATTACHMENT_MAX_PER_RECORD),
-            access.map(|a| a.images_only).unwrap_or(false),
-        )
-    };
-    if images_only && !mime.starts_with("image/") {
-        return Err(ForgaError::bad_request("attachments.type"));
-    }
-
     // Nest: Latin-1 → UTF-8 for browser names (`Buffer.from(…, 'latin1').toString('utf8')`); keep basename.
     let file_name = {
         let restored = restore_browser_filename(&name);
@@ -299,24 +297,76 @@ async fn upload(
     } else {
         file_name
     };
-    let original_len = bytes.len();
-    let stored = crate::image_metadata::strip_image_metadata(bytes, &mime);
+    let stored = store(
+        &auth,
+        &user,
+        &owner_type,
+        &owner_id,
+        NewFile {
+            file_name,
+            content_type: mime,
+            data: bytes,
+            source: None,
+        },
+    )
+    .await?;
+    Ok(Json(stored))
+}
+
+/// A file to store for a record (Nest `Attachments.store` input).
+pub struct NewFile {
+    pub file_name: String,
+    pub content_type: String,
+    pub data: Vec<u8>,
+    /// JSON of an `AttachmentSource` for photos found on the internet.
+    pub source: Option<Value>,
+}
+
+/// Stores a file for a record (the caller checked the write permission): honours `max` (`1` replaces the old
+/// file) and `imagesOnly`, removes metadata of photos and writes the audit entry (Nest `Attachments.store`).
+pub async fn store(
+    auth: &AuthState,
+    user: &AuthedUser,
+    owner_type: &str,
+    requested_owner_id: &str,
+    file: NewFile,
+) -> ApiResult<Value> {
+    let owner_id = locate(auth, owner_type, requested_owner_id).await;
+    let (max, images_only) = {
+        let map = registry()
+            .read()
+            .map_err(|_| ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal.error"))?;
+        let access = map.get(owner_type);
+        (
+            access.and_then(|a| a.max).unwrap_or(ATTACHMENT_MAX_PER_RECORD),
+            access.map(|a| a.images_only).unwrap_or(false),
+        )
+    };
+    if !ATTACHMENT_TYPES.contains(&file.content_type.as_str()) || !matches_type(&file.data, &file.content_type) {
+        return Err(ForgaError::bad_request("attachments.type"));
+    }
+    if images_only && !file.content_type.starts_with("image/") {
+        return Err(ForgaError::bad_request("attachments.type"));
+    }
+    let original_len = file.data.len();
+    let stored = crate::image_metadata::strip_image_metadata(file.data, &file.content_type);
     let metadata_removed = stored.len() != original_len;
     let id = Uuid::now_v7();
+    let source_text = file.source.as_ref().map(|v| v.to_string());
 
-    // Nest `AttachmentsController.upload`: remove-old + create in one flush. Without a TX, max=1 replace
+    // Nest `Attachments.store`: remove-old + create in one flush. Without a TX, max=1 replace
     // can delete the sole photo/PDF and leave the owner empty if insert fails.
     let mut tx = auth.db.pool.begin().await?;
     let existing: i64 = sqlx::query_scalar(
         r#"select count(*) from core.attachment where owner_type = $1 and owner_id = $2"#,
     )
-    .bind(&owner_type)
+    .bind(owner_type)
     .bind(&owner_id)
     .fetch_one(&mut *tx)
     .await?;
     if max == 1 && existing > 0 {
         sqlx::query(r#"delete from core.attachment where owner_type = $1 and owner_id = $2"#)
-            .bind(&owner_type)
+            .bind(owner_type)
             .bind(&owner_id)
             .execute(&mut *tx)
             .await?;
@@ -326,42 +376,90 @@ async fn upload(
     }
     sqlx::query(
         r#"insert into core.attachment
-           (id, owner_type, owner_id, file_name, content_type, size, data, created_by, created_at)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, now())"#,
+           (id, owner_type, owner_id, file_name, content_type, size, data, created_by, created_at, source)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, now(), $9)"#,
     )
     .bind(id)
-    .bind(&owner_type)
+    .bind(owner_type)
     .bind(&owner_id)
-    .bind(&file_name)
-    .bind(&mime)
+    .bind(&file.file_name)
+    .bind(&file.content_type)
     .bind(stored.len() as i32)
     .bind(&stored)
     .bind(&user.display_name)
+    .bind(&source_text)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    auth.audit(
-        "attachments.added",
-        json!({
-            "ownerType": owner_type,
-            "ownerId": owner_id,
-            "fileName": file_name,
-            "size": stored.len(),
-            "metadataRemoved": metadata_removed,
-        }),
-        Some(user.id),
-        user.impersonator.as_ref().map(|i| i.id),
-    )
-    .await?;
+    let mut details = json!({
+        "ownerType": owner_type,
+        "ownerId": owner_id,
+        "fileName": file.file_name,
+        "size": stored.len(),
+        "metadataRemoved": metadata_removed,
+    });
+    if let Some(provider) = file.source.as_ref().and_then(|s| s.get("providerId")).cloned() {
+        details["source"] = provider;
+    }
+    auth.audit("attachments.added", details, Some(user.id), user.impersonator.as_ref().map(|i| i.id))
+        .await?;
 
     let row = sqlx::query(
-        r#"select id, owner_type, owner_id, file_name, content_type, size, created_by, created_at
+        r#"select id, owner_type, owner_id, file_name, content_type, size, created_by, created_at, source
            from core.attachment where id = $1"#,
     )
     .bind(id)
     .fetch_one(&auth.db.pool)
     .await?;
-    Ok(Json(to_dto(&row)))
+    Ok(to_dto(&row))
+}
+
+#[derive(Debug, Deserialize)]
+struct PhotosQuery {
+    #[serde(rename = "type")]
+    owner_type: Option<String>,
+}
+
+/// The first photo of every record of one owner type, for thumbnails in tables (Nest `GET photos`).
+async fn photos(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Query(query): Query<PhotosQuery>,
+) -> ApiResult<Json<Value>> {
+    require_user(&auth, &jar, &headers).await?;
+    let owner_type = query.owner_type.unwrap_or_default();
+    if owner_type.is_empty() {
+        return Err(ForgaError::bad_request("validation.failed"));
+    }
+    let first = first_images(&auth, &owner_type).await?;
+    Ok(Json(Value::Array(
+        first
+            .into_iter()
+            .map(|(owner_id, id)| json!({ "ownerId": owner_id, "id": id }))
+            .collect(),
+    )))
+}
+
+/// The first image of every record of an owner type, by the id the files are stored under, in the order the
+/// records were first photographed (Nest `Attachments.firstImages`: oldest attachment first).
+pub async fn first_images(auth: &AuthState, owner_type: &str) -> ApiResult<Vec<(String, String)>> {
+    let rows = sqlx::query(
+        r#"select id, owner_id from core.attachment
+           where owner_type = $1 and content_type like 'image/%' order by created_at asc"#,
+    )
+    .bind(owner_type)
+    .fetch_all(&auth.db.pool)
+    .await?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let owner_id: String = row.get("owner_id");
+        if seen.insert(owner_id.clone()) {
+            out.push((owner_id, row.get::<Uuid, _>("id").to_string()));
+        }
+    }
+    Ok(out)
 }
 
 /// Nest multer quirk: browsers send UTF-8 filenames that Node stores as Latin-1 mojibake.
@@ -416,7 +514,7 @@ async fn file(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"),
     );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=300"));
     Ok(response)
 }
 
