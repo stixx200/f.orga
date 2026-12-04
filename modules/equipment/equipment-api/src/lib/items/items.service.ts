@@ -432,7 +432,12 @@ export class ItemsService implements OnModuleInit, EquipmentUsageLookup {
     return (await em.find(InspectionEntity, { item }, { orderBy: { date: 'desc', id: 'desc' } })).map(toInspectionDto);
   }
 
-  private async qualificationWarning(type: InspectionType, inspectorPersonId: string | null, date: string, breathing: boolean): Promise<boolean> {
+  /**
+   * Whether the inspector does not match what the inspection type asks for: a type that needs more than a plain user
+   * (competent person, electrician, expert …) without any inspector (neither a person nor a company) always warns.
+   */
+  private async qualificationWarning(type: InspectionType, inspectorPersonId: string | null, inspectorCompany: string, date: string, breathing: boolean): Promise<boolean> {
+    if (type.inspector !== 'user' && !inspectorPersonId && !inspectorCompany.trim()) return true;
     const expected = INSPECTOR_QUALIFICATION[type.inspector]?.(breathing);
     if (!inspectorPersonId || !expected) return false;
     const [person] = await this.directory.snapshots([inspectorPersonId], date);
@@ -473,7 +478,7 @@ export class ItemsService implements OnModuleInit, EquipmentUsageLookup {
       item,
       nextDueOn: this.nextDue(type, input),
       recordedBy: user.displayName,
-      qualificationWarning: await this.qualificationWarning(type, input.inspectorPersonId, input.date, breathing),
+      qualificationWarning: await this.qualificationWarning(type, input.inspectorPersonId, input.inspectorCompany, input.date, breathing),
       clearedTrigger: settles ? trigger : null,
       form: recordForm(type.form, { formValues, approved }, user.displayName, new Date().toISOString()),
     });
@@ -647,7 +652,7 @@ export class ItemsService implements OnModuleInit, EquipmentUsageLookup {
       Object.assign(inspection, {
         ...fields,
         nextDueOn: this.nextDue(type, input),
-        qualificationWarning: await this.qualificationWarning(type, input.inspectorPersonId, input.date, breathing),
+        qualificationWarning: await this.qualificationWarning(type, input.inspectorPersonId, input.inspectorCompany, input.date, breathing),
         changeReason: reason,
         // The approval stays as recorded; fillable values are corrected with the field definitions as recorded.
         form: correctForm(inspection.form ?? null, formValues),

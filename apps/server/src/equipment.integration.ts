@@ -161,6 +161,8 @@ describe('equipment', () => {
     expect(inspection.nextDueOn > today).toBe(true);
     const external = (await post(`/equipment/items/${ids.scba}/inspections`, { inspectionKey: 'scba-overhaul', date: today, inspectorCompany: 'Dräger Service', result: 'passed' }, officer).expect(201)).body;
     expect(external.qualificationWarning).toBe(false);
+    // A type that asks for a competent person without any inspector warns, too (nobody can tell who inspected).
+    expect((await post(`/equipment/items/${ids.scba}/inspections`, { inspectionKey: 'scba-overhaul', date: today, result: 'passed' }, officer).expect(201)).body.qualificationWarning).toBe(true);
     await post(`/equipment/items/${ids.scba}/inspections`, { inspectionKey: 'gibt-es-nicht', date: today, result: 'passed' }, officer).expect(400);
     // No inspections in the future, the next due date after the inspection.
     expect((await post(`/equipment/items/${ids.scba}/inspections`, { inspectionKey: 'scba-check', date: '2099-01-01', result: 'passed' }, officer).expect(400)).body.code).toBe('equipment.inspectionInFuture');
@@ -183,7 +185,7 @@ describe('equipment', () => {
     expect((await get('/equipment/inspections/bulk/recent', agw).expect(200)).body).toEqual({ categoryKeys: [] });
     hose = (await get(`/equipment/items/${ids.hose}`, officer)).body;
     expect(hose.dues[0].dueOn).toBeNull();
-    expect((await get(`/equipment/items/${ids.scba}/inspections`, officer)).body).toHaveLength(2);
+    expect((await get(`/equipment/items/${ids.scba}/inspections`, officer)).body).toHaveLength(3);
 
     expect((await post('/equipment/inspections/bulk', { itemIds: [ids.hose], categoryKey: 'hoses', inspection: { inspectionKey: 'hose-washing', date: today, result: 'passed' }, triggerKey: 'hose-washing' }, officer).expect(400)).body.code).toBe('equipment.bulkConflict');
     expect((await post('/equipment/inspections/bulk', { itemIds: [ids.hose], categoryKey: 'hoses' }, officer).expect(400)).body.code).toBe('equipment.bulkEmpty');
