@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::resolve::{defect_text, visible_depts, WRITE};
+use crate::resolve::{defect_text, visible_depts, READ, WRITE};
 use crate::{item_dtos_filtered, ItemFilter};
 
 const BLOCKED_DE: &str = "gesperrt (Prüfung überfällig)";
@@ -250,6 +250,7 @@ pub fn register_lists() {
     register_loading();
     register_inspections();
     register_inspection_report();
+    register_inspection_sheet();
     register_defects();
     register_retired();
     register_stock();
@@ -571,6 +572,162 @@ fn register_inspections() {
                 person_ids: Some(person_ids),
             })
         }
+    });
+}
+
+/// The procedure of one inspection of one item as a printable sheet to take along and fill in by hand (Nest
+/// `EquipmentLists.sheet`): the check points with boxes for "OK" / "not OK", lines for measurements, the result, the
+/// next due date and the signature.
+fn register_inspection_sheet() {
+    let meta = meta_from_catalog("equipment.inspection-sheet", READ, false)
+        .expect("catalog")
+        .with_description(
+            "Leerer Prüfablauf mit den Prüfpunkten einer Prüfart für ein Gerät, zum Ausdrucken und Ausfüllen",
+            "Blank procedure with the check points of an inspection type for one item, to print and fill in",
+        )
+        .with_orientation("portrait")
+        .with_signature_column()
+        .with_parameters(vec![
+            list_param("itemId", "Gerät", "Item", "choice"),
+            list_param("inspectionKey", "Prüfart (Schlüssel)", "Inspection type (key)", "text"),
+        ]);
+    let name = meta.name.clone();
+    let columns = json!([
+        list_column("point", "Prüfpunkt", "Check point", Some(4.0), None),
+        list_column("ok", "i. O.", "OK", Some(0.7), Some("center")),
+        list_column("notOk", "n. i. O.", "not OK", Some(0.7), Some("center")),
+        list_column("note", "Bemerkung", "Remark", Some(3.0), None),
+    ]);
+    register_list(meta, move |auth, user, params, language, _purpose| {
+        let columns = columns.clone();
+        let name = name.clone();
+        async move {
+            let Some(visible) = visible_depts(&user, READ) else {
+                return empty(&name, &language, columns, false);
+            };
+            let item_id = params.get("itemId").and_then(Value::as_str).and_then(|id| Uuid::parse_str(id).ok());
+            let inspection_key = params.get("inspectionKey").and_then(Value::as_str).unwrap_or_default().to_string();
+            let Some(item_id) = item_id else {
+                return empty(&name, &language, columns, false);
+            };
+            let dtos = item_dtos_filtered(
+                &auth,
+                visible.as_ref(),
+                ItemFilter {
+                    category_key: None,
+                    type_key: None,
+                    for_vehicle_id: None,
+                    department_id: None,
+                    vehicle_id: None,
+                    status: None,
+                    q: "",
+                    include_retired: true,
+                    without_label: false,
+                    only: Some(&[item_id]),
+                },
+            )
+            .await?;
+            let Some(item) = dtos.into_iter().next() else {
+                return empty(&name, &language, columns, false);
+            };
+            let Some(kind) = item
+                .get("inspections")
+                .and_then(Value::as_array)
+                .and_then(|list| list.iter().find(|t| t.get("key").and_then(Value::as_str) == Some(inspection_key.as_str())))
+                .cloned()
+            else {
+                return empty(&name, &language, columns, false);
+            };
+            // `only` bypasses the department filter: the item must be visible to the user.
+            let department = item.get("departmentId").and_then(Value::as_str).unwrap_or_default();
+            if let Some(departments) = visible.as_ref() {
+                if !departments.iter().any(|d| d == department) {
+                    return empty(&name, &language, columns, false);
+                }
+            }
+            let de = language == "de";
+            let boxed = "[   ]";
+            let type_name = kind
+                .get("name")
+                .and_then(|n| n.get(language.as_str()))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| kind.get("name").and_then(|n| n.get("de")).and_then(Value::as_str))
+                .unwrap_or_default()
+                .to_string();
+            let due = item
+                .get("dues")
+                .and_then(Value::as_array)
+                .and_then(|dues| dues.iter().find(|d| d.get("key").and_then(Value::as_str) == Some(inspection_key.as_str())))
+                .and_then(|d| d.get("dueOn"))
+                .and_then(Value::as_str)
+                .map(|d| format!("{} {d}", if de { "fällig" } else { "due" }))
+                .unwrap_or_default();
+            let subtitle = [
+                format!(
+                    "{} {}",
+                    item.get("inventoryNumber").and_then(Value::as_str).unwrap_or_default(),
+                    item.get("name").and_then(Value::as_str).unwrap_or_default()
+                ),
+                type_name,
+                due,
+            ]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+            let mut rows: Vec<Value> = kind
+                .get("checklist")
+                .and_then(Value::as_array)
+                .map(|points| {
+                    points
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|point| json!({ "point": point, "ok": boxed, "notOk": boxed, "note": "" }))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for point in [
+                if de { "Messwerte" } else { "Measurements" },
+                if de { "Gesamtergebnis: bestanden / mit Mängeln / nicht bestanden" } else { "Overall result: passed / with defects / failed" },
+                if de { "Datum der Prüfung / nächste Prüfung fällig am" } else { "Date of inspection / next inspection due" },
+            ] {
+                rows.push(json!({ "point": point, "ok": "", "notOk": "", "note": "" }));
+            }
+            Ok(ListData {
+                title: list_title(&name, &language),
+                subtitle: Some(subtitle),
+                columns,
+                rows: Value::Array(rows),
+                personal_data: false,
+                purpose: None,
+                person_ids: None,
+            })
+        }
+    });
+    register_choice_parameter("equipment.inspection-sheet", "itemId", |auth, user, query, _language| async move {
+        let Some(visible) = visible_depts(&user, READ) else {
+            return Ok(json!([]));
+        };
+        let rows = sqlx::query(
+            r#"select id::text as id, inventory_number, name from equipment.item
+               where ($1::text[] is null or department_id = any($1))
+               order by inventory_number limit 5000"#,
+        )
+        .bind(visible.as_ref())
+        .fetch_all(&auth.db.pool)
+        .await?;
+        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
+        let options: Vec<Value> = rows
+            .into_iter()
+            .filter(|r| {
+                let hay = format!("{} {}", r.get::<String, _>("inventory_number"), r.get::<String, _>("name")).to_lowercase();
+                words.iter().all(|w| hay.contains(w))
+            })
+            .take(50)
+            .map(|r| json!({ "value": r.get::<String, _>("id"), "label": format!("{} {}", r.get::<String, _>("inventory_number"), r.get::<String, _>("name")) }))
+            .collect();
+        Ok(Value::Array(options))
     });
 }
 

@@ -1028,6 +1028,7 @@ fn dguv_categories(hose_tracking: &str) -> Vec<(String, &'static str, &'static s
         ("pumps".into(), "Pumpen", "Pumps", None, "item".into(), false, false),
         ("radio".into(), "Funk und Messgeräte", "Radio and measuring devices", None, "item".into(), false, false),
         ("consumables".into(), "Verbrauchsmaterial", "Consumables", None, "stock".into(), false, false),
+        ("vehicles".into(), "Fahrzeuge", "Vehicles", None, "item".into(), false, false),
     ]
 }
 
@@ -1044,7 +1045,11 @@ fn dguv_inspections() -> Vec<(&'static str, &'static str, &'static str, Option<i
         ("csa-check", "Prüfung", "Inspection", Some(12), "periodic", "competent-person", vec![]),
         ("csa-leak", "Dichtheitsprüfung", "Leak test", Some(12), "periodic", "competent-person", vec![]),
         ("hose-washing", "Druckprüfung nach Wäsche", "Pressure test after washing", None, "after-washing", "competent-person", vec![]),
-        ("annual", "Jährliche Prüfung", "Annual inspection", Some(12), "periodic", "competent-person", vec![]),
+        ("suction-hose-annual", "Jährliche Prüfung Saugschlauch", "Annual inspection of suction hose", Some(12), "periodic", "competent-person", vec!["Verformung und Beschädigung des Schlauchkörpers", "Spiralverstärkung und Wandung", "Kupplungen und Dichtungen", "Vakuum- und Dichtheitsprobe", "Kennzeichnung lesbar"]),
+        ("rescue-annual", "Jährliche Prüfung Rettungsgerät", "Annual inspection of rescue tool", Some(12), "periodic", "competent-person", vec!["Hydraulikschläuche und Kupplungen (Beschädigung, Alter)", "Dichtheit, keine Leckage", "Druckbegrenzung und Funktion", "Schneid- und Spreizelemente (Verschleiß, Risse)", "Funktion unter Last", "Kennzeichnung lesbar"]),
+        ("lifting-bag-annual", "Jährliche Prüfung Hebekissen", "Annual inspection of lifting bag", Some(12), "periodic", "competent-person", vec!["Hülle ohne Risse und Schnitte", "Anschlüsse und Schläuche", "Steuergerät und Druckminderer", "Funktionsprüfung mit Druck", "Kennzeichnung lesbar"]),
+        ("chainsaw-annual", "Jährliche Prüfung Motorsäge", "Annual inspection of chainsaw", Some(12), "periodic", "competent-person", vec!["Kettenbremse", "Kettenfangbolzen", "Handschutz", "Gashebelsperre", "Schwingungsdämpfer", "Kette und Schwert (Verschleiß, Schärfe)", "Schalldämpfer und Funkenfänger", "Stopp-Schalter"]),
+        ("pump-annual", "Jährliche Prüfung Pumpe", "Annual inspection of pump", Some(12), "periodic", "competent-person", vec!["Vakuum- und Saugprobe", "Druckprobe", "Förderleistung nach Herstellerangabe", "Entlüftungseinrichtung", "Ölstand und Kraftstoffsystem", "Zündung und Elektrik"]),
         ("ladder-visual", "Sichtprüfung", "Visual check", Some(12), "periodic", "competent-person", visual.clone()),
         ("ladder-load", "Belastungsprüfung", "Load test", Some(24), "periodic", "competent-person", vec![]),
         ("rescue-load", "Belastungsprüfung", "Load test", Some(36), "periodic", "competent-person", vec![]),
@@ -1056,6 +1061,11 @@ fn dguv_inspections() -> Vec<(&'static str, &'static str, &'static str, Option<i
         ("calibration", "Kalibrierung nach Hersteller", "Calibration per manufacturer", Some(12), "periodic", "expert", vec![]),
         ("can-check", "Sichtprüfung", "Visual check", Some(6), "periodic", "competent-person", vec![]),
     ]
+    .into_iter()
+    .chain(vehicle_inspections().into_iter().map(|(key, de, en, months, inspector, checklist)| {
+        (key, de, en, Some(months), "periodic", inspector, checklist)
+    }))
+    .collect()
 }
 
 fn dguv_types() -> Vec<(&'static str, &'static str, &'static str, &'static str, Vec<&'static str>, Vec<&'static str>)> {
@@ -1066,20 +1076,27 @@ fn dguv_types() -> Vec<(&'static str, &'static str, &'static str, &'static str, 
         ("chemical-suit", "Chemikalienschutzanzug Typ 1", "Chemical protection suit type 1", "breathing", vec!["csa-check", "csa-leak"], vec![]),
         ("pressure-hose-b", "Druckschlauch B", "Pressure hose B", "hoses", vec!["hose-washing"], vec!["Länge"]),
         ("pressure-hose-c", "Druckschlauch C", "Pressure hose C", "hoses", vec!["hose-washing"], vec!["Länge"]),
-        ("suction-hose", "Saugschlauch", "Suction hose", "hoses", vec!["annual"], vec![]),
+        ("suction-hose", "Saugschlauch", "Suction hose", "hoses", vec!["suction-hose-annual"], vec![]),
         ("portable-ladder", "Tragbare Leiter", "Portable ladder", "ladders", vec!["ladder-visual", "ladder-load"], vec![]),
-        ("hydraulic-rescue", "Hydraulisches Rettungsgerät", "Hydraulic rescue tool", "rescue", vec!["annual", "rescue-load"], vec![]),
-        ("lifting-bag", "Hebekissen", "Lifting bag", "rescue", vec!["annual", "bag-pressure"], vec![]),
+        ("hydraulic-rescue", "Hydraulisches Rettungsgerät", "Hydraulic rescue tool", "rescue", vec!["rescue-annual", "rescue-load"], vec![]),
+        ("lifting-bag", "Hebekissen", "Lifting bag", "rescue", vec!["lifting-bag-annual", "bag-pressure"], vec![]),
         ("fall-protection", "Absturzsicherung", "Fall protection", "rescue", vec!["fall-check"], vec![]),
         ("generator", "Stromerzeuger", "Generator", "electrical", vec!["electrical"], vec![]),
         ("cable-reel", "Leitungsroller", "Cable reel", "electrical", vec!["electrical"], vec![]),
         ("floodlight", "Strahler", "Floodlight", "electrical", vec!["electrical"], vec![]),
-        ("chainsaw", "Motorsäge", "Chainsaw", "rescue", vec!["annual"], vec![]),
+        ("chainsaw", "Motorsäge", "Chainsaw", "rescue", vec!["chainsaw-annual"], vec![]),
         ("extinguisher", "Feuerlöscher", "Fire extinguisher", "extinguishers", vec!["extinguisher-check"], vec![]),
-        ("portable-pump", "Tragkraftspritze", "Portable pump", "pumps", vec!["annual"], vec![]),
+        ("portable-pump", "Tragkraftspritze", "Portable pump", "pumps", vec!["pump-annual"], vec![]),
         ("handheld-radio", "Handfunkgerät", "Handheld radio", "radio", vec!["radio-check"], vec![]),
         ("gas-detector", "Gasmessgerät", "Gas detector", "radio", vec!["calibration"], vec![]),
         ("fuel-can", "Kraftstoffkanister PE", "Fuel can PE", "consumables", vec!["can-check"], vec![]),
         ("oil-binder", "Ölbindemittel (Sack)", "Oil binder (bag)", "consumables", vec![], vec![]),
     ]
+    .into_iter()
+    .chain(
+        vehicle_equipment_types()
+            .into_iter()
+            .map(|(key, de, en, keys)| (key, de, en, "vehicles", keys, vec![])),
+    )
+    .collect()
 }

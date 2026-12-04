@@ -18,6 +18,7 @@ const LIST_NAMES: &[(&str, (&str, &str))] = &[
     ("equipment.defects", ("Offene Mängel", "Open defects")),
     ("equipment.due", ("Fällige Prüfungen", "Inspections due")),
     ("equipment.inspection-report", ("Prüfprotokoll", "Inspection report")),
+    ("equipment.inspection-sheet", ("Prüfablauf zum Ausfüllen", "Inspection procedure to fill in")),
     ("equipment.inspections", ("Prüfhistorie", "Inspection history")),
     ("equipment.inventory", ("Inventarliste", "Inventory")),
     ("equipment.loading", ("Beladeliste", "Loading list")),

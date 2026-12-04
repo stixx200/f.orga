@@ -1575,6 +1575,7 @@ fn validate_membership(raw: &Value, issues: &mut Vec<Value>) {
     expect_i64(raw, "veteransApplicationAge", 30, 99, issues);
     expect_i64(raw, "youthEndAge", 10, 30, issues);
     expect_string_array(raw, "probationQualifications", issues);
+    expect_string_array(raw, "headerQualifications", issues);
     expect_i64(raw, "maxDeputies", 0, 10, issues);
     match raw.get("jubileeYears") {
         None => {}
@@ -2141,6 +2142,7 @@ fn membership(raw: &Value) -> Value {
         "veteransApplicationAge": i64_in(raw, "veteransApplicationAge", 55, 30, 99),
         "youthEndAge": i64_in(raw, "youthEndAge", 18, 10, 30),
         "probationQualifications": arr_or(raw, "probationQualifications", json!([])),
+        "headerQualifications": arr_or(raw, "headerQualifications", json!([])),
         "jubileeYears": arr_or(raw, "jubileeYears", json!([10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70])),
         "maxDeputies": i64_in(raw, "maxDeputies", 3, 0, 10),
     })
