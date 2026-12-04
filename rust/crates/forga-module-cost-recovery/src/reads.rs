@@ -606,19 +606,21 @@ pub(crate) async fn load_candidates(pool: &PgPool, from: &str, to: &str) -> ApiR
         Vec::new()
     } else {
         sqlx::query(
-            r#"select incident_id::text as incident_id, status
-               from incidents.report where incident_id::text = any($1)"#,
+            r#"select incident_id::text as incident_id, status, department_id::text as department_id
+               from incidents.report where incident_id::text = any($1) order by id"#,
         )
         .bind(&incident_ids)
         .fetch_all(pool)
         .await?
     };
     let mut statuses_by: HashMap<String, Vec<String>> = HashMap::new();
+    let mut departments_by: HashMap<String, Vec<String>> = HashMap::new();
     for r in reports {
-        statuses_by
-            .entry(r.get::<String, _>("incident_id"))
-            .or_default()
-            .push(r.get::<String, _>("status"));
+        let incident = r.get::<String, _>("incident_id");
+        if let Some(department) = r.get::<Option<String>, _>("department_id") {
+            departments_by.entry(incident.clone()).or_default().push(department);
+        }
+        statuses_by.entry(incident).or_default().push(r.get::<String, _>("status"));
     }
     let chosen = chosen_offenses(pool, &incident_ids).await?;
     let notices = open_notices_by_incident(pool, &incident_ids).await?;
@@ -654,7 +656,16 @@ pub(crate) async fn load_candidates(pool: &PgPool, from: &str, to: &str) -> ApiR
             "location": location_text,
             "object": object,
             "chargeableReason": r.get::<String, _>("chargeable_reason"),
+            "mainType": statistics
+                .as_ref()
+                .and_then(|s| s.get("mainType"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| r.get::<Option<String>, _>("main_type")),
+            "falseAlarmType": false_alarm,
             "released": level == "billing",
+            "releaseLevel": level,
+            "departmentIds": departments_by.get(&id).cloned().unwrap_or_default(),
             "suggestedOffense": suggested,
             "noticeId": notice.map(|(id, _)| id.clone()),
             "noticeStatus": notice.map(|(_, status)| status.clone()),

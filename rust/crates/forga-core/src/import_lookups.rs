@@ -518,13 +518,13 @@ const LOOKUPS: &[LookupMeta] = &[
         create_category_kind: None,
     },
     LookupMeta {
-        kind: "department",
+        kind: "vehicle",
         key_format: "slug",
         create_permission: None,
         create_category_kind: None,
     },
     LookupMeta {
-        kind: "vehicle",
+        kind: "department",
         key_format: "slug",
         create_permission: None,
         create_category_kind: None,
@@ -542,12 +542,6 @@ const LOOKUPS: &[LookupMeta] = &[
         create_category_kind: None,
     },
     LookupMeta {
-        kind: "clothing-article",
-        key_format: "slug",
-        create_permission: None,
-        create_category_kind: None,
-    },
-    LookupMeta {
         kind: "equipment-category",
         key_format: "slug",
         create_permission: None,
@@ -558,6 +552,12 @@ const LOOKUPS: &[LookupMeta] = &[
         key_format: "slug",
         create_permission: Some("equipment.settings.manage"),
         create_category_kind: Some("equipment-category"),
+    },
+    LookupMeta {
+        kind: "clothing-article",
+        key_format: "slug",
+        create_permission: None,
+        create_category_kind: None,
     },
 ];
 

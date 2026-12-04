@@ -72,7 +72,6 @@ pub struct OkResponse {
 pub struct SessionResponse {
     pub user: SessionUser,
     pub permissions: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub impersonator: Option<Value>,
     pub step_up_permissions: Vec<String>,
     pub elevated_until: Option<String>,

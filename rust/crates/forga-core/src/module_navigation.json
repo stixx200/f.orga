@@ -1,0 +1,540 @@
+{
+  "backup": [
+    {
+      "label": {
+        "de": "Datensicherung",
+        "en": "Backup"
+      },
+      "path": "",
+      "permission": "backup.manage",
+      "icon": "backup",
+      "section": "administration"
+    },
+    {
+      "label": {
+        "de": "Datensicherung",
+        "en": "Backup"
+      },
+      "path": "settings",
+      "permission": "backup.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "clothing": [
+    {
+      "label": {
+        "de": "Kleiderkammer",
+        "en": "Clothing store"
+      },
+      "path": "items",
+      "permission": "clothing.read",
+      "icon": "shirt"
+    },
+    {
+      "label": {
+        "de": "Ausgabe",
+        "en": "Issue"
+      },
+      "path": "issue",
+      "permission": "clothing.issue",
+      "icon": "shirt"
+    },
+    {
+      "label": {
+        "de": "Wäsche",
+        "en": "Washing"
+      },
+      "path": "care",
+      "permission": "clothing.issue",
+      "icon": "wash"
+    },
+    {
+      "label": {
+        "de": "Prüfung",
+        "en": "Inspection"
+      },
+      "path": "inspections",
+      "permission": "clothing.issue",
+      "icon": "check"
+    },
+    {
+      "label": {
+        "de": "Bestand",
+        "en": "Stock"
+      },
+      "path": "stock",
+      "permission": "clothing.read",
+      "icon": "list"
+    },
+    {
+      "label": {
+        "de": "Kleiderkammer",
+        "en": "Clothing store"
+      },
+      "path": "articles",
+      "permission": "clothing.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "compensation": [
+    {
+      "label": {
+        "de": "Auszahlungsläufe",
+        "en": "Payout runs"
+      },
+      "path": "runs",
+      "permission": "compensation.runs.read",
+      "icon": "coins"
+    },
+    {
+      "label": {
+        "de": "Offene Posten",
+        "en": "Open items"
+      },
+      "path": "items",
+      "permission": "compensation.read",
+      "icon": "list"
+    },
+    {
+      "label": {
+        "de": "Funktionspauschalen",
+        "en": "Function allowances"
+      },
+      "path": "functions",
+      "permission": "compensation.runs",
+      "icon": "award"
+    },
+    {
+      "label": {
+        "de": "Entschädigungen",
+        "en": "Compensation"
+      },
+      "path": "settings",
+      "permission": "compensation.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "cost-recovery": [
+    {
+      "label": {
+        "de": "Kostenpflichtige Einsätze",
+        "en": "Chargeable incidents"
+      },
+      "path": "candidates",
+      "permission": "cost-recovery.write",
+      "icon": "receipt"
+    },
+    {
+      "label": {
+        "de": "Bescheide",
+        "en": "Notices"
+      },
+      "path": "notices",
+      "permission": "cost-recovery.read",
+      "icon": "list"
+    },
+    {
+      "label": {
+        "de": "Adressbuch",
+        "en": "Address book"
+      },
+      "path": "debtors",
+      "permission": "cost-recovery.write",
+      "icon": "users"
+    },
+    {
+      "label": {
+        "de": "Kostenersatz",
+        "en": "Cost recovery"
+      },
+      "path": "settings",
+      "permission": "cost-recovery.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "duty-officer": [
+    {
+      "label": {
+        "de": "EvD-Dienst",
+        "en": "Duty officer roster"
+      },
+      "path": "roster",
+      "permission": "duty-officer.read",
+      "icon": "calendar"
+    },
+    {
+      "label": {
+        "de": "Einsatzleiter vom Dienst",
+        "en": "Duty officer"
+      },
+      "path": "settings",
+      "permission": "duty-officer.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "equipment": [
+    {
+      "label": {
+        "de": "Geräte",
+        "en": "Equipment"
+      },
+      "path": "items",
+      "permission": "equipment.read",
+      "icon": "tool"
+    },
+    {
+      "label": {
+        "de": "Fällige Prüfungen",
+        "en": "Inspections due"
+      },
+      "path": "inspections",
+      "permission": "equipment.read",
+      "icon": "calendar"
+    },
+    {
+      "label": {
+        "de": "Sammelbuchungen",
+        "en": "Bulk booking"
+      },
+      "path": "bulk",
+      "permission": "equipment.read",
+      "icon": "check"
+    },
+    {
+      "label": {
+        "de": "Mängel",
+        "en": "Defects"
+      },
+      "path": "defects",
+      "permission": "equipment.read",
+      "icon": "alert"
+    },
+    {
+      "label": {
+        "de": "Geräte",
+        "en": "Equipment"
+      },
+      "path": "settings",
+      "permission": "equipment.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "incidents": [
+    {
+      "label": {
+        "de": "Einsätze",
+        "en": "Incidents"
+      },
+      "path": "incidents",
+      "permission": "incidents.reports.read",
+      "icon": "firetruck"
+    },
+    {
+      "label": {
+        "de": "Zur Prüfung",
+        "en": "For review"
+      },
+      "path": "review",
+      "permission": "incidents.reports.review",
+      "icon": "check"
+    },
+    {
+      "label": {
+        "de": "Offene Berichte",
+        "en": "Open reports"
+      },
+      "path": "open",
+      "permission": "incidents.reports.read",
+      "icon": "alert"
+    },
+    {
+      "label": {
+        "de": "Prüfung Entschädigung (Einsatzberichte)",
+        "en": "Compensation check (incident reports)"
+      },
+      "path": "compensation",
+      "permission": "incidents.compensation.export",
+      "icon": "coins"
+    },
+    {
+      "label": {
+        "de": "Jahresstatistik",
+        "en": "Annual statistics"
+      },
+      "path": "statistics",
+      "permission": "incidents.statistics",
+      "icon": "chart"
+    },
+    {
+      "label": {
+        "de": "Einsatzberichte",
+        "en": "Incident reports"
+      },
+      "path": "settings",
+      "permission": "incidents.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "info-terminal": [
+    {
+      "label": {
+        "de": "Infoterminals",
+        "en": "Info terminals"
+      },
+      "path": "terminals",
+      "permission": "info-terminal.read",
+      "icon": "terminal",
+      "section": "administration"
+    },
+    {
+      "label": {
+        "de": "Infoterminal",
+        "en": "Info terminal"
+      },
+      "path": "settings",
+      "permission": "info-terminal.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "masterdata": [
+    {
+      "label": {
+        "de": "Personen",
+        "en": "Persons"
+      },
+      "path": "persons",
+      "permission": "masterdata.persons.read",
+      "icon": "user"
+    },
+    {
+      "label": {
+        "de": "Organisation",
+        "en": "Organization"
+      },
+      "path": "organization",
+      "icon": "sitemap"
+    },
+    {
+      "label": {
+        "de": "Fahrzeuge",
+        "en": "Vehicles"
+      },
+      "path": "vehicles",
+      "icon": "truck"
+    },
+    {
+      "label": {
+        "de": "Lehrgangsplanung",
+        "en": "Course planning"
+      },
+      "path": "courses",
+      "permission": "masterdata.courses.plan",
+      "icon": "school"
+    },
+    {
+      "label": {
+        "de": "Führerscheinkontrollen",
+        "en": "Driving licence checks"
+      },
+      "path": "driver-licenses",
+      "permission": "masterdata.licenses.check",
+      "icon": "id"
+    },
+    {
+      "label": {
+        "de": "Kataloge",
+        "en": "Catalogs"
+      },
+      "path": "catalogs",
+      "permission": "masterdata.catalogs.manage",
+      "icon": "catalog",
+      "section": "administration"
+    },
+    {
+      "label": {
+        "de": "Feuerwehrsatzung",
+        "en": "Fire brigade statute"
+      },
+      "path": "settings",
+      "permission": "masterdata.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    },
+    {
+      "label": {
+        "de": "Führerscheinkontrolle",
+        "en": "Driving licence checks"
+      },
+      "path": "driver-licenses/settings",
+      "permission": "masterdata.settings.manage",
+      "icon": "id",
+      "section": "settings"
+    },
+    {
+      "label": {
+        "de": "Felder der Personalakte",
+        "en": "Fields of the person file"
+      },
+      "path": "settings/person-fields",
+      "permission": "masterdata.settings.manage",
+      "icon": "user",
+      "section": "settings"
+    }
+  ],
+  "mp-feuer": [
+    {
+      "label": {
+        "de": "MP-Feuer",
+        "en": "MP-Feuer"
+      },
+      "path": "overview",
+      "permission": "mp-feuer.read",
+      "icon": "transfer",
+      "section": "administration"
+    },
+    {
+      "label": {
+        "de": "MP-Feuer",
+        "en": "MP-Feuer"
+      },
+      "path": "settings",
+      "permission": "mp-feuer.read",
+      "icon": "settings",
+      "section": "settings",
+      "onboarding": false
+    }
+  ],
+  "personal": [
+    {
+      "label": {
+        "de": "Persönliche Zugänge",
+        "en": "Personal access"
+      },
+      "path": "links",
+      "permission": "personal.read",
+      "icon": "user",
+      "section": "administration"
+    }
+  ],
+  "privacy": [
+    {
+      "label": {
+        "de": "Datenschutz",
+        "en": "Data protection"
+      },
+      "path": "",
+      "permission": "privacy.manage",
+      "icon": "privacy",
+      "section": "administration"
+    },
+    {
+      "label": {
+        "de": "Datenschutz",
+        "en": "Data protection"
+      },
+      "path": "settings",
+      "permission": "privacy.manage",
+      "icon": "settings",
+      "section": "settings",
+      "onboarding": false
+    }
+  ],
+  "promotions": [
+    {
+      "label": {
+        "de": "Beförderungslisten",
+        "en": "Promotion lists"
+      },
+      "path": "lists",
+      "permission": "promotions.read",
+      "icon": "award"
+    },
+    {
+      "label": {
+        "de": "Ausschlüsse",
+        "en": "Exclusions"
+      },
+      "path": "exclusions",
+      "permission": "promotions.exclude",
+      "icon": "alert"
+    },
+    {
+      "label": {
+        "de": "Beförderungen",
+        "en": "Promotions"
+      },
+      "path": "rules",
+      "permission": "promotions.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "respiratory-protection": [
+    {
+      "label": {
+        "de": "Tauglichkeit",
+        "en": "Fitness"
+      },
+      "path": "overview",
+      "permission": "respiratory-protection.read",
+      "icon": "shield"
+    },
+    {
+      "label": {
+        "de": "Schnellerfassung",
+        "en": "Quick entry"
+      },
+      "path": "quick-entry",
+      "permission": "respiratory-protection.evidence",
+      "icon": "list"
+    },
+    {
+      "label": {
+        "de": "Atemschutz",
+        "en": "Respiratory protection"
+      },
+      "path": "settings",
+      "permission": "respiratory-protection.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ],
+  "training": [
+    {
+      "label": {
+        "de": "Dienste",
+        "en": "Sessions"
+      },
+      "path": "sessions",
+      "permission": "training.read",
+      "icon": "calendar"
+    },
+    {
+      "label": {
+        "de": "Dienstbeteiligung",
+        "en": "Participation"
+      },
+      "path": "participation",
+      "permission": "training.read",
+      "icon": "chart"
+    },
+    {
+      "label": {
+        "de": "Dienste",
+        "en": "Services"
+      },
+      "path": "settings",
+      "permission": "training.settings.manage",
+      "icon": "settings",
+      "section": "settings"
+    }
+  ]
+}

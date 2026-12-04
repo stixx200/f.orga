@@ -31,7 +31,7 @@ fn euro(amount: f64) -> (String, String) {
         .collect::<Vec<_>>()
         .join(".");
     (
-        format!("{sign}{whole_de},{frac:02} €"),
+        format!("{sign}{whole_de},{frac:02}\u{a0}€"),
         format!("{sign}{}.{:02} €", whole, frac),
     )
 }

@@ -365,6 +365,62 @@ fn can(user: &AuthedUser, permission: &str) -> bool {
     user.permissions.contains_key(permission)
 }
 
+/// List IDs in the order of the Nest `ListRegistry` (module load order).
+const NEST_LIST_ORDER: &[&str] = &[
+    "masterdata.members",
+    "masterdata.signatures",
+    "masterdata.phones",
+    "masterdata.complete",
+    "masterdata.birthdays",
+    "masterdata.jubilees",
+    "masterdata.qualification-matrix",
+    "masterdata.breathing-apparatus",
+    "masterdata.probation",
+    "masterdata.age-limits",
+    "masterdata.strength",
+    "masterdata.vehicles",
+    "masterdata.course-nominations",
+    "masterdata.course-year",
+    "masterdata.driver-licenses",
+    "masterdata.driver-license-checks",
+    "incidents.open-reports",
+    "incidents.incidents",
+    "incidents.per-department",
+    "incidents.hours-per-person",
+    "training.schedule",
+    "training.service-book",
+    "training.participation",
+    "training.participants",
+    "training.signatures",
+    "training.instructor-hours",
+    "respiratory-protection.fitness",
+    "respiratory-protection.examinations-due",
+    "respiratory-protection.record",
+    "respiratory-protection.minutes",
+    "respiratory-protection.track-planning",
+    "respiratory-protection.missing-this-year",
+    "compensation.statement",
+    "compensation.year-totals",
+    "equipment.due",
+    "equipment.inventory",
+    "equipment.counts",
+    "equipment.loading",
+    "equipment.inspections",
+    "equipment.inspection-report",
+    "equipment.inspection-sheet",
+    "equipment.defects",
+    "equipment.retired",
+    "equipment.stock",
+    "clothing.issued",
+    "clothing.due",
+    "cost-recovery.without-notice",
+    "cost-recovery.open",
+    "cost-recovery.year",
+    "cost-recovery.fire-alarms",
+    "promotions.candidates",
+    "promotions.list",
+];
+
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
         .route("/api/core/lists", get(available))
@@ -459,18 +515,14 @@ async fn available(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
                 "personalData": e.meta.personal_data_kind,
                 "purposes": purposes_for(&e.meta, &user),
                 "purposeRequired": e.meta.purpose_required(),
-                // Extra (not Nest ListInfo): kept for callers that still read formats/permission.
-                "permission": e.meta.permission,
-                "formats": e.meta.formats,
             })
         })
         .collect();
-    // Stable order by id.
+    // Order of the Nest registry: module load order, then the order of the module's definitions.
     items.sort_by(|a, b| {
-        a.get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .cmp(b.get("id").and_then(Value::as_str).unwrap_or(""))
+        let id = |v: &Value| v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let rank = |id: &str| NEST_LIST_ORDER.iter().position(|x| *x == id).unwrap_or(usize::MAX);
+        rank(&id(a)).cmp(&rank(&id(b))).then_with(|| id(a).cmp(&id(b)))
     });
     // When no module registered yet, expose catalog names so the UI still sees Nest list ids (data/export 404).
     if items.is_empty() {

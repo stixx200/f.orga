@@ -343,9 +343,20 @@ async fn code_modules(
         .filter(|s| can_anything_in(&user, &s.module))
         .map(|s| s.module.clone())
         .collect();
-    modules.sort();
+    modules.sort_by_key(|m| (nest_order(m, CODE_MODULE_ORDER), m.clone()));
     modules.dedup();
     Ok(Json(json!(modules)))
+}
+
+/// Registration order of the Nest registries (module load order): the shell shows the lists in this order.
+const EXPORT_MODULE_ORDER: &[&str] = &[
+    "core", "masterdata", "incidents", "training", "respiratory-protection", "compensation", "equipment", "clothing",
+    "duty-officer", "cost-recovery", "promotions", "mp-feuer", "privacy",
+];
+const CODE_MODULE_ORDER: &[&str] = &["equipment", "clothing"];
+
+fn nest_order(module: &str, order: &[&str]) -> usize {
+    order.iter().position(|m| *m == module).unwrap_or(order.len())
 }
 
 async fn export_modules(
@@ -361,7 +372,7 @@ async fn export_modules(
         .keys()
         .cloned()
         .collect();
-    keys.sort();
+    keys.sort_by_key(|m| (nest_order(m, EXPORT_MODULE_ORDER), m.clone()));
     Ok(Json(json!(keys)))
 }
 

@@ -41,7 +41,7 @@ pub fn as_json() -> Value {
                 json!({
                     "key": t.key,
                     "name": t.name,
-                    "description": t.description.clone().unwrap_or_else(|| json!({"de":"","en":""})),
+                    "description": t.description.clone().unwrap_or(Value::Null),
                     "permissions": t.permissions,
                     "permissionsAllDepartments": t.permissions_all_departments,
                 })
