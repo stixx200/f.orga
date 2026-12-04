@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import { MikroORM } from '@mikro-orm/core';
 import request from 'supertest';
 import { EntityManager } from '@mikro-orm/core';
-import { hashSecret, Session } from '@forga/core-api';
+import { hashSecret, Session, SettingsService } from '@forga/core-api';
 import { resetTestDatabase, TEST_DATABASE_URL } from './test-database';
 
 /** Header that marks requests from the UI (CSRF protection). */
@@ -52,6 +52,8 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
   configureHttp(app, options.plugins?.states ?? []);
   if (start.keepDatabase) await app.get(MikroORM).migrator.up();
   await app.init();
+  // The second factor is off by default; the tests of step-up and of sensitive data run with it switched on.
+  if (!start.keepDatabase) await app.get(SettingsService).set('security', { mfaEnabled: true });
   const http = request(app.getHttpServer());
   return {
     app,

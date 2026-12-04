@@ -52,25 +52,57 @@ async function zxingFromImage(file: File): Promise<string | null> {
   }
 }
 
-/** Feedback when a code was read: a short vibration (where supported) and a beep. */
+let audioContext: AudioContext | undefined;
+/** One shared audio context: a new one per beep stays silent in browsers that start audio only after a gesture. */
+function audio(): AudioContext | undefined {
+  if (audioContext) return audioContext;
+  const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Context) return undefined;
+  audioContext = new Context();
+  return audioContext;
+}
+
+// The first tap, click or key press wakes the audio context, so a beep after an asynchronous lookup (a code that was
+// not found) is audible, also on iOS.
+if (typeof window !== 'undefined') {
+  for (const type of ['pointerdown', 'keydown', 'touchend']) {
+    window.addEventListener(type, () => void audio()?.resume().catch(() => undefined), { passive: true });
+  }
+}
+
+function tone(context: AudioContext, frequency: number, at: number, duration: number, wave: OscillatorType, level: number): void {
+  const oscillator = context.createOscillator();
+  const volume = context.createGain();
+  oscillator.type = wave;
+  oscillator.frequency.value = frequency;
+  volume.gain.setValueAtTime(level, at);
+  volume.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+  oscillator.connect(volume).connect(context.destination);
+  oscillator.start(at);
+  oscillator.stop(at + duration + 0.02);
+}
+
+/**
+ * Feedback when a code was read: a short vibration (where supported) and a beep. A code that was not found sounds
+ * different and clearly: two falling low tones, long enough to notice in a noisy engine house.
+ */
 export function signalScan(ok = true): void {
   try {
-    navigator.vibrate?.(ok ? 80 : [60, 60, 60]);
+    navigator.vibrate?.(ok ? 80 : [200, 100, 200]);
   } catch {
     // Vibration is optional.
   }
   try {
-    const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Context) return;
-    const audio = new Context();
-    const tone = audio.createOscillator();
-    const volume = audio.createGain();
-    tone.frequency.value = ok ? 1200 : 400;
-    volume.gain.value = 0.08;
-    tone.connect(volume).connect(audio.destination);
-    tone.start();
-    tone.stop(audio.currentTime + (ok ? 0.08 : 0.2));
-    tone.addEventListener('ended', () => void audio.close(), { once: true });
+    const context = audio();
+    if (!context) return;
+    void context.resume().catch(() => undefined);
+    const now = context.currentTime;
+    if (ok) {
+      tone(context, 1200, now, 0.1, 'sine', 0.2);
+    } else {
+      tone(context, 330, now, 0.22, 'square', 0.25);
+      tone(context, 220, now + 0.26, 0.3, 'square', 0.25);
+    }
   } catch {
     // Sound is optional.
   }

@@ -377,7 +377,7 @@ describe('logins as a user (L15)', () => {
   });
 
   it('sends no e-mail when switched off and still needs a reason', async () => {
-    await put('/core/settings/security', { mailHealthWithoutNames: true, mailAllWithoutNames: false, notifyImpersonation: false }).expect(200);
+    await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: false, notifyImpersonation: false }).expect(200);
     const mail = test.app.get(MailService);
     const before = mail.sent.length;
     const impersonated = await impersonate(memberUserId);

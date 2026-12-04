@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import type { Care, Inspection, IssueRecord } from '@forga/clothing-contracts';
 import { can, formatDate, localDate, send, useSession, useTranslation } from '@forga/web-sdk';
-import { ConfirmDialog, DataTable, EmptyState, Notice, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { ConfirmDialog, DataTable, EmptyState, Notice, EntityPhoto, imageSearchText, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { ISSUE, keys, MANAGE, useArticleName, useArticles, useItem, usePersonName, usePersons } from '../api';
 import { BlockBadges, CancelButton, Cancelled, Due, inspectionOverdue, ItemStatusBadge, useMayCancel } from '../parts';
 import { ItemDialog } from './ItemDialog';
@@ -103,6 +103,15 @@ export function ItemPage() {
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
         <Panel title={t('items.details')}>
           <Stack gap={6}>
+            <EntityPhoto
+              type="clothing.item"
+              id={item.id}
+              editable={mayManage}
+              size={160}
+              label={articleName(item.articleKey)}
+              searchQuery={imageSearchText(articleName(item.articleKey), item.manufacturer)}
+              fallback={article ? { type: 'clothing.article', id: article.id } : undefined}
+            />
             <Row label={t('items.status')}><Group gap={4}><ItemStatusBadge status={item.status} /><BlockBadges item={item} /></Group></Row>
             <Row label={t('items.holder')}>
               {item.holderId && (

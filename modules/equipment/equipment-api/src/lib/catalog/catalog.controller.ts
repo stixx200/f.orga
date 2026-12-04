@@ -1,9 +1,8 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Put } from '@nestjs/common';
 import { EntityManager } from '@mikro-orm/core';
 import type { z } from 'zod';
 import { Attachments, RequirePermissions, ZodPipe } from '@forga/core-api';
-import { type Category, CategoryInput, DGUV_CATEGORIES, DGUV_INSPECTIONS, DGUV_TYPES, type EquipmentType, EquipmentTypeInput, type InspectionCatalogEntry, InspectionType, TemplateOptions, vehicleTemplateType } from '@forga/equipment-contracts';
-import { ORGANIZATION, type Organization } from '@forga/masterdata-contracts';
+import { type Category, CategoryInput, DGUV_CATEGORIES, DGUV_INSPECTIONS, DGUV_TYPES, type EquipmentType, EquipmentTypeInput, type InspectionCatalogEntry, InspectionType, TemplateOptions } from '@forga/equipment-contracts';
 import { CategoryEntity, EquipmentItemEntity, EquipmentTypeEntity, InspectionTypeEntity } from '../equipment.entities.js';
 
 type Parsed<T extends z.ZodType> = z.infer<T>;
@@ -21,12 +20,11 @@ const toType = (t: EquipmentTypeEntity, inspections: Map<string, InspectionType>
 });
 const toCatalogType = (t: InspectionTypeEntity): InspectionType => ({ key: t.key, name: t.name, intervalMonths: t.intervalMonths ?? null, trigger: t.trigger, inspector: t.inspector, checklist: t.checklist, form: t.form });
 
-/** Categories, inspection types of the shared catalog, equipment types (with their inspection keys); DGUV 305-002 template; vehicles from the master data. */
+/** Categories, inspection types of the shared catalog, equipment types (with their inspection keys) and the DGUV 305-002 template. */
 @Controller('equipment')
 export class CatalogController {
   constructor(
     private readonly em: EntityManager,
-    @Inject(ORGANIZATION) private readonly organization: Organization,
     private readonly attachments: Attachments,
   ) {}
 
@@ -210,37 +208,5 @@ export class CatalogController {
     for (const t of newTypes) em.create(EquipmentTypeEntity, t);
     await em.flush();
     return { categories: newCategories.length, inspections: newInspections.length, types: newTypes.length };
-  }
-
-  /**
-   * Creates an item for every vehicle of the master data that has none, so its inspections are tracked, with the
-   * template type of its weight class (`vehicleTemplateType`; a missing class falls back to `fire-vehicle`). The items
-   * have no dates yet: their periodic inspections are "not recorded yet" until the last inspections are entered.
-   */
-  @Post('vehicles/sync')
-  @HttpCode(200)
-  @RequirePermissions(SETTINGS)
-  async syncVehicles(): Promise<{ created: number }> {
-    const em = this.em.fork();
-    const types = new Map((await em.find(EquipmentTypeEntity, { key: { $in: ['fire-vehicle', 'fire-vehicle-medium', 'fire-vehicle-light'] } })).map((t) => [t.key, t]));
-    const heavy = types.get('fire-vehicle');
-    if (!heavy) throw new BadRequestException({ code: 'equipment.vehicleTypeMissing' });
-    const existing = new Set((await em.find(EquipmentItemEntity, { forVehicleId: { $ne: null } })).map((i) => i.forVehicleId));
-    const vehicles = (await this.organization.vehicles()).filter((v) => !existing.has(v.id));
-    for (const v of vehicles) {
-      const type = types.get(vehicleTemplateType(v.vehicleType)) ?? heavy;
-      em.create(EquipmentItemEntity, {
-        inventoryNumber: `FZ-${v.radioCallSign || v.designation}`.replaceAll(' ', '-'),
-        name: [v.designation, v.radioCallSign].filter(Boolean).join(' · '),
-        typeKey: type.key,
-        categoryKey: type.categoryKey,
-        departmentId: v.departmentId,
-        stationId: v.stationId ?? null,
-        forVehicleId: v.id,
-        status: 'ready',
-      });
-    }
-    await em.flush();
-    return { created: vehicles.length };
   }
 }

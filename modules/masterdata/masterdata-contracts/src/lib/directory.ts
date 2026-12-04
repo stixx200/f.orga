@@ -220,7 +220,33 @@ export const MASTERDATA_EVENTS = {
   coursePassed: 'masterdata.course.passed',
   /** A passed course attendance was deleted, e.g. entered by mistake. */
   courseRevoked: 'masterdata.course.revoked',
+  /** A vehicle was created, changed (also retired or reactivated) or deleted; modules that mirror vehicles follow it. */
+  vehicleChanged: 'masterdata.vehicle.changed',
 } as const;
+
+export interface VehicleChangedEvent {
+  vehicleId: string;
+  change: 'created' | 'updated' | 'deleted';
+}
+
+/**
+ * Extension points of the vehicle page (`/masterdata/vehicles/:id`): other modules contribute a tab each. The component
+ * gets the props `VehicleTabProps`. Equipment contributes inspections, defects and documents of the vehicle.
+ */
+export const VEHICLE_TAB_POINTS = {
+  inspections: 'masterdata.vehicle.tab.inspections',
+  defects: 'masterdata.vehicle.tab.defects',
+  documents: 'masterdata.vehicle.tab.documents',
+  /** Sections in the history tab (e.g. the history of the equipment file). */
+  history: 'masterdata.vehicle.history',
+} as const;
+
+export type VehicleTabProps = {
+  vehicleId: string;
+  departmentId: string;
+  /** The vehicle is retired: tabs show their data read-only. */
+  retired: boolean;
+};
 
 export interface PersonLeftEvent {
   personId: string;

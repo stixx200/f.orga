@@ -2,33 +2,19 @@ import { Button, Checkbox, Chip, Group, Select, SimpleGrid, Stack, Switch, Text,
 import { DateInput } from '@mantine/dates';
 import { notifications } from '@mantine/notifications';
 import { IconSearch } from '@tabler/icons-react';
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { BulkInspectionResult, Category, InspectionResult, InspectionType, Item } from '@forga/equipment-contracts';
+import type { BulkInspectionResult, InspectionResult, InspectionType, Item } from '@forga/equipment-contracts';
 import { vehicleLabel } from '@forga/masterdata-contracts';
-import { formatDate, localDate, send, upload, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { ActionBar, DataTable, HeaderCheckbox, matchesSearch, PageHeader, Panel, useAction } from '@forga/web-ui';
+import { formatDate, localDate, send, upload, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
+import { ActionBar, DataTable, HeaderCheckbox, matchesSearch, PageHeader, Panel, ResetFilters, signalScan, useAction } from '@forga/web-ui';
 import { keys, useCategories, useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePersons, usePlace, useRecentCategories, useStations, useVehicles } from '../api';
+import { stillOffered, withSubcategories } from '../facets';
 import { DueDate, InspectionResultField, LocationField, ProtocolInput, ScanField } from '../parts';
 import { matchesCode, scannedCode } from './ScanDialog';
 
 const label = (item: Item) => `${item.inventoryNumber} · ${item.name}`;
 const placeKey = (item: Pick<Item, 'vehicleId' | 'stationId'>) => (item.vehicleId ? `v:${item.vehicleId}` : item.stationId ? `s:${item.stationId}` : 'none');
-
-/** The category with all its subcategories. */
-function withSubcategories(categories: Category[], key: string): Set<string> {
-  const found = new Set([key]);
-  for (let grown = true; grown; ) {
-    grown = false;
-    for (const c of categories) {
-      if (c.parentKey && found.has(c.parentKey) && !found.has(c.key)) {
-        found.add(c.key);
-        grown = true;
-      }
-    }
-  }
-  return found;
-}
 
 /**
  * Bulk booking: choose the kind of equipment, tick or scan any of its items, then optionally record one
@@ -49,14 +35,19 @@ export function BulkPage() {
   const { data: stations = [] } = useStations();
   const { data: vehicles = [] } = useVehicles();
   const { data: persons = [] } = usePersons();
-  const [categoryKey, setCategoryKey] = useState<string | null>(null);
-  const { data: items = [], isLoading } = useItems({}, Boolean(categoryKey));
-  const [query, setQuery] = useState('');
-  const [dueOnly, setDueOnly] = useState(false);
-  const [departmentId, setDepartmentId] = useState<string | null>(null);
-  const [location, setLocation] = useState<string | null>(null);
+  // Category, filters and the chosen inspection stay when the user opens an item and comes back. The selection does not: a
+  // booking applies to what was ticked just now.
+  const [stored, setStored, resetStored, storedChanged] = useStoredFilters('equipment.bulk', { categoryKey: null as string | null, query: '', dueOnly: false, departmentId: null as string | null, location: null as string | null, kind: null as string | null });
+  const { categoryKey, query, dueOnly, departmentId, location, kind } = stored;
   const [selected, setSelected] = useState<string[]>([]);
-  const [kind, setKind] = useState<string | null>(null);
+  const deferredQuery = useDeferredValue(query);
+  const setCategoryKey = (value: string | null) => setStored({ categoryKey: value });
+  const setQuery = (value: string) => setStored({ query: value });
+  const setDueOnly = (value: boolean) => setStored({ dueOnly: value });
+  const setDepartmentId = (value: string | null) => setStored({ departmentId: value });
+  const setLocation = (value: string | null) => setStored({ location: value });
+  const setKind = (value: string | null) => setStored({ kind: value });
+  const { data: items = [], isLoading } = useItems({}, Boolean(categoryKey));
   const [date, setDate] = useState<string | null>(() => localDate());
   const [result, setResult] = useState<InspectionResult>('passed');
   const [company, setCompany] = useState('');
@@ -77,26 +68,37 @@ export function BulkPage() {
     const kinds = withSubcategories(categories, categoryKey);
     return items.filter((i) => kinds.has(i.categoryKey) && (access.canInspect(i) || access.canTrigger(i) || access.canWrite(i))).toSorted((a, b) => String(a.nextDue ?? '9').localeCompare(String(b.nextDue ?? '9')) || a.inventoryNumber.localeCompare(b.inventoryNumber));
   }, [items, categories, categoryKey, access]);
-  const due = (item: Item) => Boolean(item.nextDue && item.nextDue <= soon);
-  const locations = [...new Map(candidates.map((i) => [placeKey(i), place(i) || t('bulk.noPlace')])).entries()].toSorted((a, b) => a[1].localeCompare(b[1], i18n.language));
+  // With a chosen inspection only that inspection's own due date counts.
+  const due = (item: Item) => {
+    const next = kind ? (item.dues.find((d) => d.key === kind)?.dueOn ?? null) : item.nextDue;
+    return Boolean(next && next <= soon);
+  };
+  // Department and place offer only what the other one leaves (the chosen value stays).
+  const departmentIds = stillOffered(candidates, (i) => !location || placeKey(i) === location, (i) => i.departmentId, departmentId);
+  const locations = [...new Map(candidates.filter((i) => !departmentId || i.departmentId === departmentId || placeKey(i) === location).map((i) => [placeKey(i), place(i) || t('bulk.noPlace')])).entries()].toSorted((a, b) => a[1].localeCompare(b[1], i18n.language));
   // Selected rows stay visible even when the filter would hide them.
-  const rows = candidates.filter(
+  const filtered = candidates.filter(
     (i) =>
       selected.includes(i.id) ||
       ((!dueOnly || due(i)) &&
         (!departmentId || i.departmentId === departmentId) &&
         (!location || placeKey(i) === location) &&
-        matchesSearch([i.inventoryNumber, i.name, i.barcode, i.serialNumber, place(i)], query.trim().toLowerCase())),
+        matchesSearch([i.inventoryNumber, i.name, i.barcode, i.serialNumber, place(i)], deferredQuery.trim().toLowerCase())),
   );
-  const chosen = candidates.filter((i) => selected.includes(i.id));
-  // Only inspection types every selected item has.
-  const shared: InspectionType[] = chosen.length
-    ? chosen[0].inspections.filter((x) => chosen.every((i) => i.inspections.some((y) => y.key === x.key)))
-    : [...new Map(candidates.flatMap((i) => i.inspections).map((x) => [x.key, x])).values()];
-  const kinds = shared
-    .filter((k) => access.recordsAnything || k.trigger !== 'periodic')
-    .toSorted((a, b) => localized(a.name).localeCompare(localized(b.name)));
+  // Every inspection type of the kind of equipment; items of other types stay out once an inspection is chosen.
+  const allKinds: InspectionType[] = [...new Map(candidates.flatMap((i) => i.inspections).map((x) => [x.key, x])).values()];
+  const kinds = allKinds.filter((k) => access.recordsAnything || k.trigger !== 'periodic').toSorted((a, b) => localized(a.name).localeCompare(localized(b.name)));
   const kindType = kinds.find((k) => k.key === kind);
+  const hasKind = (item: Item) => !kindType || item.inspections.some((x) => x.key === kindType.key);
+  const rows = filtered.filter(hasKind);
+  // Items per inspection type, for the choice list.
+  const countOf = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of candidates) for (const x of item.inspections) counts.set(x.key, (counts.get(x.key) ?? 0) + 1);
+    return counts;
+  }, [candidates]);
+  const hiddenByKind = filtered.length - rows.length;
+  const chosen = candidates.filter((i) => selected.includes(i.id) && hasKind(i));
   const afterTrigger = Boolean(kindType && kindType.trigger !== 'periodic');
   const dueMode = afterTrigger && (setDue || !access.recordsAnything);
   // A fillable form is recorded on the item; bulk booking only confirms an approval form.
@@ -112,7 +114,7 @@ export function BulkPage() {
   const save = useAction(
     async () => {
       const recorded = await send<BulkInspectionResult>('POST', 'equipment/inspections/bulk', {
-        itemIds: selected,
+        itemIds: chosen.map((i) => i.id),
         categoryKey,
         inspection: kind && !dueMode ? { inspectionKey: kind, date, result, inspectorCompany: company, inspectorPersonId: inspector, approved } : undefined,
         triggerKey: kind && dueMode ? kind : undefined,
@@ -150,10 +152,17 @@ export function BulkPage() {
     const item = candidates.find((i) => matchesCode(i, code));
     if (!item) {
       const other = items.find((i) => matchesCode(i, code));
+      signalScan(false);
       notifications.show({ color: 'orange', message: other ? t('bulk.otherKind', { item: label(other) }) : t('bulk.unknown', { code: code.code ?? text }) });
       return;
     }
-    if (dueMode && kind && item.inspections.some((x) => x.key === kind)) await send('POST', `equipment/items/${item.id}/trigger`, { inspectionKey: kind });
+    if (!hasKind(item)) {
+      signalScan(false);
+      notifications.show({ color: 'orange', message: t('bulk.lacksKind', { item: label(item), kind: localized(kindType!.name) }) });
+      return;
+    }
+    signalScan(true);
+    if (dueMode && kind) await send('POST', `equipment/items/${item.id}/trigger`, { inspectionKey: kind });
     setSelected((s) => (s.includes(item.id) ? s : [...s, item.id]));
   };
 
@@ -182,11 +191,17 @@ export function BulkPage() {
             <Group align="end">
               <Select
                 label={t('inspection.type')}
-                description={chosen.length ? t('bulk.sharedTypes') : undefined}
-                data={kinds.map((k) => ({ value: k.key, label: localized(k.name) }))}
-                value={kinds.some((k) => k.key === kind) ? kind : null}
+                description={kindType && hiddenByKind > 0 ? t('bulk.onlyWithKind') : undefined}
+                data={kinds.map((k) => ({ value: k.key, label: `${localized(k.name)} (${countOf.get(k.key) ?? 0})` }))}
+                value={kindType ? kindType.key : null}
                 onChange={(v) => {
                   setKind(v);
+                  // Selected items without the chosen inspection leave the selection.
+                  if (v) {
+                    const keep = selected.filter((id) => candidates.find((i) => i.id === id)?.inspections.some((x) => x.key === v));
+                    if (keep.length < selected.length) notifications.show({ color: 'orange', message: t('bulk.deselected', { count: selected.length - keep.length }) });
+                    setSelected(keep);
+                  }
                   setSetDue(false);
                   setApproved(false);
                 }}
@@ -275,9 +290,10 @@ export function BulkPage() {
         <Stack gap="xs">
           <Group align="end">
             <TextInput type="search" label={t('items.search')} leftSection={<IconSearch size={16} />} value={query} onChange={(e) => setQuery(e.currentTarget.value)} w={220} />
-            <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
+            <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.filter((d) => departmentIds.has(d.id)).map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
             <Select label={t('fields.place')} placeholder={t('items.all')} data={locations.map(([value, name]) => ({ value, label: name }))} value={location} onChange={setLocation} clearable searchable />
             <Switch label={t('bulk.dueOnly')} checked={dueOnly} onChange={(e) => setDueOnly(e.currentTarget.checked)} mb={8} />
+            <ResetFilters changed={storedChanged} onReset={() => { resetStored(); setSelected([]); }} />
           </Group>
           <ScanField onCode={(code) => void scan(code)} />
           <Text size="sm" fw={700}>{t('bulk.selected', { count: selected.length })}</Text>
@@ -285,6 +301,7 @@ export function BulkPage() {
       )}
       <DataTable<Item>
         exportable={false}
+        countNote={kindType && hiddenByKind > 0 ? t('bulk.hiddenByKind', { count: hiddenByKind, kind: localized(kindType.name) }) : undefined}
         rows={rows}
         rowKey={(i) => i.id}
         onRowClick={(i) => toggle(i.id, !selected.includes(i.id))}

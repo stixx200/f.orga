@@ -5,8 +5,8 @@ import type { ListColumn } from '@forga/core-contracts';
 import { type AuthenticatedUser, berlinDate, type ListDefinition, SettingsService, wordsWhere } from '@forga/core-api';
 import { EquipmentSettings, type Item, type RecordedForm } from '@forga/equipment-contracts';
 import { ORGANIZATION, type Organization, PERSON_DIRECTORY, type PersonDirectory } from '@forga/masterdata-contracts';
-import { CategoryEntity, InspectionEntity } from '../equipment.entities.js';
-import { defectText, ItemsService, WRITE, RESULT_NAMES as RESULT } from '../items/items.service.js';
+import { CategoryEntity, EquipmentItemEntity, InspectionEntity } from '../equipment.entities.js';
+import { defectText, ItemsService, READ, WRITE, RESULT_NAMES as RESULT } from '../items/items.service.js';
 
 const col = (key: string, de: string, en: string, width?: number, align?: ListColumn['align']): ListColumn => ({ key, label: { de, en }, ...(width ? { width } : {}), ...(align ? { align } : {}) });
 const department = { key: 'departmentId', label: { de: 'Abteilung', en: 'Department' }, type: 'department' as const };
@@ -29,6 +29,7 @@ function formText(form: RecordedForm | null, language: 'de' | 'en'): string {
 const Filter = z.object({ departmentId: z.uuid().optional(), categoryKey: z.string().optional(), until: z.iso.date().optional(), from: z.iso.date().optional(), to: z.iso.date().optional(), vehicleId: z.uuid().optional() });
 type Filter = z.infer<typeof Filter>;
 const STATUS = { ready: { de: 'einsatzbereit', en: 'ready' }, 'in-inspection': { de: 'in Prüfung', en: 'in inspection' }, defective: { de: 'defekt', en: 'defective' }, 'in-repair': { de: 'in Reparatur', en: 'in repair' }, retired: { de: 'ausgesondert', en: 'retired' } } as const;
+const SheetParams = z.object({ itemId: z.uuid(), inspectionKey: z.string().min(1) });
 const ReportParams = z.object({ inspectionId: z.uuid().optional(), date: z.iso.date().optional(), departmentId: z.uuid().optional() });
 const BLOCKED = { de: 'gesperrt (Prüfung überfällig)', en: 'blocked (inspection overdue)' } as const;
 
@@ -44,7 +45,7 @@ export class EquipmentLists {
   ) {}
 
   definitions(): ListDefinition<never>[] {
-    return [this.due(), this.inventory(), this.loading(), this.history(), this.report(), this.defects(), this.retired(), this.stock()] as ListDefinition<never>[];
+    return [this.due(), this.inventory(), this.loading(), this.history(), this.report(), this.sheet(), this.defects(), this.retired(), this.stock()] as ListDefinition<never>[];
   }
 
   private async places(): Promise<(i: Item) => string> {
@@ -223,6 +224,59 @@ export class EquipmentLists {
             next: r.nextDueOn ?? null,
           })),
         };
+      },
+    };
+  }
+
+  /**
+   * The procedure of one inspection of one item as a printable sheet to take along and fill in by hand: the check
+   * points of the inspection type with boxes for "OK" / "not OK", lines for measurements, the result and the next due
+   * date, and the signature. Recording the inspection in f.orga stays the same step afterwards.
+   */
+  private sheet(): ListDefinition<z.infer<typeof SheetParams>> {
+    return {
+      id: 'equipment.inspection-sheet',
+      name: { de: 'Prüfablauf zum Ausfüllen', en: 'Inspection procedure to fill in' },
+      description: { de: 'Leerer Prüfablauf mit den Prüfpunkten einer Prüfart für ein Gerät, zum Ausdrucken und Ausfüllen', en: 'Blank procedure with the check points of an inspection type for one item, to print and fill in' },
+      permission: READ,
+      parameters: [
+        {
+          key: 'itemId',
+          label: { de: 'Gerät', en: 'Item' },
+          type: 'choice',
+          choices: async (user, query) => {
+            const visible = this.items.visible(user);
+            if (!visible) return [];
+            const words = wordsWhere(query, ['inventoryNumber', 'name']);
+            const found = await this.em.fork().find(EquipmentItemEntity, { $and: [visible, ...(words ? [words] : [])] }, { orderBy: { inventoryNumber: 'asc' }, limit: 50 });
+            return found.map((i) => ({ value: i.id, label: `${i.inventoryNumber} ${i.name}` }));
+          },
+        },
+        { key: 'inspectionKey', label: { de: 'Prüfart (Schlüssel)', en: 'Inspection type (key)' }, type: 'text' },
+      ],
+      schema: SheetParams,
+      orientation: 'portrait',
+      signatureColumn: true,
+      columns: [col('point', 'Prüfpunkt', 'Check point', 4), col('ok', 'i. O.', 'OK', 0.7, 'center'), col('notOk', 'n. i. O.', 'not OK', 0.7, 'center'), col('note', 'Bemerkung', 'Remark', 3)],
+      rows: async (user: AuthenticatedUser, params, language) => {
+        const visible = this.items.visible(user);
+        if (!visible) return { rows: [] };
+        const entity = await this.em.fork().findOne(EquipmentItemEntity, { $and: [{ id: params.itemId }, visible] });
+        if (!entity) return { rows: [] };
+        const [item] = await this.items.toDtos([entity]);
+        const type = item.inspections.find((t) => t.key === params.inspectionKey);
+        if (!type) return { rows: [] };
+        const de = language === 'de';
+        const box = '[   ]';
+        const due = item.dues.find((d) => d.key === type.key);
+        const subtitle = [`${item.inventoryNumber} ${item.name}`, type.name[language] || type.name.de, due?.dueOn ? `${de ? 'fällig' : 'due'} ${due.dueOn}` : ''].filter(Boolean).join(' · ');
+        const points = type.checklist.map((point) => ({ point, ok: box, notOk: box, note: '' }));
+        const extra = [
+          { point: de ? 'Messwerte' : 'Measurements', ok: '', notOk: '', note: '' },
+          { point: de ? 'Gesamtergebnis: bestanden / mit Mängeln / nicht bestanden' : 'Overall result: passed / with defects / failed', ok: '', notOk: '', note: '' },
+          { point: de ? 'Datum der Prüfung / nächste Prüfung fällig am' : 'Date of inspection / next inspection due', ok: '', notOk: '', note: '' },
+        ];
+        return { subtitle, rows: [...points, ...extra] };
       },
     };
   }

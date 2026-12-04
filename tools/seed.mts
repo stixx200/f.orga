@@ -456,6 +456,9 @@ async function login(): Promise<void> {
   }
   await call('POST', 'core/login', ADMIN);
   await stepUp();
+  // Demo and test systems run with the second factor switched on (it is off by default), so the e2e tests exercise it.
+  const security = (await call<Record<string, unknown> | null>('GET', 'core/settings/security')) ?? {};
+  if (security['mfaEnabled'] !== true) await call('PUT', 'core/settings/security', { ...security, mfaEnabled: true });
 }
 
 async function settings(): Promise<void> {

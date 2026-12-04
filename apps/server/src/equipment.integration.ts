@@ -57,12 +57,13 @@ describe('equipment', () => {
     expect(scba.inspections.map((i) => [i.key, i.intervalMonths])).toEqual([['scba-check', 6], ['scba-overhaul', 72], ['scba-after-use', null]]);
     // The template creates catalog entries once per key; the types reference them.
     const catalog = (await get('/equipment/inspection-types').expect(200)).body as { key: string; inUse: number }[];
-    expect(catalog.filter((x) => x.key === 'annual')).toHaveLength(1);
+    expect(catalog.filter((x) => x.key === 'rescue-annual')).toHaveLength(1);
     expect(catalog.map((x) => x.key)).toEqual(expect.arrayContaining(['scba-check', 'hose-washing', 'rescue-load']));
-    expect(((await get('/equipment/types').expect(200)).body as { key: string; inspectionKeys: string[] }[]).find((t) => t.key === 'hydraulic-rescue')).toMatchObject({ inspectionKeys: ['annual', 'rescue-load'] });
-    // Suction hose, hydraulic rescue tool, lifting bag, chainsaw and portable pump.
-    expect(catalog.find((x) => x.key === 'annual')?.inUse).toBe(5);
-    expect(((await get('/equipment/categories')).body as { key: string }[]).some((c) => c.key === 'vehicles')).toBe(false);
+    expect(((await get('/equipment/types').expect(200)).body as { key: string; inspectionKeys: string[] }[]).find((t) => t.key === 'hydraulic-rescue')).toMatchObject({ inspectionKeys: ['rescue-annual', 'rescue-load'] });
+    // Suction hose, hydraulic rescue tool, lifting bag, chainsaw and portable pump each have their own annual inspection with check points.
+    for (const key of ['suction-hose-annual', 'rescue-annual', 'lifting-bag-annual', 'chainsaw-annual', 'pump-annual']) expect(catalog.find((x) => x.key === key)?.inUse).toBe(1);
+    // The vehicles of the master data (created above) brought their category and types with them.
+    expect(((await get('/equipment/categories')).body as { key: string }[]).some((c) => c.key === 'vehicles')).toBe(true);
     // Hoses are single items by default.
     expect(((await get('/equipment/categories')).body as { key: string; tracking: string }[]).find((c) => c.key === 'hoses')?.tracking).toBe('item');
   });
@@ -108,6 +109,9 @@ describe('equipment', () => {
     const twin = (await post('/equipment/items', { inventoryNumber: 'AS-PA-0002', name: 'Pressluftatmer 1', typeKey: 'scba', categoryKey: 'breathing', departmentId: ids.musterstadt }, officer).expect(201)).body as { id: string };
     const shared = (await get(`/core/attachments?type=equipment.item&id=${twin.id}`, officer).expect(200)).body as { id: string }[];
     expect(shared.map((a) => a.id)).toEqual([again.id]);
+    // The thumbnail index names the photo for every item of that kind of device.
+    const index = (await get('/equipment/item-photos', officer).expect(200)).body as { ownerId: string; id: string }[];
+    expect(index).toEqual(expect.arrayContaining([{ ownerId: ids.scba, id: again.id }, { ownerId: twin.id, id: again.id }]));
     const document = (await test.http.post(`/api/core/attachments?type=equipment.item-document&id=${twin.id}`).set('Cookie', officer).set(UI).attach('file', Buffer.from('%PDF-1.4'), { filename: 'blatt.pdf', contentType: 'application/pdf' }).expect(201)).body as { id: string };
     const documents = (await get(`/core/attachments?type=equipment.item-document&id=${ids.scba}`, officer).expect(200)).body as { id: string }[];
     expect(documents.map((a) => a.id)).toEqual([document.id]);

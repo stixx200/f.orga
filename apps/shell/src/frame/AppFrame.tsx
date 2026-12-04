@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Suspense } from 'react';
 import { Link, Outlet } from 'react-router';
 import type { BrigadeSettings, Session } from '@forga/core-contracts';
-import { api, formatTime, send, useLocalized, useTranslation } from '@forga/web-sdk';
+import { api, clearStoredFilters, formatTime, send, useLocalized, useTranslation } from '@forga/web-sdk';
 import { LanguageSwitch } from '@forga/web-ui';
 import type { LoadedModule } from '../modules';
 import classes from './frame.module.css';
@@ -48,6 +48,7 @@ function UserMenu({ session }: { session: Session }) {
             await send('POST', 'core/logout');
             // Nothing of the previous user may stay in the cache (also not in module frontends): start fresh.
             queryClient.clear();
+            clearStoredFilters();
             window.location.assign('/');
           }}
         >

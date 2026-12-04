@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { BrigadeSettings } from '@forga/core-contracts';
 import { type Category, type Defect, EquipmentSettings, type EquipmentType, type InspectionCatalogEntry, type Inspection, type Item, type ItemIncident, type ItemSummary } from '@forga/equipment-contracts';
 import type { Department, PersonSummary, Station, Vehicle } from '@forga/masterdata-contracts';
-import { api, can, localDate, useLocalized, useSession, withQuery } from '@forga/web-sdk';
+import { api, ApiError, can, localDate, useLocalized, useSession, withQuery } from '@forga/web-sdk';
 import { treeLabel } from '@forga/web-ui';
 
 export const READ = 'equipment.read';
@@ -23,9 +23,15 @@ export const keys = {
 
 const LONG = 5 * 60_000;
 
-export type ItemFilter = { categoryKey?: string; departmentId?: string; vehicleId?: string; status?: string; q?: string; includeRetired?: string; dueBefore?: string; withoutLabel?: string };
+export type ItemFilter = { categoryKey?: string; typeKey?: string; departmentId?: string; vehicleId?: string; forVehicleId?: string; status?: string; q?: string; includeRetired?: string; dueBefore?: string; withoutLabel?: string };
 
 export const useItems = (filter: ItemFilter, enabled = true) => useQuery({ queryKey: [...keys.all, 'items', filter], queryFn: () => api<Item[]>(withQuery('equipment/items', filter)), enabled });
+/** The equipment item of a master data vehicle (`null` while it has none). */
+export const useVehicleItem = (vehicleId: string) =>
+  useQuery({
+    queryKey: [...keys.all, 'vehicle-item', vehicleId],
+    queryFn: () => api<Item>(`equipment/vehicles/${vehicleId}/item`).catch((error: unknown) => (error instanceof ApiError && error.status === 404 ? null : Promise.reject(error))),
+  });
 /** The item, or its summary for members who may only report defects. */
 export const useItem = (id: string) => useQuery({ queryKey: keys.item(id), queryFn: () => api<Item | ItemSummary>(`equipment/items/${id}`) });
 export const useInspections = (id: string, enabled = true) => useQuery({ queryKey: [...keys.item(id), 'inspections'], queryFn: () => api<Inspection[]>(`equipment/items/${id}/inspections`), enabled });

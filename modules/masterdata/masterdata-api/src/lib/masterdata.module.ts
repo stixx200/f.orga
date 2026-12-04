@@ -1,6 +1,6 @@
 import { Global, Module, type OnModuleInit } from '@nestjs/common';
 import { EntityManager } from '@mikro-orm/core';
-import { AccessLog, AuditReferenceRegistry, DeadlineRegistry, defineModule, ExportRegistry, HistoryAccessRegistry, ImportRegistry, ListRegistry, OrganizationDirectory, PersonDataRegistry, RetentionRegistry, RoleAssignment, SearchRegistry } from '@forga/core-api';
+import { AccessLog, Attachments, AuditReferenceRegistry, DeadlineRegistry, defineModule, ExportRegistry, HistoryAccessRegistry, ImportRegistry, ListRegistry, OrganizationDirectory, PersonDataRegistry, RetentionRegistry, RoleAssignment, SearchRegistry } from '@forga/core-api';
 import {
   CATALOG_REFERENCES,
   MASTERDATA_LICENSE_SELF_CHECK,
@@ -34,7 +34,7 @@ import { PersonsImport } from './imports/persons.import.js';
 import { MasterdataLists } from './lists/masterdata.lists.js';
 import { DepartmentGroup } from './organization/group.entities.js';
 import { GroupsController } from './organization/groups.controller.js';
-import { OrganizationController } from './organization/organization.controller.js';
+import { MANAGE as ORGANIZATION_MANAGE, OrganizationController } from './organization/organization.controller.js';
 import { Department, DriverLicenseCheck, DriverLicenseRequest, DriverLicenseToken, HonorAward, Membership, OfficeAssignment, Person, PersonDeviceToken, PersonQualification, RankAssignment, RestPeriod, Station, Vehicle } from './masterdata.entities.js';
 import { MasterdataData } from './data/masterdata.data.js';
 import { MasterdataDescription } from './data/masterdata.description.js';
@@ -117,6 +117,7 @@ export class MasterdataModule implements OnModuleInit {
     private readonly accessLog: AccessLog,
     private readonly personData: PersonDataRegistry,
     private readonly erasure: MasterdataErasure,
+    private readonly attachments: Attachments,
   ) {}
 
   /**
@@ -124,6 +125,17 @@ export class MasterdataModule implements OnModuleInit {
    * The history of a person follows the person's departments; sensitive fields need their own permission.
    */
   onModuleInit(): void {
+    // One photo per vehicle: everyone who sees vehicles sees it, the vehicle manager of its department changes it.
+    this.attachments.register('masterdata.vehicle', {
+      read: async (_user, id) => /^[0-9a-f-]{36}$/i.test(id) && (await this.em.fork().count(Vehicle, { id })) > 0,
+      write: async (user, id) => {
+        if (!/^[0-9a-f-]{36}$/i.test(id)) return false;
+        const vehicle = await this.em.fork().findOne(Vehicle, id, { populate: ['department'] });
+        return Boolean(vehicle) && user.can(ORGANIZATION_MANAGE, vehicle!.department.id);
+      },
+      max: 1,
+      imagesOnly: true,
+    });
     for (const definition of [...this.masterdataLists.definitions(), ...this.licenseLists.definitions()]) this.lists.register('masterdata', definition);
     this.deadlineRegistry.register(this.deadlines);
     this.deadlineRegistry.register(this.licenseDeadlines);

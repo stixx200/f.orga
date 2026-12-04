@@ -34,6 +34,7 @@ export * from './lib/tasks/deadline-registry.js';
 export * from './lib/tasks/mail.service.js';
 export * from './lib/tasks/notifications.js';
 export * from './lib/attachments/attachments.js';
+export * from './lib/attachments/image-search.js';
 export * from './lib/tasks/digest.service.js';
 export * from './lib/imports/import-registry.js';
 export * from './lib/imports/parse.js';

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { type AuthenticatedUser, CurrentUser, RequirePermissions, ZodPipe } from '@forga/core-api';
+import { Attachments, type AuthenticatedUser, CurrentUser, RequirePermissions, ZodPipe } from '@forga/core-api';
 import {
   BulkInspectionInput,
   type Defect,
@@ -22,6 +22,7 @@ import {
   ReportUsageInput,
   RetireInput,
 } from '@forga/equipment-contracts';
+import { equipmentGroupKey } from './item-group.js';
 import { ItemsService, READ, REPORT_DEFECTS as REPORT } from './items.service.js';
 
 type Parsed<T extends z.ZodType> = z.infer<T>;
@@ -30,22 +31,37 @@ const TriggerInput = z.object({ inspectionKey: z.string().min(1) });
 
 @Controller('equipment')
 export class ItemsController {
-  constructor(private readonly items: ItemsService) {}
+  constructor(
+    private readonly items: ItemsService,
+    private readonly attachments: Attachments,
+  ) {}
+
+  /** The photo of every item the user may see, for thumbnails in tables (photos belong to the kind of device, see `equipmentGroupKey`). */
+  @Get('item-photos')
+  async itemPhotos(@CurrentUser() user: AuthenticatedUser): Promise<{ ownerId: string; id: string }[]> {
+    const [items, photos] = await Promise.all([this.items.list(user, { includeRetired: true }), this.attachments.firstImages('equipment.item')]);
+    return items.flatMap((item) => {
+      const id = photos.get(equipmentGroupKey(item));
+      return id ? [{ ownerId: item.id, id }] : [];
+    });
+  }
 
   @Get('items')
   @RequirePermissions(READ)
   list(
     @CurrentUser() user: AuthenticatedUser,
     @Query('categoryKey') categoryKey?: string,
+    @Query('typeKey') typeKey?: string,
     @Query('departmentId') departmentId?: string,
     @Query('vehicleId') vehicleId?: string,
+    @Query('forVehicleId') forVehicleId?: string,
     @Query('status') status?: string,
     @Query('q') q?: string,
     @Query('includeRetired') includeRetired?: string,
     @Query('dueBefore') dueBefore?: string,
     @Query('withoutLabel') withoutLabel?: string,
   ): Promise<Item[]> {
-    return this.items.list(user, { categoryKey, departmentId, vehicleId, status, q, includeRetired: includeRetired === 'true', dueBefore, withoutLabel: withoutLabel === 'true' });
+    return this.items.list(user, { categoryKey, typeKey, departmentId, vehicleId, forVehicleId, status, q, includeRetired: includeRetired === 'true', dueBefore, withoutLabel: withoutLabel === 'true' });
   }
 
   /** Labels of these items printed; write permission for each item (breathing apparatus: also `equipment.breathing.write`). */

@@ -2,7 +2,7 @@ import { Button, Group, Select, Stack, Switch, Text, TextInput } from '@mantine/
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Defect, DefectStatus } from '@forga/equipment-contracts';
-import { formatDate, send, useTranslation } from '@forga/web-sdk';
+import { formatDate, send, useStoredFilters, useTranslation } from '@forga/web-sdk';
 import { Attachments, DataTable, PageHeader, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, useDefects, useItemAccess } from '../api';
 import { useDefectText } from '../parts';
@@ -41,7 +41,9 @@ export function DefectsPage() {
   const navigate = useNavigate();
   const access = useItemAccess();
   const text = useDefectText();
-  const [all, setAll] = useState(false);
+  const [filters, setFilters] = useStoredFilters('equipment.defects', { all: false });
+  const { all } = filters;
+  const setAll = (value: boolean) => setFilters({ all: value });
   const { data = [], isLoading } = useDefects({ open: all ? undefined : 'true' });
   const [handling, setHandling] = useState<Defect | null>(null);
   return (

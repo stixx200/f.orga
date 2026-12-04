@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Put, Query } from '@nestjs/common';
 import { EntityManager } from '@mikro-orm/core';
-import { Audit, type AuthenticatedUser, CurrentUser, RequirePermissions, SettingsService, ZodPipe } from '@forga/core-api';
+import { Attachments, assertVersion, Audit, type AuthenticatedUser, CurrentUser, DomainEvents, RequirePermissions, SettingsService, ZodPipe } from '@forga/core-api';
 import {
   type Department as DepartmentDto,
   DepartmentInput,
@@ -10,13 +10,15 @@ import {
   type Vehicle as VehicleDto,
   VehicleInput,
   type MembershipSettings,
+  MASTERDATA_EVENTS,
+  type VehicleChangedEvent,
 } from '@forga/masterdata-contracts';
 import { CatalogService } from '../catalog/catalog.js';
 import { Department, Membership, OfficeAssignment, Person, Station, Vehicle } from '../masterdata.entities.js';
 import { OrganizationReferenceRegistry } from './references.js';
 import { requireBrigade, requireDepartment } from '../shared/access.js';
 
-const MANAGE = 'masterdata.organization.manage';
+export const MANAGE = 'masterdata.organization.manage';
 /** Moving a department changes which departments the department-scoped roles of the parents reach (sub-departments inherit). */
 const ROLES_MANAGE = 'core.roles.manage';
 const sorted = (values: readonly string[]) => JSON.stringify([...values].toSorted());
@@ -85,6 +87,8 @@ export class OrganizationController {
     private readonly references: OrganizationReferenceRegistry,
     private readonly settings: SettingsService,
     private readonly audit: Audit,
+    private readonly attachments: Attachments,
+    private readonly events: DomainEvents,
   ) {}
 
   @Get('departments')
@@ -255,6 +259,7 @@ export class OrganizationController {
     const em = this.em.fork();
     const vehicle = em.create(Vehicle, await this.vehicleFields(em, input));
     await em.flush();
+    await this.events.publish<VehicleChangedEvent>(MASTERDATA_EVENTS.vehicleChanged, { vehicleId: vehicle.id, change: 'created' });
     return toVehicleDto(vehicle);
   }
 
@@ -270,8 +275,10 @@ export class OrganizationController {
     if (!vehicle) throw new NotFoundException();
     requireDepartment(user, MANAGE, vehicle.department.id);
     requireDepartment(user, MANAGE, input.departmentId);
+    assertVersion(vehicle, input.version);
     em.assign(vehicle, await this.vehicleFields(em, input));
     await em.flush();
+    await this.events.publish<VehicleChangedEvent>(MASTERDATA_EVENTS.vehicleChanged, { vehicleId: vehicle.id, change: 'updated' });
     return toVehicleDto(vehicle);
   }
 
@@ -286,6 +293,8 @@ export class OrganizationController {
     requireDepartment(user, MANAGE, vehicle.department.id);
     await this.references.assertUnused('vehicle', id);
     await em.remove(vehicle).flush();
+    await this.attachments.removeAll('masterdata.vehicle', id);
+    await this.events.publish<VehicleChangedEvent>(MASTERDATA_EVENTS.vehicleChanged, { vehicleId: id, change: 'deleted' });
   }
 
   private async department(em: EntityManager, id: string): Promise<Department> {
@@ -333,7 +342,7 @@ export class OrganizationController {
     const type = await this.catalogs.requireKey('vehicle-type', input.vehicleType, em);
     const statisticsCategory = input.statisticsCategory ?? (type.attributes['statisticsCategory'] as string | null);
     if (!statisticsCategory) throw new BadRequestException({ code: 'masterdata.statisticsCategoryRequired' });
-    const { departmentId, stationId, ...rest } = input;
+    const { departmentId, stationId, version: _version, ...rest } = input;
     const station = stationId ? await em.findOne(Station, stationId) : null;
     if (stationId && !station) throw new BadRequestException({ code: 'masterdata.unknownStation', stationId });
     return {

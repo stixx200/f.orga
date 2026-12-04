@@ -1,4 +1,5 @@
 import { Navigate } from 'react-router';
+import { VEHICLE_TAB_POINTS } from '@forga/masterdata-contracts';
 import { defineWebModule, useTranslation } from '@forga/web-sdk';
 import { EmptyState } from '@forga/web-ui';
 import { READ } from './api';
@@ -13,6 +14,7 @@ import { ItemsPage } from './pages/ItemsPage';
 import { LabelsPage } from './pages/LabelsPage';
 import { ReportSection, SessionSection } from './pages/ReportSection';
 import { SettingsPage } from './pages/SettingsPage';
+import { VehicleDefects, VehicleDocuments, VehicleHistory, VehicleInspections } from './pages/VehicleTabs';
 
 function NotFound() {
   const { t } = useTranslation('equipment');
@@ -36,6 +38,11 @@ export default defineWebModule({
   extensions: {
     'incidents.report.sections': { label: { de: 'Geräte', en: 'Equipment' }, permission: READ, component: ReportSection },
     'training.session.sections': { label: { de: 'Geräte', en: 'Equipment' }, permission: READ, component: SessionSection },
+    // Tabs of the vehicle page of the master data: inspections, defects and documents of the vehicle item.
+    [VEHICLE_TAB_POINTS.inspections]: { label: { de: 'Prüfungen', en: 'Inspections' }, order: 10, permission: READ, component: VehicleInspections },
+    [VEHICLE_TAB_POINTS.defects]: { label: { de: 'Mängel', en: 'Defects' }, order: 20, permission: READ, component: VehicleDefects },
+    [VEHICLE_TAB_POINTS.documents]: { label: { de: 'Dokumente', en: 'Documents' }, order: 30, permission: READ, component: VehicleDocuments },
+    [VEHICLE_TAB_POINTS.history]: { label: { de: 'Gerätedatei (Prüfungen, Mängel)', en: 'Equipment file (inspections, defects)' }, permission: READ, component: VehicleHistory },
     'core.me.sections': { label: { de: 'Mängel melden', en: 'Report defects' }, order: 40, permission: 'equipment.defects.report', component: MyDefects },
   },
 });
