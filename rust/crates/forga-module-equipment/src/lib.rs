@@ -12,12 +12,20 @@ mod ops;
 mod person_data;
 mod resolve;
 mod search;
+mod vehicle_mirror;
 mod write;
 
 use forga_core::auth::AuthState;
 use uuid::Uuid;
 
-pub use events::register_events;
+pub use events::register_events as register_item_events;
+pub use vehicle_mirror::{blocking_references as vehicle_blocking_references, VEHICLE_DOCUMENTS};
+
+/// Registers the event handlers of the module (item events and the vehicle mirror).
+pub fn register_events() {
+    events::register_events();
+    vehicle_mirror::register_events();
+}
 
 /// Registers digest deadlines (Nest `EquipmentData` on module init).
 pub fn register_jobs() {
@@ -89,6 +97,16 @@ pub fn register_attachments() {
         None,
         false,
         |auth, id| Box::pin(attachment_item_locate(auth, id)),
+    );
+
+    // Documents of a vehicle belong to the one item of the vehicle (no `locate`): vehicles with the same designation
+    // never share files.
+    forga_core::attachments::register(
+        VEHICLE_DOCUMENTS,
+        |auth, user, id| Box::pin(attachment_vehicle_document_read(auth, user, id)),
+        |auth, user, id| Box::pin(attachment_vehicle_document_write(auth, user, id)),
+        None,
+        false,
     );
 
     // Document of an inspection type: read like equipment, written in the settings.
@@ -235,6 +253,34 @@ async fn attachment_item_write(auth: AuthState, user: forga_core::auth::AuthedUs
     false
 }
 
+async fn attachment_vehicle_document_read(auth: AuthState, user: forga_core::auth::AuthedUser, id: String) -> bool {
+    use sqlx::Row;
+    let Ok(uuid) = Uuid::parse_str(&id) else { return false };
+    let row = sqlx::query("select department_id from equipment.item where id = $1")
+        .bind(uuid)
+        .fetch_optional(&auth.db.pool)
+        .await
+        .ok()
+        .flatten();
+    row.is_some_and(|r| forga_core::access::can_in(&user, resolve::READ, &r.get::<String, _>("department_id")))
+}
+
+async fn attachment_vehicle_document_write(auth: AuthState, user: forga_core::auth::AuthedUser, id: String) -> bool {
+    use resolve::{breathing_categories, may, Action};
+    use sqlx::Row;
+    let Ok(uuid) = Uuid::parse_str(&id) else { return false };
+    let row = sqlx::query("select department_id, category_key from equipment.item where id = $1")
+        .bind(uuid)
+        .fetch_optional(&auth.db.pool)
+        .await
+        .ok()
+        .flatten();
+    let Some(row) = row else { return false };
+    let Ok(breathing) = breathing_categories(&auth.db.pool).await else { return false };
+    let category: String = row.get("category_key");
+    may(&user, Action::Write, &row.get::<String, _>("department_id"), breathing.contains(&category))
+}
+
 async fn attachment_item_locate(auth: AuthState, id: String) -> String {
     use resolve::equipment_group_key;
     use sqlx::Row;
@@ -355,14 +401,16 @@ use resolve::{
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
         .route("/api/equipment/items", get(items))
+        .route("/api/equipment/item-photos", get(item_photos))
         .route("/api/equipment/defects", get(defects))
         .with_state(auth.clone())
         .merge(catalog::routes(auth.clone()))
         .merge(write::routes(auth.clone()))
-        .merge(ops::routes(auth))
+        .merge(ops::routes(auth.clone()))
+        .merge(vehicle_mirror::routes(auth))
 }
 
-fn berlin_today() -> String {
+pub(crate) fn berlin_today() -> String {
     let now = Utc::now().with_timezone(&Berlin);
     now.date_naive().format("%Y-%m-%d").to_string()
 }
@@ -371,6 +419,8 @@ fn berlin_today() -> String {
 #[serde(rename_all = "camelCase")]
 struct ItemsQuery {
     category_key: Option<String>,
+    type_key: Option<String>,
+    for_vehicle_id: Option<String>,
     department_id: Option<String>,
     vehicle_id: Option<String>,
     status: Option<String>,
@@ -378,6 +428,40 @@ struct ItemsQuery {
     include_retired: Option<String>,
     due_before: Option<String>,
     without_label: Option<String>,
+}
+
+/// The photo of every item the user may see, for thumbnails in tables (photos belong to the kind of device, see
+/// `equipment_group_key`; Nest `GET item-photos`).
+async fn item_photos(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let user = require_user(&auth, &jar, &headers).await?;
+    let Some(depts) = visible_depts(&user, READ) else {
+        return Ok(Json(json!([])));
+    };
+    let photos: HashMap<String, String> = forga_core::attachments::first_images(&auth, "equipment.item")
+        .await?
+        .into_iter()
+        .collect();
+    let rows = sqlx::query(
+        r#"select id, category_key, type_key, name from equipment.item
+           where ($1::text[] is null or department_id = any($1)) order by inventory_number limit 5000"#,
+    )
+    .bind(depts.as_ref())
+    .fetch_all(&auth.db.pool)
+    .await?;
+    let found: Vec<Value> = rows
+        .into_iter()
+        .filter_map(|r| {
+            let key = resolve::equipment_group_key(
+                &r.get::<String, _>("category_key"),
+                r.get::<Option<String>, _>("type_key").as_deref(),
+                &r.get::<String, _>("name"),
+            );
+            photos
+                .get(&key)
+                .map(|id| json!({ "ownerId": r.get::<Uuid, _>("id").to_string(), "id": id }))
+        })
+        .collect();
+    Ok(Json(Value::Array(found)))
 }
 
 #[derive(Deserialize, Default)]
@@ -474,6 +558,8 @@ async fn items(
         depts.as_ref(),
         ItemFilter {
             category_key: query.category_key.as_deref(),
+            type_key: query.type_key.as_deref(),
+            for_vehicle_id: query.for_vehicle_id.as_deref(),
             department_id: query.department_id.as_deref(),
             vehicle_id: query.vehicle_id.as_deref(),
             status: query.status.as_deref(),
@@ -496,6 +582,8 @@ async fn items(
 
 pub(crate) struct ItemFilter<'a> {
     pub category_key: Option<&'a str>,
+    pub type_key: Option<&'a str>,
+    pub for_vehicle_id: Option<&'a str>,
     pub department_id: Option<&'a str>,
     pub vehicle_id: Option<&'a str>,
     pub status: Option<&'a str>,
@@ -512,6 +600,8 @@ pub(crate) async fn item_dtos(auth: &AuthState, only: Option<&[Uuid]>) -> ApiRes
         None,
         ItemFilter {
             category_key: None,
+            type_key: None,
+            for_vehicle_id: None,
             department_id: None,
             vehicle_id: None,
             status: None,
@@ -569,6 +659,8 @@ pub(crate) async fn item_dtos_filtered(
                   and ($6::text is null or status = $6)
                   and ($6::text is not null or $7 or status <> 'retired')
                   and (not $8 or label_printed_at is null)
+                  and ($11::text is null or type_key = $11)
+                  and ($12::text is null or for_vehicle_id = $12)
                   and ($9::text is null
                        or name ilike $9 or inventory_number ilike $9 or serial_number ilike $9
                        or barcode ilike $9 or location ilike $9 or rfid ilike $10))
@@ -585,6 +677,8 @@ pub(crate) async fn item_dtos_filtered(
     .bind(filter.without_label)
     .bind(q_pat.as_deref())
     .bind(rfid_pat.as_deref())
+    .bind(filter.type_key)
+    .bind(filter.for_vehicle_id)
     .fetch_all(&auth.db.pool)
     .await?;
 

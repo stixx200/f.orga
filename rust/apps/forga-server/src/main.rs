@@ -175,6 +175,8 @@ async fn main() -> anyhow::Result<()> {
     forga_module_cost_recovery::register_history();
     forga_module_compensation::register_history();
     forga_module_equipment::register_attachments();
+    forga_module_clothing::register_attachments();
+    forga_module_masterdata::register_attachments();
     forga_module_incidents::register_attachments();
     forga_module_training::register_attachments();
     forga_module_privacy::register_attachments();

@@ -23,6 +23,42 @@ mod search;
 pub mod self_me;
 
 /// Registers masterdata + driver-licence deadlines with the weekly digest.
+/// One photo per vehicle (Nest `MasterdataModule.onModuleInit`): everyone who sees vehicles sees it, the vehicle
+/// manager of its department changes it.
+pub fn register_attachments() {
+    use forga_core::access::can_in;
+    use forga_core::auth::AuthState;
+
+    forga_core::attachments::register(
+        "masterdata.vehicle",
+        |auth, _user, id| {
+            Box::pin(async move {
+                let Ok(uuid) = Uuid::parse_str(&id) else { return false };
+                sqlx::query_scalar::<_, bool>("select exists(select 1 from masterdata.vehicle where id = $1)")
+                    .bind(uuid)
+                    .fetch_one(&auth.db.pool)
+                    .await
+                    .unwrap_or(false)
+            })
+        },
+        |auth: AuthState, user, id| {
+            Box::pin(async move {
+                let Ok(uuid) = Uuid::parse_str(&id) else { return false };
+                let department: Option<String> =
+                    sqlx::query_scalar("select department_id::text from masterdata.vehicle where id = $1")
+                        .bind(uuid)
+                        .fetch_optional(&auth.db.pool)
+                        .await
+                        .ok()
+                        .flatten();
+                department.is_some_and(|d| can_in(&user, common::ORGANIZATION_MANAGE, &d))
+            })
+        },
+        Some(1),
+        true,
+    );
+}
+
 pub fn register_digest() {
     digest::register_digest();
 }

@@ -55,6 +55,8 @@ pub mod names {
     pub const MASTERDATA_COURSE_PASSED: &str = "masterdata.course.passed";
     /// `MASTERDATA_EVENTS.courseRevoked`.
     pub const MASTERDATA_COURSE_REVOKED: &str = "masterdata.course.revoked";
+    /// `MASTERDATA_EVENTS.vehicleChanged`: `VehicleChangedEvent` (`vehicleId`, `change`: created, updated, deleted).
+    pub const MASTERDATA_VEHICLE_CHANGED: &str = "masterdata.vehicle.changed";
     /// `DUTY_OFFICER_EVENTS.dutyChanged`.
     pub const DUTY_OFFICER_DUTY_CHANGED: &str = "duty-officer.duty.changed";
     /// `PROMOTIONS_EVENTS.executed`.

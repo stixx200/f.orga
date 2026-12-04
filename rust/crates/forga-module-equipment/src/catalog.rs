@@ -37,7 +37,6 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/equipment/types", get(list_types).post(create_type))
         .route("/api/equipment/types/{id}", put(update_type).delete(remove_type))
         .route("/api/equipment/templates/dguv", post(template_dguv))
-        .route("/api/equipment/vehicles/sync", post(sync_vehicles))
         .with_state(auth)
 }
 
@@ -49,7 +48,7 @@ async fn session(auth: &AuthState, jar: &CookieJar, headers: &HeaderMap) -> ApiR
     Ok(user)
 }
 
-async fn require_settings(auth: &AuthState, jar: &CookieJar, headers: &HeaderMap) -> ApiResult<AuthedUser> {
+pub(crate) async fn require_settings(auth: &AuthState, jar: &CookieJar, headers: &HeaderMap) -> ApiResult<AuthedUser> {
     let user = session(auth, jar, headers).await?;
     require_brigade(&user, SETTINGS)?;
     Ok(user)
@@ -846,7 +845,7 @@ async fn template_dguv(State(auth): State<AuthState>, jar: CookieJar, headers: H
     Ok((StatusCode::CREATED, Json(json!({ "categories": categories, "inspections": inspections, "types": types }))))
 }
 
-fn vehicle_template_type(vehicle_type: &str) -> &'static str {
+pub(crate) fn vehicle_template_type(vehicle_type: &str) -> &'static str {
     match vehicle_type {
         // Trailers count as light (§ 29 StVZO); heavier trailers need own inspection keys on the item.
         "kdow" | "mtw" | "trailer" => "fire-vehicle-light",
@@ -857,7 +856,7 @@ fn vehicle_template_type(vehicle_type: &str) -> &'static str {
 
 /// Vehicle catalog outside the DGUV template (Nest `VehicleMirror.ensureVehicleEquipment` / `VEHICLE_*`).
 /// Idempotent: missing category, HU/UVV/check inspection types and `fire-vehicle*` types only.
-async fn ensure_vehicle_equipment(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, actor: &HistoryActor) -> ApiResult<()> {
+pub(crate) async fn ensure_vehicle_equipment(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, actor: &HistoryActor) -> ApiResult<()> {
     let has_vehicles: bool = sqlx::query_scalar("select exists(select 1 from equipment.category where key = 'vehicles')")
         .fetch_one(&mut **tx)
         .await?;
@@ -1016,82 +1015,6 @@ fn vehicle_equipment_types() -> Vec<(&'static str, &'static str, &'static str, V
             vec!["vehicle-hu-12", "vehicle-uvv", "vehicle-check"],
         ),
     ]
-}
-
-async fn sync_vehicles(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> Reply {
-    let _user = require_settings(&auth, &jar, &headers).await?;
-    let actor = HistoryActor::from(&_user);
-    let mut tx = auth.db.pool.begin().await?;
-    ensure_vehicle_equipment(&mut tx, &actor).await?;
-    let type_rows = sqlx::query(
-        r#"select key, category_key from equipment.equipment_type
-           where key = any($1)"#,
-    )
-    .bind(&["fire-vehicle", "fire-vehicle-medium", "fire-vehicle-light"][..])
-    .fetch_all(&mut *tx)
-    .await?;
-    let types: HashMap<String, String> = type_rows
-        .into_iter()
-        .map(|r| (r.get::<String, _>("key"), r.get::<String, _>("category_key")))
-        .collect();
-    let heavy = types.get("fire-vehicle").cloned().ok_or_else(|| bad("equipment.vehicleTypeMissing", json!({})))?;
-    let existing: HashSet<String> =
-        sqlx::query_scalar("select for_vehicle_id from equipment.item where for_vehicle_id is not null")
-            .fetch_all(&mut *tx)
-            .await?
-            .into_iter()
-            .collect();
-    // Nest `organization.vehicles()` default: every status except `retired` (incl. out-of-service).
-    let vehicles = sqlx::query(
-        r#"select id::text as id, designation, radio_call_sign, vehicle_type, department_id::text as department_id,
-                  station_id::text as station_id
-           from masterdata.vehicle
-           where status <> 'retired'"#,
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut created = 0i64;
-    for v in vehicles {
-        let id: String = v.get("id");
-        if existing.contains(&id) {
-            continue;
-        }
-        let vtype: String = v.get("vehicle_type");
-        let type_key = vehicle_template_type(&vtype);
-        let category_key = types.get(type_key).cloned().unwrap_or_else(|| heavy.clone());
-        let type_key = if types.contains_key(type_key) { type_key } else { "fire-vehicle" };
-        let designation: String = v.get("designation");
-        let radio: String = v.get("radio_call_sign");
-        let inv = format!("FZ-{}", if radio.is_empty() { &designation } else { &radio }).replace(' ', "-");
-        let name = [designation.as_str(), radio.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-        let item_id = Uuid::now_v7();
-        let dept: String = v.get("department_id");
-        let station: Option<String> = v.get("station_id");
-        sqlx::query(
-            r#"insert into equipment.item
-               (id, inventory_number, name, type_key, category_key, serial_number, barcode, rfid, manufacturer,
-                year_built, purchased_on, price, properties, department_id, vehicle_id, station_id, loading_place,
-                location, quantity, expires_on, inspection_keys, interval_overrides, status, triggered, retirement,
-                for_vehicle_id, label_printed_at, notes, created_on, version)
-               values ($1, $2, $3, $4, $5, '', null, null, '', null, null, null, '{}'::jsonb, $6, null, $7, '', '',
-                       1, null, null, '{}'::jsonb, 'ready', '{}'::jsonb, null, $8, null, '',
-                       to_char((now() at time zone 'Europe/Berlin')::date, 'YYYY-MM-DD'), 1)"#,
-        )
-        .bind(item_id)
-        .bind(&inv)
-        .bind(&name)
-        .bind(type_key)
-        .bind(&category_key)
-        .bind(&dept)
-        .bind(&station)
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-        history::record_created_skipping(&mut tx, &actor, crate::resolve::ITEM, item_id, None, &[], &["retirement", "labelPrintedAt"]).await?;
-        created += 1;
-    }
-    tx.commit().await?;
-    Ok((StatusCode::OK, Json(json!({ "created": created }))))
 }
 
 fn dguv_categories(hose_tracking: &str) -> Vec<(String, &'static str, &'static str, Option<&'static str>, String, bool, bool)> {

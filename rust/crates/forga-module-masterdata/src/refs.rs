@@ -43,12 +43,28 @@ async fn organization_usages(pool: &PgPool, kind: OrgKind, id: &str) -> ApiResul
                 r#"select count(*) from equipment.item where department_id = $1 and status <> 'retired'"#
             }
             OrgKind::Station => r#"select count(*) from equipment.item where station_id = $1 and status <> 'retired'"#,
+            // Equipment loaded on the vehicle blocks it. Its own item blocks it only once the item has inspections,
+            // defects, usages or documents; an empty item does not, the mirror removes it after the deletion.
             OrgKind::Vehicle => {
-                r#"select count(*) from equipment.item
-                   where (vehicle_id = $1 or for_vehicle_id = $1) and status <> 'retired'"#
+                r#"select count(*) from equipment.item where vehicle_id = $1 and status <> 'retired'"#
             }
         };
-        usages.push(("equipment", count(pool, sql, id).await?));
+        let mut used = count(pool, sql, id).await?;
+        if kind == OrgKind::Vehicle {
+            used += count(
+                pool,
+                r#"select count(*) from equipment.item i
+                   where i.for_vehicle_id = $1
+                     and (exists (select 1 from equipment.inspection x where x.item_id = i.id)
+                          or exists (select 1 from equipment.defect x where x.item_id = i.id)
+                          or exists (select 1 from equipment.usage x where x.item_id = i.id)
+                          or exists (select 1 from core.attachment a
+                                     where a.owner_type = 'equipment.vehicle-document' and a.owner_id = i.id::text))"#,
+                id,
+            )
+            .await?;
+        }
+        usages.push(("equipment", used));
     }
     if kind == OrgKind::Department && module_active(pool, "clothing").await && table_exists(pool, "clothing.item").await
     {

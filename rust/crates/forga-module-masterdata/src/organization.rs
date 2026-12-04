@@ -548,6 +548,8 @@ pub async fn delete_station(
 // ---------------------------------------------------------------------------------------------------------------
 
 struct VehicleInput {
+    /// Version the client loaded (optimistic locking).
+    version: Option<i32>,
     designation: String,
     radio_call_sign: String,
     license_plate: String,
@@ -566,6 +568,7 @@ struct VehicleInput {
 
 fn parse_vehicle(body: &Value) -> ApiResult<VehicleInput> {
     let mut f: Form = open(body)?;
+    let version = f.opt_int("version", 0, i32::MAX as i64);
     let designation = f.string("designation", None, true);
     let radio_call_sign = f.string("radioCallSign", Some(""), false);
     let license_plate = f.string("licensePlate", Some(""), false);
@@ -587,6 +590,7 @@ fn parse_vehicle(body: &Value) -> ApiResult<VehicleInput> {
     let notes = f.text("notes", "");
     f.done()?;
     Ok(VehicleInput {
+        version,
         designation,
         radio_call_sign,
         license_plate,
@@ -688,7 +692,18 @@ pub async fn create_vehicle(
     record_created(&mut tx, &HistoryActor::from(&user), VEHICLE_TABLE, id, None, VEHICLE_RENAMES).await?;
     let dto = vehicle_dto(&mut tx, id).await?;
     tx.commit().await?;
+    publish_vehicle_changed(&auth, id, "created").await;
     Ok(Json(dto))
+}
+
+/// Nest `MASTERDATA_EVENTS.vehicleChanged`: modules that mirror vehicles (equipment) follow the change.
+async fn publish_vehicle_changed(auth: &AuthState, id: Uuid, change: &str) {
+    forga_core::events::publish(
+        &forga_core::events::EventContext::from(auth),
+        forga_core::events::names::MASTERDATA_VEHICLE_CHANGED,
+        json!({ "vehicleId": id.to_string(), "change": change }),
+    )
+    .await;
 }
 
 /// `PUT /api/masterdata/vehicles/{id}`.
@@ -705,13 +720,15 @@ pub async fn update_vehicle(
     let input = parse_vehicle(&body)?;
     let scope = Scope::load(&auth.db.pool, &user).await?;
     let mut tx = auth.db.pool.begin().await?;
-    let current: Uuid = sqlx::query_scalar(r#"select department_id from masterdata.vehicle where id = $1 for update"#)
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(not_found)?;
+    let (current, current_version): (Uuid, i32) =
+        sqlx::query_as(r#"select department_id, version from masterdata.vehicle where id = $1 for update"#)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(not_found)?;
     scope.require_in(ORGANIZATION_MANAGE, &current.to_string())?;
     scope.require_in(ORGANIZATION_MANAGE, &input.department_id.to_string())?;
+    forga_core::access::assert_version(current_version, input.version)?;
     let (seats, statistics_category) = vehicle_defaults(&mut tx, &input).await?;
     let before = load_fields(&mut tx, VEHICLE_TABLE, id, VEHICLE_RENAMES, &[]).await?.unwrap_or_default();
     sqlx::query(
@@ -742,6 +759,7 @@ pub async fn update_vehicle(
     record_updated(&mut tx, &HistoryActor::from(&user), VEHICLE_TABLE, id, None, &before, VEHICLE_RENAMES).await?;
     let dto = vehicle_dto(&mut tx, id).await?;
     tx.commit().await?;
+    publish_vehicle_changed(&auth, id, "updated").await;
     Ok(Json(dto))
 }
 
@@ -769,5 +787,11 @@ pub async fn delete_vehicle(
     sqlx::query(r#"delete from masterdata.vehicle where id = $1"#).bind(id).execute(&mut *tx).await?;
     record_deleted(&mut tx, &HistoryActor::from(&user), VEHICLE_TABLE, id, None).await?;
     tx.commit().await?;
+    // The photo of the vehicle goes with it (Nest `Attachments.removeAll`).
+    sqlx::query(r#"delete from core.attachment where owner_type = 'masterdata.vehicle' and owner_id = $1"#)
+        .bind(id.to_string())
+        .execute(&auth.db.pool)
+        .await?;
+    publish_vehicle_changed(&auth, id, "deleted").await;
     Ok(StatusCode::NO_CONTENT)
 }

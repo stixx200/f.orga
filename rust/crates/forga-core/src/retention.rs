@@ -1213,13 +1213,17 @@ async fn equipment_attachment_counts(
     let photos = crate::retention_module_cats::attachment_counts(pool, "equipment.item", &group_keys).await?;
     let documents =
         crate::retention_module_cats::attachment_counts(pool, "equipment.item-document", &group_keys).await?;
+    let vehicle_documents =
+        crate::retention_module_cats::attachment_counts(pool, "equipment.vehicle-document", item_ids).await?;
     let insp_atts =
         crate::retention_module_cats::attachment_counts(pool, "equipment.inspection", &insp_ids).await?;
     let defect_atts =
         crate::retention_module_cats::attachment_counts(pool, "equipment.defect", &defect_ids).await?;
     for id in item_ids {
         let key = group_of.get(id.as_str()).copied().unwrap_or("");
-        let n = photos.get(key).copied().unwrap_or(0) + documents.get(key).copied().unwrap_or(0);
+        let n = photos.get(key).copied().unwrap_or(0)
+            + documents.get(key).copied().unwrap_or(0)
+            + vehicle_documents.get(id.as_str()).copied().unwrap_or(0);
         counts.insert(id.clone(), n);
     }
     for (insp_id, item_id) in &inspections {
@@ -1285,6 +1289,10 @@ async fn delete_equipment_retired(pool: &PgPool, ids: &[String]) -> Result<u64, 
         .execute(&mut *tx)
         .await?;
     }
+    sqlx::query("delete from core.attachment where owner_type = 'equipment.vehicle-document' and owner_id = any($1)")
+        .bind(ids)
+        .execute(&mut *tx)
+        .await?;
     let inspections: Vec<String> =
         sqlx::query_scalar("select id::text from equipment.inspection where item_id::text = any($1)")
             .bind(ids)

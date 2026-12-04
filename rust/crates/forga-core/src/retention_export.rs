@@ -623,6 +623,7 @@ async fn export_equipment(pool: &PgPool, ids: &[String]) -> Result<HashMap<Strin
         let mut attachments = vec![
             ("equipment.item".into(), group.clone()),
             ("equipment.item-document".into(), group),
+            ("equipment.vehicle-document".into(), id.clone()),
         ];
         if let Some(arr) = inspections.as_array() {
             for i in arr {

@@ -91,6 +91,58 @@ fn visible_depts(user: &AuthedUser) -> Option<Option<Vec<String>>> {
     }
 }
 
+const ISSUE: &str = "clothing.issue";
+const MANAGE: &str = "clothing.manage";
+const SELF: &str = "clothing.self";
+const SETTINGS: &str = "clothing.settings.manage";
+
+/// Photos of the clothing store (Nest `ClothingModule.onModuleInit`): one photo per article (everyone who works with
+/// the store sees it, the settings manager changes it) and one per piece (another model of the same article).
+pub fn register_attachments() {
+    use forga_core::access::{can_in, is_brigade};
+    use forga_core::auth::AuthState;
+    use sqlx::Row;
+
+    async fn exists(auth: &AuthState, table: &str, id: &str) -> Option<sqlx::postgres::PgRow> {
+        let uuid = Uuid::parse_str(id).ok()?;
+        let sql = format!("select * from {table} where id = $1");
+        sqlx::query(&sql).bind(uuid).fetch_optional(&auth.db.pool).await.ok().flatten()
+    }
+
+    forga_core::attachments::register(
+        "clothing.article",
+        |auth, user, id| {
+            Box::pin(async move {
+                (AuthState::can(&user, READ) || AuthState::can(&user, ISSUE) || AuthState::can(&user, SELF))
+                    && exists(&auth, "clothing.article", &id).await.is_some()
+            })
+        },
+        |auth, user, id| {
+            Box::pin(async move { is_brigade(&user, SETTINGS) && exists(&auth, "clothing.article", &id).await.is_some() })
+        },
+        Some(1),
+        true,
+    );
+    forga_core::attachments::register(
+        "clothing.item",
+        |auth, user, id| {
+            Box::pin(async move {
+                let Some(row) = exists(&auth, "clothing.item", &id).await else { return false };
+                let department: String = row.get("department_id");
+                can_in(&user, READ, &department) || can_in(&user, ISSUE, &department) || AuthState::can(&user, SELF)
+            })
+        },
+        |auth, user, id| {
+            Box::pin(async move {
+                let Some(row) = exists(&auth, "clothing.item", &id).await else { return false };
+                can_in(&user, MANAGE, &row.get::<String, _>("department_id"))
+            })
+        },
+        Some(1),
+        true,
+    );
+}
+
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
         .route("/api/clothing/articles", get(articles))

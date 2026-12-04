@@ -147,6 +147,8 @@ async fn list_items(
         visible.as_ref(),
         ItemFilter {
             category_key: None,
+            type_key: None,
+            for_vehicle_id: None,
             department_id,
             vehicle_id: None,
             status,
