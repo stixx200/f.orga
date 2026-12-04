@@ -14,8 +14,8 @@ const query = (type: string, id: string) => `type=${encodeURIComponent(type)}&id
 const photosKey = (type: string) => ['core', 'attachments', type, 'photos'] as const;
 
 /** The first photo of every record of an owner type, by record id (for thumbnails in tables). */
-export function usePhotoIndex(type: string): Map<string, string> {
-  const { data } = useQuery({ queryKey: photosKey(type), queryFn: () => api<{ ownerId: string; id: string }[]>(`core/attachments/photos?type=${encodeURIComponent(type)}`), staleTime: 60_000 });
+export function usePhotoIndex(type: string, path = `core/attachments/photos?type=${encodeURIComponent(type)}`): Map<string, string> {
+  const { data } = useQuery({ queryKey: photosKey(type), queryFn: () => api<{ ownerId: string; id: string }[]>(path), staleTime: 60_000 });
   return new Map((data ?? []).map((row) => [row.ownerId, row.id]));
 }
 

@@ -207,6 +207,14 @@ export class Attachments {
     return this.em.fork().nativeDelete(AttachmentEntity, { ownerType, ownerId: { $in: [...ownerIds] } });
   }
 
+  /** The first image of every record of an owner type, by the id the files are stored under. */
+  async firstImages(ownerType: string): Promise<Map<string, string>> {
+    const rows = await this.em.fork().find(AttachmentEntity, { ownerType, contentType: { $like: 'image/%' } }, { fields: ['id', 'ownerId'], orderBy: { createdAt: 'asc' } });
+    const first = new Map<string, string>();
+    for (const row of rows) if (!first.has(row.ownerId)) first.set(row.ownerId, row.id);
+    return first;
+  }
+
   /** Number of attachments per record. */
   async count(ownerType: string, ownerIds: readonly string[]): Promise<Map<string, number>> {
     const counts = new Map<string, number>();
@@ -242,10 +250,7 @@ export class AttachmentsController {
   @Get('photos')
   async photos(@Query('type') ownerType: string): Promise<{ ownerId: string; id: string }[]> {
     if (!ownerType) throw new BadRequestException({ code: 'validation.failed' });
-    const rows = await this.em.fork().find(AttachmentEntity, { ownerType, contentType: { $like: 'image/%' } }, { fields: ['id', 'ownerId'], orderBy: { createdAt: 'asc' } });
-    const first = new Map<string, string>();
-    for (const row of rows) if (!first.has(row.ownerId)) first.set(row.ownerId, row.id);
-    return [...first].map(([ownerId, id]) => ({ ownerId, id }));
+    return [...(await this.attachments.firstImages(ownerType))].map(([ownerId, id]) => ({ ownerId, id }));
   }
 
   @Post()

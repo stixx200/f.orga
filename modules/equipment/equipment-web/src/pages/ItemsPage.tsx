@@ -16,7 +16,7 @@ import { matchesCode, ScanDialog, scannedCode } from './ScanDialog';
 
 /** Equipment with search and filters; next inspection with traffic light. */
 export function ItemsPage() {
-  const photos = usePhotoIndex('equipment.item');
+  const photos = usePhotoIndex('equipment.item', 'equipment/item-photos');
   const { t } = useTranslation('equipment');
   const navigate = useNavigate();
   const session = useSession().data;
