@@ -5,7 +5,7 @@ import type { ListColumn } from '@forga/core-contracts';
 import { type AuthenticatedUser, berlinDate, type ListDefinition, SettingsService, wordsWhere } from '@forga/core-api';
 import { EquipmentSettings, type Item, type RecordedForm } from '@forga/equipment-contracts';
 import { ORGANIZATION, type Organization, PERSON_DIRECTORY, type PersonDirectory } from '@forga/masterdata-contracts';
-import { CategoryEntity, EquipmentItemEntity, InspectionEntity } from '../equipment.entities.js';
+import { CategoryEntity, EquipmentItemEntity, EquipmentTypeEntity, InspectionEntity } from '../equipment.entities.js';
 import { defectText, ItemsService, READ, WRITE, RESULT_NAMES as RESULT } from '../items/items.service.js';
 
 const col = (key: string, de: string, en: string, width?: number, align?: ListColumn['align']): ListColumn => ({ key, label: { de, en }, ...(width ? { width } : {}), ...(align ? { align } : {}) });
@@ -28,6 +28,22 @@ function formText(form: RecordedForm | null, language: 'de' | 'en'): string {
 }
 const Filter = z.object({ departmentId: z.uuid().optional(), categoryKey: z.string().optional(), until: z.iso.date().optional(), from: z.iso.date().optional(), to: z.iso.date().optional(), vehicleId: z.uuid().optional() });
 type Filter = z.infer<typeof Filter>;
+const SORTS = ['number', 'name', 'type', 'department', 'location', 'vehicle'] as const;
+/** Parameters of the inventory list and the count; `checklist` adds the empty columns to tick off and note deviations. */
+const InventoryParams = Filter.extend({ typeKey: z.string().optional(), stationId: z.uuid().optional(), sort: z.enum(SORTS).optional(), checklist: z.enum(['yes']).optional() });
+type InventoryParams = z.infer<typeof InventoryParams>;
+const SORT_LABELS: Record<(typeof SORTS)[number], { de: string; en: string }> = {
+  number: { de: 'Inventarnummer', en: 'Inventory number' },
+  name: { de: 'Bezeichnung', en: 'Name' },
+  type: { de: 'Gerätetyp', en: 'Equipment type' },
+  department: { de: 'Abteilung', en: 'Department' },
+  location: { de: 'Standort', en: 'Location' },
+  vehicle: { de: 'Fahrzeug', en: 'Vehicle' },
+};
+/** Whether a choice label contains the typed text (no text: everything). */
+const matches = (label: string, query: string): boolean => !query.trim() || label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+/** Municipal asset number: a property "Anlagennummer" (or "Asset number") of the equipment type, when it has one. */
+const assetNumber = (i: Pick<Item, 'properties'>): string => Object.entries(i.properties).find(([name]) => /^(anlagennummer|asset number)$/i.test(name.trim()))?.[1] ?? '';
 const STATUS = { ready: { de: 'einsatzbereit', en: 'ready' }, 'in-inspection': { de: 'in Prüfung', en: 'in inspection' }, defective: { de: 'defekt', en: 'defective' }, 'in-repair': { de: 'in Reparatur', en: 'in repair' }, retired: { de: 'ausgesondert', en: 'retired' } } as const;
 const SheetParams = z.object({ itemId: z.uuid(), inspectionKey: z.string().min(1) });
 const ReportParams = z.object({ inspectionId: z.uuid().optional(), date: z.iso.date().optional(), departmentId: z.uuid().optional() });
@@ -45,7 +61,7 @@ export class EquipmentLists {
   ) {}
 
   definitions(): ListDefinition<never>[] {
-    return [this.due(), this.inventory(), this.loading(), this.history(), this.report(), this.sheet(), this.defects(), this.retired(), this.stock()] as ListDefinition<never>[];
+    return [this.due(), this.inventory(), this.counts(), this.loading(), this.history(), this.report(), this.sheet(), this.defects(), this.retired(), this.stock()] as ListDefinition<never>[];
   }
 
   private async places(): Promise<(i: Item) => string> {
@@ -86,20 +102,172 @@ export class EquipmentLists {
     };
   }
 
-  private inventory(): ListDefinition<Filter> {
+  /** Choices for the filters of the inventory: what the visible items actually have, filtered by the typed text. */
+  private parameters(): ListDefinition<InventoryParams>['parameters'] {
+    return [
+      department,
+      {
+        key: 'categoryKey',
+        label: { de: 'Kategorie', en: 'Category' },
+        type: 'choice',
+        choices: async (user, query, language) => {
+          const present = new Set((await this.items.list(user, {})).map((i) => i.categoryKey));
+          const names = await this.categoryNames(language);
+          return [...present].map((key) => ({ value: key, label: names.get(key) ?? key })).filter((o) => matches(o.label, query)).toSorted((a, b) => a.label.localeCompare(b.label, language));
+        },
+      },
+      {
+        key: 'typeKey',
+        label: { de: 'Gerätetyp', en: 'Equipment type' },
+        type: 'choice',
+        choices: async (user, query, language) => {
+          const present = new Set((await this.items.list(user, {})).map((i) => i.typeKey).filter(Boolean));
+          const types = await this.em.fork().find(EquipmentTypeEntity, {});
+          return types.filter((t) => present.has(t.key)).map((t) => ({ value: t.key, label: t.name[language] || t.name.de })).filter((o) => matches(o.label, query)).toSorted((a, b) => a.label.localeCompare(b.label, language));
+        },
+      },
+      {
+        key: 'stationId',
+        label: { de: 'Wache', en: 'Station' },
+        type: 'choice',
+        choices: async (user, query, language) => {
+          const present = new Set((await this.items.list(user, {})).map((i) => i.stationId).filter(Boolean));
+          return (await this.organization.stations()).filter((s) => present.has(s.id)).map((s) => ({ value: s.id, label: s.name })).filter((o) => matches(o.label, query)).toSorted((a, b) => a.label.localeCompare(b.label, language));
+        },
+      },
+      {
+        key: 'vehicleId',
+        label: { de: 'Fahrzeug', en: 'Vehicle' },
+        type: 'choice',
+        choices: async (user, query, language) => {
+          const present = new Set((await this.items.list(user, {})).map((i) => i.vehicleId).filter(Boolean));
+          return (await this.organization.vehicles()).filter((v) => present.has(v.id)).map((v) => ({ value: v.id, label: v.radioCallSign || v.designation })).filter((o) => matches(o.label, query)).toSorted((a, b) => a.label.localeCompare(b.label, language));
+        },
+      },
+      { key: 'sort', label: { de: 'Sortierung', en: 'Sort by' }, type: 'select', options: SORTS.map((value) => ({ value, label: SORT_LABELS[value] })) },
+      { key: 'checklist', label: { de: 'Mit Spalten zum Abhaken', en: 'With columns to tick off' }, type: 'select', options: [{ value: 'yes', label: { de: 'Ja (Geprüft, Bemerkung)', en: 'Yes (checked, remark)' } }] },
+    ];
+  }
+
+  /** The items of the filters, with the names the sort and the columns need. */
+  private async inventoryItems(user: AuthenticatedUser, params: InventoryParams, language: 'de' | 'en') {
+    const { categoryKey, typeKey, departmentId, vehicleId } = params;
+    const [items, place, categories, types, departments, vehicles] = await Promise.all([
+      this.items.list(user, { departmentId, categoryKey, typeKey, vehicleId }),
+      this.places(),
+      this.categoryNames(language),
+      this.em.fork().find(EquipmentTypeEntity, {}),
+      this.organization.departments(),
+      this.organization.vehicles({ includeRetired: true }),
+    ]);
+    const typeNames = new Map(types.map((t) => [t.key, t.name[language] || t.name.de]));
+    const departmentNames = new Map(departments.map((d) => [d.id, d.shortName || d.name]));
+    const vehicleNames = new Map(vehicles.map((v) => [v.id, v.radioCallSign || v.designation]));
+    return items
+      .filter((i) => !params.stationId || i.stationId === params.stationId)
+      .map((item) => ({
+        item,
+        place: place(item),
+        category: categories.get(item.categoryKey) ?? item.categoryKey,
+        type: (item.typeKey && typeNames.get(item.typeKey)) || '',
+        department: departmentNames.get(item.departmentId) ?? '',
+        vehicle: item.vehicleId ? (vehicleNames.get(item.vehicleId) ?? '') : '',
+      }));
+  }
+
+  private inventory(): ListDefinition<InventoryParams> {
+    const base = [
+      col('number', 'Inventar-Nr.', 'Inventory no.'),
+      col('asset', 'Anlagen-Nr.', 'Asset no.'),
+      col('name', 'Gerät', 'Item', 2),
+      col('type', 'Gerätetyp', 'Equipment type', 1.5),
+      col('category', 'Kategorie', 'Category'),
+      col('department', 'Abteilung', 'Department'),
+      col('serial', 'Seriennr.', 'Serial no.'),
+      col('place', 'Standort', 'Location', 1.5),
+      col('quantity', 'Menge', 'Qty', 0.6, 'right'),
+      col('purchasedOn', 'Angeschafft', 'Purchased'),
+      col('price', 'Preis', 'Price', 0.8, 'right'),
+      col('status', 'Status', 'Status'),
+      col('next', 'Nächste Prüfung', 'Next inspection'),
+    ];
+    const tick = [col('checked', 'Geprüft', 'Checked', 0.7, 'center'), col('remark', 'Bemerkung', 'Remark', 2)];
     return {
       id: 'equipment.inventory',
       name: { de: 'Inventarliste', en: 'Inventory' },
+      description: { de: 'Bestandsliste für die Inventur, filterbar und sortierbar, auf Wunsch mit Spalten zum Abhaken', en: 'Stock list for the stocktaking, filterable and sortable, with columns to tick off on request' },
       permission: WRITE,
-      parameters: [department],
-      schema: Filter,
+      parameters: this.parameters(),
+      schema: InventoryParams,
       orientation: 'landscape',
-      columns: [col('number', 'Inventar-Nr.', 'Inventory no.'), col('name', 'Gerät', 'Item', 2), col('category', 'Kategorie', 'Category'), col('serial', 'Seriennr.', 'Serial no.'), col('place', 'Standort', 'Location', 1.5), col('quantity', 'Menge', 'Qty', 0.6, 'right'), col('status', 'Status', 'Status'), col('next', 'Nächste Prüfung', 'Next inspection')],
+      columns: [...base, ...tick],
       rows: async (user, params, language) => {
-        const place = await this.places();
-        const categories = await this.categoryNames(language);
-        const items = await this.items.list(user, { departmentId: params.departmentId });
-        return { rows: items.map((i) => ({ number: i.inventoryNumber, name: i.name, category: categories.get(i.categoryKey) ?? i.categoryKey, serial: i.serialNumber, place: place(i), quantity: i.quantity, status: (i.blocked ? BLOCKED : STATUS[i.status])[language], next: i.nextDue })) };
+        const rows = await this.inventoryItems(user, params, language);
+        const sort = params.sort ?? 'number';
+        const key = (r: (typeof rows)[number]): string => (sort === 'number' ? r.item.inventoryNumber : sort === 'name' ? r.item.name : sort === 'type' ? r.type : sort === 'department' ? r.department : sort === 'location' ? r.place : r.vehicle);
+        const sorted = rows.toSorted((a, b) => key(a).localeCompare(key(b), language, { numeric: true }) || a.item.inventoryNumber.localeCompare(b.item.inventoryNumber, language, { numeric: true }));
+        return {
+          columns: params.checklist ? [...base, ...tick] : base,
+          subtitle: `${SORT_LABELS[sort][language]} · ${sorted.length}`,
+          rows: sorted.map(({ item: i, place, category, type, department: departmentName }) => ({
+            number: i.inventoryNumber,
+            asset: assetNumber(i),
+            name: i.name,
+            type,
+            category,
+            department: departmentName,
+            serial: i.serialNumber,
+            place,
+            quantity: i.quantity,
+            purchasedOn: i.purchasedOn,
+            price: i.price,
+            status: (i.blocked ? BLOCKED : STATUS[i.status])[language],
+            next: i.nextDue,
+            checked: '',
+            remark: '',
+          })),
+        };
+      },
+    };
+  }
+
+  /** How many items of which type are where (sum of the quantities), with the totals per type and overall. */
+  private counts(): ListDefinition<InventoryParams> {
+    return {
+      id: 'equipment.counts',
+      name: { de: 'Bestandszählung', en: 'Stock count' },
+      description: { de: 'Anzahl je Gerätetyp und Standort mit Summen, zum Vergleich bei der Inventur', en: 'Count per equipment type and location with totals, for comparison at the stocktaking' },
+      permission: WRITE,
+      parameters: this.parameters()!.filter((p) => p.key !== 'sort' && p.key !== 'checklist'),
+      schema: InventoryParams,
+      orientation: 'portrait',
+      columns: [col('type', 'Gerätetyp', 'Equipment type', 2), col('category', 'Kategorie', 'Category'), col('place', 'Standort', 'Location', 2), col('count', 'Anzahl', 'Count', 0.7, 'right')],
+      rows: async (user, params, language) => {
+        const items = await this.inventoryItems(user, params, language);
+        const none = language === 'de' ? '(ohne Typ)' : '(no type)';
+        const nowhere = language === 'de' ? '(ohne Standort)' : '(no location)';
+        const groups = new Map<string, { type: string; category: string; place: string; count: number }>();
+        for (const { item, place, category, type } of items) {
+          const name = type || item.name || none;
+          const key = `${item.categoryKey}\u0000${name}\u0000${place}`;
+          const group = groups.get(key) ?? { type: type || none, category, place: place || nowhere, count: 0 };
+          group.count += item.quantity;
+          groups.set(key, group);
+        }
+        const sorted = [...groups.values()].toSorted((a, b) => a.category.localeCompare(b.category, language) || a.type.localeCompare(b.type, language) || a.place.localeCompare(b.place, language));
+        const rows: Record<string, string | number>[] = [];
+        const total = language === 'de' ? 'Summe' : 'Total';
+        for (let i = 0; i < sorted.length; i++) {
+          const group = sorted[i]!;
+          rows.push({ type: group.type, category: group.category, place: group.place, count: group.count });
+          const next = sorted[i + 1];
+          if (!next || next.type !== group.type || next.category !== group.category) {
+            const sum = sorted.filter((g) => g.type === group.type && g.category === group.category).reduce((n, g) => n + g.count, 0);
+            if (sorted.filter((g) => g.type === group.type && g.category === group.category).length > 1) rows.push({ type: `${total} ${group.type}`, category: '', place: '', count: sum });
+          }
+        }
+        rows.push({ type: total, category: '', place: '', count: sorted.reduce((n, g) => n + g.count, 0) });
+        return { subtitle: `${items.length}`, rows };
       },
     };
   }
