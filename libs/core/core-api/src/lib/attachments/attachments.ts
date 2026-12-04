@@ -235,6 +235,19 @@ export class AttachmentsController {
     return this.attachments.list(ownerType, [await this.attachments.locate(ownerType, ownerId)]);
   }
 
+  /**
+   * The first photo of every record of one owner type (`[{ ownerId, id }]`), for thumbnails in tables. The file itself is
+   * still only delivered to those who may read the record.
+   */
+  @Get('photos')
+  async photos(@Query('type') ownerType: string): Promise<{ ownerId: string; id: string }[]> {
+    if (!ownerType) throw new BadRequestException({ code: 'validation.failed' });
+    const rows = await this.em.fork().find(AttachmentEntity, { ownerType, contentType: { $like: 'image/%' } }, { fields: ['id', 'ownerId'], orderBy: { createdAt: 'asc' } });
+    const first = new Map<string, string>();
+    for (const row of rows) if (!first.has(row.ownerId)) first.set(row.ownerId, row.id);
+    return [...first].map(([ownerId, id]) => ({ ownerId, id }));
+  }
+
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: ATTACHMENT_MAX_SIZE } }))
   async upload(
@@ -259,7 +272,8 @@ export class AttachmentsController {
     res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(attachment.fileName)}`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
-    res.setHeader('Cache-Control', 'private, no-cache');
+    // The content of an attachment never changes (a new photo is a new attachment), so thumbnails may be reused briefly.
+    res.setHeader('Cache-Control', 'private, max-age=300');
     res.send(Buffer.from(attachment.data));
   }
 

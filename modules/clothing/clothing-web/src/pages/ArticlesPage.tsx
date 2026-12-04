@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { type Article, type ArticleInput, ClothingSettings } from '@forga/clothing-contracts';
 import { api, can, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { DataTable, EntityPhoto, imageSearchText, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { DataTable, EntityPhoto, imageSearchText, PageHeader, Panel, PhotoThumb, ResponsiveDialog, StatusBadge, useAction, usePhotoIndex } from '@forga/web-ui';
 import { keys, useArticles } from '../api';
 
 type Form = Required<ArticleInput>;
@@ -121,6 +121,7 @@ function SettingsPanel() {
 
 /** Administration: articles of the clothing store, with an optional template, and the settings. */
 export function ArticlesPage() {
+  const photos = usePhotoIndex('clothing.article');
   const { t } = useTranslation('clothing');
   const localized = useLocalized();
   const { data: articles = [], isLoading } = useArticles();
@@ -146,7 +147,7 @@ export function ArticlesPage() {
         onRowClick={(a) => setEditing(a)}
         empty={isLoading ? t('loading') : t('articles.empty')}
         columns={[
-          { key: 'name', header: t('items.article'), render: (a) => <Text fw={700} size="sm" c={a.active ? 'brand' : 'dimmed'}>{localized(a.name)}</Text> },
+          { key: 'name', header: t('items.article'), render: (a) => <Group gap="sm" wrap="nowrap"><PhotoThumb photos={photos} id={a.id} /><Text fw={700} size="sm" c={a.active ? 'brand' : 'dimmed'}>{localized(a.name)}</Text></Group> },
           { key: 'kind', header: t('articles.kind'), render: (a) => <StatusBadge tone={a.kind === 'inventory' ? 'primary' : 'neutral'}>{t(`articles.kinds.${a.kind}`)}</StatusBadge> },
           { key: 'sizes', header: t('articles.sizes'), render: (a) => a.sizes.join(', ') },
           { key: 'impregnation', header: t('articles.impregnationMonths'), align: 'right', render: (a) => a.impregnationMonths ?? '' },

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Item } from '@forga/equipment-contracts';
 import { can, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, ResetFilters, signalScan, StatusBadge, treeOptions } from '@forga/web-ui';
+import { DataTable, PageHeader, PhotoThumb, ResetFilters, signalScan, StatusBadge, treeOptions, usePhotoIndex } from '@forga/web-ui';
 import { BREATHING_WRITE, useCategories, useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePlace, useTypes, WRITE } from '../api';
 import { DueDate, ItemStatusBadge } from '../parts';
 import { InspectionDialog } from './InspectionDialog';
@@ -15,6 +15,7 @@ import { matchesCode, ScanDialog, scannedCode } from './ScanDialog';
 
 /** Equipment with search and filters; next inspection with traffic light. */
 export function ItemsPage() {
+  const photos = usePhotoIndex('equipment.item');
   const { t } = useTranslation('equipment');
   const navigate = useNavigate();
   const session = useSession().data;
@@ -96,7 +97,12 @@ export function ItemsPage() {
         empty={isLoading ? t('loading') : t('items.empty')}
         columns={[
           { key: 'number', header: t('fields.inventoryNumber'), render: (i) => <Text fw={700} size="sm" c="brand">{i.inventoryNumber}</Text> },
-          { key: 'name', header: t('fields.name'), render: (i) => <><Text size="sm" fw={700}>{i.name}{i.quantity > 1 ? ` × ${i.quantity}` : ''}</Text><Text size="xs" c="dimmed">{category(i.categoryKey)}</Text></> },
+          { key: 'name', header: t('fields.name'), render: (i) => (
+            <Group gap="sm" wrap="nowrap">
+              <PhotoThumb photos={photos} id={i.id} />
+              <div><Text size="sm" fw={700}>{i.name}{i.quantity > 1 ? ` × ${i.quantity}` : ''}</Text><Text size="xs" c="dimmed">{category(i.categoryKey)}</Text></div>
+            </Group>
+          ) },
           { key: 'place', header: t('fields.place'), render: (i) => place(i) },
           { key: 'status', header: t('fields.status'), render: (i) => <Group gap={4}><ItemStatusBadge status={i.status} blocked={i.blocked} />{i.openDefects > 0 && <StatusBadge tone="error">{t('items.defects', { count: i.openDefects })}</StatusBadge>}</Group> },
           { key: 'next', header: t('items.nextInspection'), render: (i) => <DueDate dueOn={i.nextDue} notRecorded={i.dues.some((d) => d.notRecorded)} /> },

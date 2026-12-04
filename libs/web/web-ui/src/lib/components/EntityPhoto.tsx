@@ -11,6 +11,21 @@ import { useAction } from './useAction';
 const ACCEPT = 'image/png,image/jpeg,image/webp';
 const query = (type: string, id: string) => `type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`;
 
+const photosKey = (type: string) => ['core', 'attachments', type, 'photos'] as const;
+
+/** The first photo of every record of an owner type, by record id (for thumbnails in tables). */
+export function usePhotoIndex(type: string): Map<string, string> {
+  const { data } = useQuery({ queryKey: photosKey(type), queryFn: () => api<{ ownerId: string; id: string }[]>(`core/attachments/photos?type=${encodeURIComponent(type)}`), staleTime: 60_000 });
+  return new Map((data ?? []).map((row) => [row.ownerId, row.id]));
+}
+
+/** Small photo in front of a table cell; nothing when the record has none. */
+export function PhotoThumb({ photos, id, size = 36 }: { photos: Map<string, string>; id: string; size?: number }) {
+  const photo = photos.get(id);
+  if (!photo) return <div style={{ width: size, height: size, flex: 'none' }} aria-hidden />;
+  return <Image src={apiUrl(`core/attachments/${photo}/file`)} alt="" w={size} h={size} fit="cover" radius="sm" loading="lazy" decoding="async" style={{ flex: 'none' }} />;
+}
+
 /** What the instance offers for photos (`FORGA_IMAGE_SEARCH`); search and automatic mode are hidden when it is off. */
 export function useAttachmentCapabilities(): AttachmentCapabilities {
   const { data } = useQuery({ queryKey: ['core', 'attachments', 'capabilities'], queryFn: () => api<AttachmentCapabilities>('core/attachments/capabilities'), staleTime: 5 * 60_000 });
@@ -59,7 +74,7 @@ function SearchDialog({ type, id, q, onClose }: { type: string; id: string; q: s
   });
   const apply = useAction(
     ({ thumbnail: _thumbnail, width: _width, height: _height, ...request }: ImageCandidate) => send<Attachment>('POST', `core/attachments/image-search/apply?${query(type, id)}`, request),
-    { success: t('photo.added'), invalidate: [key], onSuccess: onClose },
+    { success: t('photo.added'), invalidate: [key, photosKey(type)], onSuccess: onClose },
   );
   return (
     <ResponsiveDialog opened onClose={onClose} title={t('photo.searchTitle')} size="xl" actions={<Button variant="default" onClick={onClose}>{t('actions.close')}</Button>}>
@@ -95,7 +110,7 @@ function SearchDialog({ type, id, q, onClose }: { type: string; id: string; q: s
 function UrlDialog({ type, id, onClose }: { type: string; id: string; onClose: () => void }) {
   const { t } = useTranslation('common');
   const [url, setUrl] = useState('');
-  const add = useAction(() => send<Attachment>('POST', `core/attachments/from-url?${query(type, id)}`, { url }), { success: t('photo.added'), invalidate: [attachmentsKey(type, id)], onSuccess: onClose });
+  const add = useAction(() => send<Attachment>('POST', `core/attachments/from-url?${query(type, id)}`, { url }), { success: t('photo.added'), invalidate: [attachmentsKey(type, id), photosKey(type)], onSuccess: onClose });
   return (
     <ResponsiveDialog
       opened
@@ -143,11 +158,11 @@ export function EntityPhoto({
   const [removing, setRemoving] = useState(false);
   const files = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
-  const add = useAction((file: File) => upload<Attachment>(`core/attachments?${query(type, id)}`, file), { success: t('photo.added'), invalidate: [key] });
-  const remove = useAction((attachment: string) => send('DELETE', `core/attachments/${attachment}`), { success: t('photo.removed'), invalidate: [key] });
+  const add = useAction((file: File) => upload<Attachment>(`core/attachments?${query(type, id)}`, file), { success: t('photo.added'), invalidate: [key, photosKey(type)] });
+  const remove = useAction((attachment: string) => send('DELETE', `core/attachments/${attachment}`), { success: t('photo.removed'), invalidate: [key, photosKey(type)] });
   const auto = useAction(() => send<{ attachment: Attachment; source: AttachmentSource }>('POST', `core/attachments/image-search/auto?${query(type, id)}`, { q: searchQuery }), {
     success: t('photo.added'),
-    invalidate: [key],
+    invalidate: [key, photosKey(type)],
   });
   const busy = add.isPending || remove.isPending || auto.isPending;
   const canSearch = capabilities.imageSearch && Boolean(searchQuery && searchQuery.trim().length >= 2);

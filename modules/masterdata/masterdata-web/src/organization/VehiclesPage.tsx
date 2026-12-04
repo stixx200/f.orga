@@ -3,12 +3,13 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Vehicle } from '@forga/masterdata-contracts';
 import { can, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, matchesSearch, PageHeader, StatusBadge } from '@forga/web-ui';
+import { DataTable, matchesSearch, PageHeader, PhotoThumb, StatusBadge, usePhotoIndex } from '@forga/web-ui';
 import { MANAGE, useCatalog, useDepartments, useStations, useVehicles } from '../api';
 import { VehicleDialog } from './dialogs';
 
 /** All vehicles of the brigade; a click opens the vehicle page, creating a vehicle opens a small dialog first. */
 export function VehiclesPage() {
+  const photos = usePhotoIndex('masterdata.vehicle');
   const { t } = useTranslation('masterdata');
   const localized = useLocalized();
   const session = useSession().data;
@@ -58,7 +59,7 @@ export function VehiclesPage() {
         highlight={(v) => v.status !== 'in-service'}
         onRowClick={(v) => navigate(`/masterdata/vehicles/${v.id}`)}
         columns={[
-          { key: 'designation', header: t('vehicle.designation'), render: (v) => <Text fw={700} size="sm" c="brand">{v.designation}</Text> },
+          { key: 'designation', header: t('vehicle.designation'), render: (v) => <Group gap="sm" wrap="nowrap"><PhotoThumb photos={photos} id={v.id} /><Text fw={700} size="sm" c="brand">{v.designation}</Text></Group> },
           { key: 'radio', header: t('vehicle.radioCallSign'), render: (v) => v.radioCallSign },
           { key: 'type', header: t('vehicle.type'), render: (v) => type(v.vehicleType) },
           { key: 'department', header: t('vehicle.department'), render: (v) => department(v.departmentId) },

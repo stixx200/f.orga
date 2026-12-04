@@ -88,6 +88,13 @@ describe('photo by address', () => {
     expect((await get(`/core/attachments?${owner()}`).expect(200)).body).toHaveLength(1);
   });
 
+  it('lists the photo of every record of a type for thumbnails in tables', async () => {
+    const [stored] = (await get(`/core/attachments?${owner()}`).expect(200)).body as { id: string }[];
+    expect((await get('/core/attachments/photos?type=clothing.article').expect(200)).body).toEqual([{ ownerId: article, id: stored!.id }]);
+    expect((await get('/core/attachments/photos?type=unknown.type').expect(200)).body).toEqual([]);
+    await get('/core/attachments/photos').expect(400);
+  });
+
   it('refuses content that is no image, also if it claims to be one', async () => {
     expect((await post(`/core/attachments/from-url?${owner()}`, { url: `${origin}/page.html` }).expect(400)).body.code).toBe('attachments.urlNotImage');
     expect((await post(`/core/attachments/from-url?${owner()}`, { url: `${origin}/fake.png` }).expect(400)).body.code).toBe('attachments.urlNotImage');

@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router';
 import type { BrigadeSettings } from '@forga/core-contracts';
 import type { Department, DepartmentGroup, MembershipInput, Station } from '@forga/masterdata-contracts';
 import { api, can, extensionsOf, send, useSession, useTranslation } from '@forga/web-sdk';
-import { ConfirmDialog, DataTable, EmptyState, KpiTile, PageHeader, Panel, StatusBadge, useAction, useRevealOnSelect } from '@forga/web-ui';
+import { ConfirmDialog, DataTable, EmptyState, KpiTile, PageHeader, Panel, PhotoThumb, StatusBadge, useAction, usePhotoIndex, useRevealOnSelect } from '@forga/web-ui';
 import { keys, loadPerson, MANAGE, PERSONS_WRITE, personName, READ, useDepartments, useGroups, usePersons, useStations, useVehicles } from '../api';
 import { DeleteDepartment, DepartmentDialog, GroupDialog, StationDialog, VehicleDialog } from './dialogs';
 
@@ -195,6 +195,7 @@ function StationSections({ stations }: { stations: Station[] }) {
 }
 
 function Detail({ department, edit }: { department: Department; edit: (editing: Editing) => void }) {
+  const photos = usePhotoIndex('masterdata.vehicle');
   const { t, i18n } = useTranslation('masterdata');
   const navigate = useNavigate();
   const session = useSession().data;
@@ -269,7 +270,7 @@ function Detail({ department, edit }: { department: Department; edit: (editing: 
           highlight={(v) => v.status !== 'in-service'}
           onRowClick={(v) => navigate(`/masterdata/vehicles/${v.id}`)}
           columns={[
-            { key: 'designation', header: t('vehicle.designation'), render: (v) => <Text fw={700} size="sm">{v.designation}</Text> },
+            { key: 'designation', header: t('vehicle.designation'), render: (v) => <Group gap="sm" wrap="nowrap"><PhotoThumb photos={photos} id={v.id} /><Text fw={700} size="sm">{v.designation}</Text></Group> },
             { key: 'radio', header: t('vehicle.radioCallSign'), render: (v) => v.radioCallSign },
             { key: 'plate', header: t('vehicle.licensePlate'), render: (v) => v.licensePlate },
             { key: 'seats', header: t('vehicle.seats'), align: 'right', render: (v) => v.seats },
