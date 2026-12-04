@@ -3,9 +3,9 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Item } from '@forga/equipment-contracts';
 import type { VehicleTabProps } from '@forga/masterdata-contracts';
-import { send, useTranslation } from '@forga/web-sdk';
+import { can, send, useSession, useTranslation } from '@forga/web-sdk';
 import { Attachments, HistoryTimeline, Notice, Panel, useAction } from '@forga/web-ui';
-import { keys, useItemAccess, useVehicleItem } from '../api';
+import { keys, useItemAccess, useVehicleItem, WRITE } from '../api';
 import { DefectsTab, InspectionsTab } from './ItemTabs';
 import { DefectDialog } from './ItemPage';
 
@@ -16,13 +16,14 @@ import { DefectDialog } from './ItemPage';
 function WithItem({ vehicleId, retired, silent = false, children }: VehicleTabProps & { silent?: boolean; children: (item: Item) => React.ReactNode }) {
   const { t } = useTranslation('equipment');
   const { data: item, isLoading } = useVehicleItem(vehicleId);
+  const session = useSession().data;
   const create = useAction(() => send<Item>('POST', `equipment/vehicles/${vehicleId}/item`), { invalidate: [keys.all] });
   if (isLoading) return <Loader m="md" size="sm" />;
   if (!item && silent) return null;
   if (!item) {
     return (
-      <Notice kind="info" action={!retired && <Button size="xs" loading={create.isPending} onClick={() => create.mutate(undefined)}>{t('vehicle.createItem')}</Button>}>
-        {t(retired ? 'vehicle.noItemRetired' : 'vehicle.noItem')}
+      <Notice kind="info" action={!retired && can(session, WRITE) && <Button size="xs" loading={create.isPending} onClick={() => create.mutate(undefined)}>{t('vehicle.createItem')}</Button>}>
+        {t(retired ? 'vehicle.noItemRetired' : can(session, WRITE) ? 'vehicle.noItem' : 'vehicle.noPermission')}
       </Notice>
     );
   }

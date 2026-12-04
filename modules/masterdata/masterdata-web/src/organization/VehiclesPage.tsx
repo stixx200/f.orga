@@ -2,7 +2,7 @@ import { Button, Chip, Group, Stack, Text, TextInput } from '@mantine/core';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Vehicle } from '@forga/masterdata-contracts';
-import { can, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
+import { can, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
 import { DataTable, matchesSearch, PageHeader, StatusBadge } from '@forga/web-ui';
 import { MANAGE, useCatalog, useDepartments, useStations, useVehicles } from '../api';
 import { VehicleDialog } from './dialogs';
@@ -17,8 +17,10 @@ export function VehiclesPage() {
   const { data: departments = [] } = useDepartments();
   const { data: stations = [] } = useStations();
   const { data: types = [] } = useCatalog('vehicle-type');
-  const [query, setQuery] = useState('');
-  const [view, setView] = useState<'in-service' | 'all'>('in-service');
+  const [filters, setFilters] = useStoredFilters('masterdata.vehicles', { query: '', view: 'in-service' as 'in-service' | 'all' });
+  const { query, view } = filters;
+  const setQuery = (value: string) => setFilters({ query: value });
+  const setView = (value: 'in-service' | 'all') => setFilters({ view: value });
   const [creating, setCreating] = useState(false);
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();

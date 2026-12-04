@@ -88,7 +88,8 @@ export class VehicleMirror implements OnModuleInit {
     const all: Vehicle[] = await this.organization.vehicles({ includeRetired: true });
     const vehicles = vehicleId ? all.filter((v) => v.id === vehicleId) : all;
     const items = await em.find(EquipmentItemEntity, vehicleId ? { forVehicleId: vehicleId } : { forVehicleId: { $ne: null } });
-    const taken = vehicleId ? (await em.find(EquipmentItemEntity, {}, { fields: ['inventoryNumber'] })).map((i) => i.inventoryNumber) : [];
+    // Inventory numbers are unique over all items, so a full sync has to know them too.
+    const taken = (await em.find(EquipmentItemEntity, {}, { fields: ['inventoryNumber'] })).map((i) => i.inventoryNumber);
     const types = new Map((await em.find(EquipmentTypeEntity, { key: { $in: VEHICLE_EQUIPMENT_TYPES.map((x) => x.key) } })).map((t) => [t.key, t]));
     const withHistory = await this.history(em, items.map((i) => i.id));
     const mirror: MirrorItem[] = items.map((i) => ({

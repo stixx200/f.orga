@@ -82,7 +82,11 @@ export function BulkPage() {
     const kinds = withSubcategories(categories, categoryKey);
     return items.filter((i) => kinds.has(i.categoryKey) && (access.canInspect(i) || access.canTrigger(i) || access.canWrite(i))).toSorted((a, b) => String(a.nextDue ?? '9').localeCompare(String(b.nextDue ?? '9')) || a.inventoryNumber.localeCompare(b.inventoryNumber));
   }, [items, categories, categoryKey, access]);
-  const due = (item: Item) => Boolean(item.nextDue && item.nextDue <= soon);
+  // With a chosen inspection only that inspection's own due date counts.
+  const due = (item: Item) => {
+    const next = kind ? (item.dues.find((d) => d.key === kind)?.dueOn ?? null) : item.nextDue;
+    return Boolean(next && next <= soon);
+  };
   const locations = [...new Map(candidates.map((i) => [placeKey(i), place(i) || t('bulk.noPlace')])).entries()].toSorted((a, b) => a[1].localeCompare(b[1], i18n.language));
   // Selected rows stay visible even when the filter would hide them.
   const filtered = candidates.filter(
