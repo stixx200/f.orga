@@ -131,7 +131,10 @@ jobs:
           if [ "${FORGA_CI_MODE:-cloud}" = "local" ]; then
             # Atomized e2e-ci requires Nx Cloud; use e2e on this runner (one project at a time: shared port 3100).
             # https://nx.dev/ci/features/split-e2e-tasks#nx-cloud-is-required-to-run-atomized-tasks
-            pnpm exec nx affected -t typecheck test build --parallel=3
+            # The e2e servers need the builds of all frontends, also of projects this change does not touch (without
+            # Nx Cloud there is no remote cache to restore them from), so build everything here.
+            pnpm exec nx affected -t typecheck test --parallel=3
+            pnpm exec nx run-many -t build --parallel=3
             pnpm exec nx affected -t integration e2e --parallel=1
           else
             pnpm exec nx affected -t typecheck test build integration e2e-ci --parallel=3
