@@ -686,4 +686,36 @@ describe('equipment', () => {
     await del(`/equipment/inspection-types/${entry.id}`).expect(204);
     expect((await get(`/core/attachments?type=equipment.inspection-type&id=${entry.id}`, officer).expect(200)).body).toEqual([]);
   });
+  it('offers the inventory with filters, sorting, columns to tick off and the stock count', async () => {
+    type Result = { columns: { key: string }[]; rows: Record<string, unknown>[] };
+    const run = async (id: string, query = '') => (await get(`/core/lists/equipment.inventory${query}`, officer).expect(200)).body as Result;
+    const all = await run('equipment.inventory');
+    expect(all.rows.length).toBeGreaterThan(2);
+    expect(all.columns.map((c) => c.key)).toEqual(expect.arrayContaining(['asset', 'type', 'department', 'purchasedOn', 'price']));
+    expect(all.columns.map((c) => c.key)).not.toContain('checked');
+    // Filters: category and type.
+    const hoses = await run('equipment.inventory', '?categoryKey=hoses');
+    expect(hoses.rows.length).toBeGreaterThan(0);
+    expect(hoses.rows.every((r) => r.category === (hoses.rows[0] as { category: string }).category)).toBe(true);
+    expect((await run('equipment.inventory', '?typeKey=pressure-hose-b')).rows.map((r) => r.number)).toContain('S-B-0002');
+    expect((await run('equipment.inventory', '?typeKey=gibt-es-nicht')).rows).toEqual([]);
+    // Sorting by name and the empty columns to tick off.
+    const byName = await run('equipment.inventory', '?sort=name&checklist=yes');
+    const names = byName.rows.map((r) => String(r.name));
+    expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b, 'de', { numeric: true })));
+    expect(byName.columns.map((c) => c.key).slice(-2)).toEqual(['checked', 'remark']);
+    expect(byName.rows.every((r) => r.checked === '' && r.remark === '')).toBe(true);
+    // The choices of the filters are what the visible items have.
+    const categories = (await get('/core/lists/equipment.inventory/parameters/categoryKey/options', officer).expect(200)).body as { value: string }[];
+    expect(categories.map((o) => o.value)).toContain('hoses');
+    // Stock count: per type and location with totals, the grand total equals the sum of the quantities.
+    const counts = (await get('/core/lists/equipment.counts', officer).expect(200)).body as Result;
+    const last = counts.rows.at(-1) as { type: string; count: number };
+    expect(last.type).toBe('Summe');
+    expect(last.count).toBe(counts.rows.filter((r) => r.category !== '').reduce((n, r) => n + Number(r.count), 0));
+    expect(last.count).toBe(all.rows.reduce((n, r) => n + Number(r.quantity), 0));
+    // The members who may only report defects see neither list.
+    await get('/core/lists/equipment.inventory', reporter).expect(404);
+    await get('/core/lists/equipment.counts', reporter).expect(404);
+  });
 });
