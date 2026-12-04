@@ -267,6 +267,7 @@ async fn main() -> anyhow::Result<()> {
             forga_core::modules_api::module_gate_middleware,
         ))
         // Nest `MaintenanceMiddleware`: 503 `{ code: "maintenance", retryAfter }` during restore.
+        .route_layer(axum::middleware::from_fn(forga_core::status_parity::apply_nest_status))
         .layer(axum::middleware::from_fn(forga_module_backup::maintenance_middleware))
         .layer(axum::middleware::from_fn(forga_core::error::map_json_rejections));
 

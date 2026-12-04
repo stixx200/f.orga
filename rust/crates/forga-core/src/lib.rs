@@ -58,6 +58,7 @@ pub mod retention_http;
 mod retention_module_cats;
 pub mod role_templates;
 pub mod routes;
+pub mod status_parity;
 pub mod settings_change;
 pub mod settings_defaults;
 pub mod third_party;
