@@ -126,6 +126,7 @@ async fn main() -> anyhow::Result<()> {
     // Audit reference resolvers (Nest AuditReferenceRegistry).
     forga_core::audit_references::register_core();
     forga_module_masterdata::register_audit_references();
+    forga_module_privacy::register_audit_references();
     forga_module_incidents::register_audit_references();
     forga_module_training::register_audit_references();
     forga_module_equipment::register_audit_references();
@@ -266,7 +267,8 @@ async fn main() -> anyhow::Result<()> {
             forga_core::modules_api::module_gate_middleware,
         ))
         // Nest `MaintenanceMiddleware`: 503 `{ code: "maintenance", retryAfter }` during restore.
-        .layer(axum::middleware::from_fn(forga_module_backup::maintenance_middleware));
+        .layer(axum::middleware::from_fn(forga_module_backup::maintenance_middleware))
+        .layer(axum::middleware::from_fn(forga_core::error::map_json_rejections));
 
     tracing::info!("f.orga (Rust) listening on http://{listen}");
     let listener = TcpListener::bind(&listen).await?;

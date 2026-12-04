@@ -106,7 +106,22 @@ const CASE_SELECT: &str = r#"select id, category, rule_key, record_id, label, ne
 async fn categories(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_any(&auth, &user, &[SETTINGS, RETENTION_PERM]).await?;
-    Ok(Json(Value::Array(retention::categories_dto(&auth.db.pool).await?)))
+    let mut categories = retention::categories_dto(&auth.db.pool).await?;
+    // Order and descriptions of the Nest category registry (module load order).
+    static META: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let meta = META.get_or_init(|| serde_json::from_str(include_str!("retention_category_meta.json")).unwrap_or(Value::Null));
+    let order: Vec<&str> = meta.get("order").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    for category in &mut categories {
+        let key = category.get("key").and_then(Value::as_str).unwrap_or("").to_string();
+        if let Some(description) = meta.get("descriptions").and_then(|d| d.get(&key)) {
+            category["description"] = description.clone();
+        }
+    }
+    categories.sort_by_key(|c| {
+        let key = c.get("key").and_then(Value::as_str).unwrap_or("");
+        order.iter().position(|k| *k == key).unwrap_or(usize::MAX)
+    });
+    Ok(Json(Value::Array(categories)))
 }
 
 #[derive(Debug, Deserialize)]

@@ -94,7 +94,7 @@ fn berlin_day_after(day: &str) -> Option<DateTime<Utc>> {
         .map(|dt| dt.with_timezone(&Utc))
 }
 
-fn berlin_date_time(instant: DateTime<Utc>, language: &str) -> String {
+pub(crate) fn berlin_date_time(instant: DateTime<Utc>, language: &str) -> String {
     let local = instant.with_timezone(&Berlin);
     if language == "en" {
         local.format("%d %b %Y, %H:%M").to_string()

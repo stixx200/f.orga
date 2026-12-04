@@ -96,7 +96,7 @@ pub(crate) const KNOWN_ACTIVITIES: &[KnownActivity] = &[
     KnownActivity {
         key: "duty-officer.roster",
         module_id: "duty-officer",
-        module_name: Loc { de: "Einsatzführungsdienst", en: "Duty officer" },
+        module_name: Loc { de: "Einsatzleiter vom Dienst", en: "Duty officer" },
         name: Loc { de: "Einsatzleiter vom Dienst", en: "Duty officer" },
         purpose: Loc { de: "Dienstplan der Sonderdienste (z. B. Einsatzleiter vom Dienst) und ihre Entschädigung", en: "Roster of special duties (e.g. duty officer) and their compensation" },
         subjects: &[
@@ -136,7 +136,7 @@ pub(crate) const KNOWN_ACTIVITIES: &[KnownActivity] = &[
     KnownActivity {
         key: "incidents.reports",
         module_id: "incidents",
-        module_name: Loc { de: "Einsätze", en: "Incidents" },
+        module_name: Loc { de: "Einsatzberichte", en: "Incident reports" },
         name: Loc { de: "Einsatzdokumentation", en: "Incident documentation" },
         purpose: Loc { de: "Dokumentation der Einsätze, Grundlage für Entschädigung, Kostenersatz und Jahresstatistik", en: "Documentation of incidents, basis for compensation, cost recovery and annual statistics" },
         subjects: &[
@@ -289,7 +289,7 @@ pub(crate) const KNOWN_ACTIVITIES: &[KnownActivity] = &[
     KnownActivity {
         key: "training.sessions",
         module_id: "training",
-        module_name: Loc { de: "Ausbildung", en: "Training" },
+        module_name: Loc { de: "Dienste", en: "Services" },
         name: Loc { de: "Dienstbetrieb", en: "Service operations" },
         purpose: Loc { de: "Planung und Nachweis der Dienste und der Ausbildung, Dienstbeteiligung", en: "Planning and evidence of sessions and training, participation" },
         subjects: &[
@@ -302,7 +302,7 @@ pub(crate) const KNOWN_ACTIVITIES: &[KnownActivity] = &[
         recipients: &[],
         retention_keys: &["training.sessions"],
         health: true,
-        health_note: Some(Loc { de: "Entschuldigung „krank“, Verletzungen im Dienst", en: "Excuse " }),
+        health_note: Some(Loc { de: "Entschuldigung „krank“, Verletzungen im Dienst", en: "Excuse \"sick\", injuries on duty" }),
         legal_basis_hint: Some(Loc { de: "Feuerwehrgesetz Baden-Württemberg (FwG), Dienstpflicht und Ausbildung; mit dem DSB festlegen", en: "Fire Brigade Act of Baden-Württemberg (FwG), duty and training; decide with the DPO" }),
         third_parties: false,
     },

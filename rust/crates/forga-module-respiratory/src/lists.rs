@@ -582,7 +582,9 @@ fn register_record() {
 }
 
 fn register_minutes() {
-    let meta = meta_from_catalog("respiratory-protection.minutes", READ, true).expect("catalog");
+    let meta = meta_from_catalog("respiratory-protection.minutes", READ, true)
+        .expect("catalog")
+        .with_parameters(vec![list_param("year", "Jahr", "Year", "year"), department_param()]);
     let name = meta.name.clone();
     let columns = json!([
         list_column("name", "Name", "Name", Some(2.0), None),
@@ -663,7 +665,10 @@ fn register_minutes() {
 }
 
 fn register_track_planning() {
-    let meta = meta_from_catalog("respiratory-protection.track-planning", READ, true).expect("catalog");
+    let meta = meta_from_catalog("respiratory-protection.track-planning", READ, true)
+        .expect("catalog")
+        .with_signature_column()
+        .with_parameters(vec![department_param()]);
     let name = meta.name.clone();
     let columns = json!([
         list_column("name", "Name", "Name", Some(2.0), None),
@@ -711,7 +716,9 @@ fn register_track_planning() {
 }
 
 fn register_missing_this_year() {
-    let meta = meta_from_catalog("respiratory-protection.missing-this-year", READ, true).expect("catalog");
+    let meta = meta_from_catalog("respiratory-protection.missing-this-year", READ, true)
+        .expect("catalog")
+        .with_parameters(vec![department_param()]);
     let name = meta.name.clone();
     let columns = json!([
         list_column("name", "Name", "Name", Some(2.0), None),

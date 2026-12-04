@@ -2404,26 +2404,23 @@ fn info_terminal(raw: &Value) -> Value {
 }
 
 fn privacy_contacts(raw: &Value) -> Value {
-    fn person(raw: Option<&Value>, defaults: Value) -> Value {
-        let mut map = raw.and_then(Value::as_object).cloned().unwrap_or_default();
-        if let Value::Object(defs) = defaults {
-            for (k, v) in defs {
-                map.entry(k).or_insert(v);
-            }
-        }
-        for key in ["name", "address", "representedBy", "email", "phone", "website"] {
-            if let Some(Value::String(s)) = map.get(key) {
-                map.insert(key.into(), json!(s.trim()));
-            } else if !map.contains_key(key) {
-                // only fill keys that belong to the defaults already present
-            }
+    /// One party with exactly the keys of its Zod object (unknown keys are dropped, missing ones get the default).
+    fn party(raw: Option<&Value>, fields: &[(&str, &str)]) -> Value {
+        let stored = raw.and_then(Value::as_object).cloned().unwrap_or_default();
+        let mut map = Map::new();
+        for (key, default) in fields {
+            let value = match stored.get(*key) {
+                Some(Value::String(s)) => s.trim().to_string(),
+                _ => (*default).to_string(),
+            };
+            map.insert((*key).to_string(), json!(value));
         }
         Value::Object(map)
     }
     json!({
-        "controller": person(raw.get("controller"), json!({ "name": "", "address": "", "representedBy": "" })),
-        "dpo": person(raw.get("dpo"), json!({ "name": "", "address": "", "email": "", "phone": "" })),
-        "authority": person(raw.get("authority"), json!({ "name": DEFAULT_AUTHORITY, "address": "", "website": "" })),
+        "controller": party(raw.get("controller"), &[("name", ""), ("address", ""), ("representedBy", "")]),
+        "dpo": party(raw.get("dpo"), &[("name", ""), ("address", ""), ("email", ""), ("phone", "")]),
+        "authority": party(raw.get("authority"), &[("name", DEFAULT_AUTHORITY), ("address", ""), ("website", "")]),
     })
 }
 

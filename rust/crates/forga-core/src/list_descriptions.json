@@ -1,0 +1,50 @@
+{
+  "masterdata.phones": {
+    "de": "Für die Abteilung steht die Handynummer nur bei Personen mit Einwilligung, sonst „über Gruppenführer“; die Liste der Führungskräfte zeigt sie immer.",
+    "en": "For the department the mobile number is only shown for persons with consent, otherwise “via group leader”; the list of leaders always shows it."
+  },
+  "masterdata.complete": {
+    "de": "Alle Stammdaten je Person, einschließlich sensibler Felder.",
+    "en": "All master data per person, including sensitive fields."
+  },
+  "masterdata.birthdays": {
+    "de": "Runde Geburtstage sind markiert. Zum Aushang nur Personen mit Einwilligung.",
+    "en": "Milestone birthdays are marked. For posting only persons with consent."
+  },
+  "masterdata.breathing-apparatus": {
+    "de": "Personen mit gültiger Qualifikation. Die Tauglichkeit mit Fristen liefert das Modul Atemschutz.",
+    "en": "Persons with a valid qualification. Fitness with deadlines comes from the respiratory protection module."
+  },
+  "masterdata.driver-licenses": {
+    "de": "Personen der Zielgruppe mit Klassen, Befristung, letzter Kontrolle und Stand.",
+    "en": "Persons of the target group with classes, expiry, latest check and state."
+  },
+  "masterdata.driver-license-checks": {
+    "de": "Alle Kontrollen im Zeitraum mit Klassen und Befristung, Art, Prüfer und „Original vorgelegt“. Selbstkontrollen erscheinen als solche.",
+    "en": "All checks in the period with classes and expiry, method, examiner and \"original presented\". Self-checks appear as such."
+  },
+  "training.schedule": {
+    "de": "Alle Dienste eines Jahres mit Zeit, Ort und Verantwortlichem, je Abteilung oder gesamt",
+    "en": "All sessions of a year with time, place and person responsible, per department or in total"
+  },
+  "respiratory-protection.fitness": {
+    "de": "Alle Geräteträger mit Ampel und Fälligkeit jeder Bedingung",
+    "en": "All wearers with traffic light and due date of each condition"
+  },
+  "respiratory-protection.record": {
+    "de": "Nachweise einer Person mit Bestätigung durch den Kommandanten (FwDV 7)",
+    "en": "Evidence of a person with confirmation by the commander (FwDV 7)"
+  },
+  "respiratory-protection.track-planning": {
+    "de": "Geräteträger ohne Belastungsübung im laufenden Jahr",
+    "en": "Wearers without stress exercise this year"
+  },
+  "respiratory-protection.missing-this-year": {
+    "de": "Geräteträger ohne Unterweisung, Belastungsübung oder Übung/Einsatz seit dem 1. Januar",
+    "en": "Wearers without briefing, stress exercise or exercise/incident since 1 January"
+  },
+  "compensation.year-totals": {
+    "de": "Mit Hinweis auf die steuerfreien Beträge (R 3.12 LStR); keine Steuerberechnung",
+    "en": "With hint on the tax-free amounts; no tax calculation"
+  }
+}

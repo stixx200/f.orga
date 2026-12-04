@@ -50,7 +50,9 @@ pub fn routes(auth: AuthState) -> Router {
 /// Nest `GET /uninformed`: persons without recorded information and without a linked user who
 /// acknowledged the privacy notice; excludes left/anonymised/restricted persons.
 async fn uninformed(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let _user = authorize(&auth, &jar, &headers, PRIVACY_MANAGE).await?;
+    // A read: no CSRF header needed (Nest checks it for changing requests only).
+    let user = forga_core::guard::require_user(&auth, &jar, &headers).await?;
+    forga_core::guard::require_permission(&auth, &user, PRIVACY_MANAGE).await?;
     let rows = sqlx::query(
         r#"select p.id::text as id, p.first_name, p.last_name, p.status, p.joined_on::text as joined_on,
                   (select m.department_id::text from masterdata.membership m

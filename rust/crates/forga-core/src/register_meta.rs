@@ -203,8 +203,8 @@ const CATEGORY_META: &[CategoryMeta] = &[
     },
     CategoryMeta {
         key: "incidents.incidents",
-        name_de: "Einsätze",
-        name_en: "Incidents",
+        name_de: "Übrige Einsätze",
+        name_en: "Other incidents",
         event_de: "Alarm",
         event_en: "Alarm",
         default_years: None,
@@ -221,8 +221,8 @@ const CATEGORY_META: &[CategoryMeta] = &[
     },
     CategoryMeta {
         key: "training.sessions",
-        name_de: "Dienste und Ausbildung",
-        name_en: "Sessions and training",
+        name_de: "Übrige Dienste",
+        name_en: "Other sessions",
         event_de: "Beginn",
         event_en: "Start",
         default_years: None,

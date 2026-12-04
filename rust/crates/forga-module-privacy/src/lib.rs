@@ -3,6 +3,7 @@
 //! data-subject requests in `requests`; texts / notice / processing register in `texts` / `notice` / `register`).
 
 mod access_report;
+mod audit_references;
 mod activities;
 mod breach_tools;
 mod breaches;
@@ -42,6 +43,8 @@ const OPEN_REQUEST_STATUSES: &[&str] = &["received", "in-review", "extended"];
 const ACCESS_REPORT_AREA: &str = "privacy.access-report";
 
 /// Nest `AccessLog.registerArea` for the Art. 15 access report.
+pub use audit_references::register_audit_references;
+
 pub fn register_access_areas() {
     access_log::register_area(
         ACCESS_REPORT_AREA,

@@ -48,18 +48,18 @@ pub fn is_valid_pattern(pattern: &str) -> bool {
     catalog().iter().any(|p| matches_pattern(pattern, &p.id, p.explicit))
 }
 
-/// Nest `matches(pattern, permission, explicit)`.
+/// Nest `matches(pattern, permission, explicit)`: `*` covers everything, an exact id covers itself, the module
+/// wildcard does not cover explicit permissions.
 pub fn matches_pattern(pattern: &str, permission: &str, explicit: bool) -> bool {
-    if pattern == "*" {
-        return !explicit;
+    if pattern == "*" || pattern == permission {
+        return true;
     }
-    if let Some(prefix) = pattern.strip_suffix(".*") {
-        if explicit {
-            return false;
-        }
-        return permission.starts_with(&format!("{prefix}."));
+    if explicit {
+        return false;
     }
-    pattern == permission
+    pattern
+        .strip_suffix(".*")
+        .is_some_and(|prefix| permission.starts_with(&format!("{prefix}.")))
 }
 
 /// Expand a role pattern against the catalog (Nest `expand` / grant computation).

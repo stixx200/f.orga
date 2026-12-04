@@ -365,6 +365,15 @@ fn can(user: &AuthedUser, permission: &str) -> bool {
     user.permissions.contains_key(permission)
 }
 
+/// Descriptions of lists whose module code does not set one (taken from the Nest list definitions).
+fn list_description(id: &str) -> Option<Value> {
+    static DESCRIPTIONS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    DESCRIPTIONS
+        .get_or_init(|| serde_json::from_str(include_str!("list_descriptions.json")).unwrap_or(Value::Null))
+        .get(id)
+        .cloned()
+}
+
 /// List IDs in the order of the Nest `ListRegistry` (module load order).
 const NEST_LIST_ORDER: &[&str] = &[
     "masterdata.members",
@@ -502,11 +511,10 @@ async fn available(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
             let step_up = permissions_catalog::by_id(&e.meta.permission)
                 .map(|p| p.step_up)
                 .unwrap_or(false);
-            json!({
+            let mut info = json!({
                 "id": e.meta.id,
                 "module": e.meta.module,
                 "name": e.meta.name,
-                "description": e.meta.description,
                 "parameters": e.meta.parameters.iter().map(param_info).collect::<Vec<_>>(),
                 "signatureColumn": e.meta.signature_column,
                 "orientation": e.meta.orientation,
@@ -515,7 +523,13 @@ async fn available(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
                 "personalData": e.meta.personal_data_kind,
                 "purposes": purposes_for(&e.meta, &user),
                 "purposeRequired": e.meta.purpose_required(),
-            })
+            });
+            // Nest leaves the key out when a list has no description.
+            let description = e.meta.description.clone().filter(|d| !d.is_null()).or_else(|| list_description(&e.meta.id));
+            if let Some(description) = description {
+                info["description"] = description;
+            }
+            info
         })
         .collect();
     // Order of the Nest registry: module load order, then the order of the module's definitions.

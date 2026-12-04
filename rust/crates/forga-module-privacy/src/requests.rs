@@ -195,7 +195,7 @@ pub(crate) async fn deadlines(db: forga_core::db::Db) -> anyhow::Result<Vec<Dead
     Ok(out)
 }
 
-fn kind_label(kind: &str) -> (&str, &str) {
+pub(crate) fn kind_label(kind: &str) -> (&str, &str) {
     KIND_LABELS
         .iter()
         .find(|(k, _, _)| *k == kind)
@@ -208,7 +208,7 @@ fn format_day_de(date: &str) -> String {
 }
 
 /// Nest `formatDay`: `21.10.2026` (de) or `2026-10-21` (en).
-fn format_day(date: &str, language: &str) -> String {
+pub(crate) fn format_day(date: &str, language: &str) -> String {
     if date.is_empty() {
         return String::new();
     }
