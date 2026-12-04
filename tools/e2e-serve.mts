@@ -87,9 +87,12 @@ function webDirectory(): string {
   return web;
 }
 
-function startServer(env: NodeJS.ProcessEnv): ChildProcess {
-  const log = createWriteStream(join(OUT, 'server.log'));
-  const server = spawn(process.execPath, ['apps/server/dist/main.js'], {
+/** `FORGA_E2E_RUST_BIN=<path of forga-server>`: run the e2e tests against the Rust backend instead of the Node one. */
+const RUST_BIN = process.env['FORGA_E2E_RUST_BIN'];
+
+function startServer(env: NodeJS.ProcessEnv, rust = false): ChildProcess {
+  const log = createWriteStream(join(OUT, rust ? 'server-rust.log' : 'server.log'));
+  const server = spawn(rust ? (RUST_BIN as string) : process.execPath, rust ? [] : ['apps/server/dist/main.js'], {
     cwd: ROOT,
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -143,7 +146,7 @@ async function main(): Promise<void> {
 
   const setupToken = randomBytes(16).toString('hex');
   const web = webDirectory();
-  const server = startServer({
+  const serverEnv = {
     NODE_ENV: 'production',
     PORT: String(PORT),
     DATABASE_URL,
@@ -163,7 +166,17 @@ async function main(): Promise<void> {
     FORGA_MAINTENANCE_FILE: join(OUT, 'maintenance'),
     FORGA_BACKUP_ROOT: BACKUP_ROOT,
     FORGA_IMPORT_URL_ALLOW_PRIVATE: 'true',
-  });
+  };
+  if (RUST_BIN) {
+    // The Rust server does not migrate: the Node server creates the schema once, then the Rust server takes over.
+    const migrator = startServer(serverEnv);
+    await waitForServer(migrator);
+    await new Promise<void>((done) => {
+      migrator.on('exit', () => done());
+      migrator.kill('SIGTERM');
+    });
+  }
+  const server = startServer(serverEnv, Boolean(RUST_BIN));
 
   const stop = () => {
     if (server.exitCode === null) {

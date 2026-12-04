@@ -1,0 +1,99 @@
+//! What Nest does around the API (`apps/server`: `ServeStaticModule`, `securityHeaders`, plugin frontends):
+//! the built frontends from `FORGA_WEB_DIR` (`shell` at `/`, `modules/<id>` at `/modules/<id>/`), the security headers
+//! on every response and the answer for unknown routes. Without `FORGA_WEB_DIR` only the API is served (development:
+//! the Vite server of the shell does the rest).
+
+use std::path::PathBuf;
+
+use axum::extract::Request;
+use axum::http::{HeaderValue, Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
+use serde_json::json;
+use tower::ServiceExt;
+use tower_http::services::{ServeDir, ServeFile};
+
+/// Content Security Policy of the shell, the module frontends and the API documentation (Nest `CONTENT_SECURITY_POLICY`).
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; \
+object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
+/// Camera and NFC only for f.orga itself (Nest `PERMISSIONS_POLICY`).
+const PERMISSIONS_POLICY: &str = "camera=(self), nfc=(self), microphone=(), geolocation=(), payment=(), usb=(), display-capture=()";
+
+/// Security headers on every response; a response that sets its own, stricter CSP (attachments, assets) keeps it.
+/// HSTS only for requests that came over HTTPS through a trusted proxy (`FORGA_TRUST_PROXY`).
+pub async fn security_headers(request: Request, next: Next) -> Response {
+    let secure = std::env::var("FORGA_TRUST_PROXY").map(|v| !v.is_empty()).unwrap_or(false)
+        && request
+            .headers()
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(',').next().map(str::trim) == Some("https"));
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    if !headers.contains_key("content-security-policy") {
+        headers.insert("content-security-policy", HeaderValue::from_static(CONTENT_SECURITY_POLICY));
+    }
+    headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    headers.insert("referrer-policy", HeaderValue::from_static("same-origin"));
+    headers.insert("permissions-policy", HeaderValue::from_static(PERMISSIONS_POLICY));
+    headers.insert("cross-origin-opener-policy", HeaderValue::from_static("same-origin"));
+    if secure {
+        headers.insert("strict-transport-security", HeaderValue::from_static("max-age=63072000; includeSubDomains"));
+    }
+    response
+}
+
+/// Express' answer for a route that does not exist: `{ message: "Cannot GET /x", error: "Not Found", statusCode: 404 }`.
+fn cannot(method: &Method, path: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "message": format!("Cannot {method} {path}"), "error": "Not Found", "statusCode": 404 })),
+    )
+        .into_response()
+}
+
+/// The fallback of the application: unknown API routes (and known paths with another method) answer like Nest;
+/// everything else comes from the built frontends, the shell with `index.html` for client-side routes.
+pub fn fallback(web_dir: Option<PathBuf>) -> Router {
+    Router::new().fallback(move |request: Request| {
+        let web_dir = web_dir.clone();
+        async move {
+            let path = request.uri().path().to_string();
+            let method = request.method().clone();
+            let Some(web_dir) = web_dir else { return cannot(&method, &path) };
+            if path.starts_with("/api/") || path == "/api" {
+                return cannot(&method, &path);
+            }
+            if method != Method::GET && method != Method::HEAD {
+                return cannot(&method, &path);
+            }
+            // `/modules/<id>/…`: the files of the module frontends, no client-side fallback.
+            if let Some(rest) = path.strip_prefix("/modules/") {
+                let mut request = request;
+                let uri = format!("/{rest}{}", request.uri().query().map(|q| format!("?{q}")).unwrap_or_default());
+                if let Ok(uri) = uri.parse() {
+                    *request.uri_mut() = uri;
+                }
+                return match ServeDir::new(web_dir.join("modules")).oneshot(request).await {
+                    Ok(response) if response.status() != StatusCode::NOT_FOUND => response.map(axum::body::Body::new),
+                    _ => (StatusCode::NOT_FOUND, "Not Found").into_response(),
+                };
+            }
+            let shell = web_dir.join("shell");
+            let service = ServeDir::new(&shell).fallback(ServeFile::new(shell.join("index.html")));
+            match service.oneshot(request).await {
+                Ok(response) => response.map(axum::body::Body::new),
+                Err(_) => cannot(&method, &path),
+            }
+        }
+    })
+}
+
+/// A known path with another method: Express answers "Cannot POST /x" with 404, not 405.
+pub async fn method_not_allowed(request: Request) -> Response {
+    cannot(request.method(), request.uri().path())
+}

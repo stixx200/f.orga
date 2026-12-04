@@ -268,8 +268,11 @@ async fn main() -> anyhow::Result<()> {
         ))
         // Nest `MaintenanceMiddleware`: 503 `{ code: "maintenance", retryAfter }` during restore.
         .route_layer(axum::middleware::from_fn(forga_core::status_parity::apply_nest_status))
+        .merge(forga_core::web_serving::fallback(std::env::var("FORGA_WEB_DIR").ok().filter(|d| !d.is_empty()).map(std::path::PathBuf::from)))
         .layer(axum::middleware::from_fn(forga_module_backup::maintenance_middleware))
-        .layer(axum::middleware::from_fn(forga_core::error::map_json_rejections));
+        .method_not_allowed_fallback(forga_core::web_serving::method_not_allowed)
+        .layer(axum::middleware::from_fn(forga_core::error::map_json_rejections))
+        .layer(axum::middleware::from_fn(forga_core::web_serving::security_headers));
 
     tracing::info!("f.orga (Rust) listening on http://{listen}");
     let listener = TcpListener::bind(&listen).await?;
