@@ -99,7 +99,7 @@ async fn build_manifest(
     let migrations: Vec<String> = sqlx::query_scalar("select name from forga_migrations order by id")
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(forga_core::error::log_default);
     let modules: Vec<Value> = MODULE_IDS
         .iter()
         .map(|id| json!({ "id": id, "version": APP_VERSION, "plugin": false }))

@@ -96,15 +96,15 @@ async fn export_person(auth: &AuthState, person_id: &str) -> ApiResult<Value> {
     let audit_rows = sqlx::query(
         r#"select timestamp, user_id, impersonator_id, action, details
            from core.audit
-           where user_id = any($1::uuid[])
-              or impersonator_id = any($1::uuid[])
-              or details->>'userId' = any($1)
+           where user_id = any($1::text[])
+              or impersonator_id = any($1::text[])
+              or details->>'userId' = any($1::text[])
            order by timestamp"#,
     )
     .bind(&ids)
     .fetch_all(&auth.db.pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(crate::error::log_default);
     let audit: Vec<Value> = audit_rows
         .into_iter()
         .map(|r| {

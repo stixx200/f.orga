@@ -188,7 +188,7 @@ async fn search_masterdata(auth: &AuthState, user: &AuthedUser, query: &str) -> 
         .bind(pid)
         .fetch_all(&auth.db.pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(forga_core::error::log_default)
     } else {
         vec![]
     };
@@ -197,7 +197,7 @@ async fn search_masterdata(auth: &AuthState, user: &AuthedUser, query: &str) -> 
         sqlx::query(r#"select id::text as id, name from masterdata.department"#)
             .fetch_all(&auth.db.pool)
             .await
-            .unwrap_or_default()
+            .unwrap_or_else(forga_core::error::log_default)
             .into_iter()
             .map(|r| (r.get("id"), r.get("name")))
             .collect();

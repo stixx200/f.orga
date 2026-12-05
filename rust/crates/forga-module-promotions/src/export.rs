@@ -28,7 +28,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
     let lists = sqlx::query(r#"select to_jsonb(t) from promotions.promotion_list t order by t.reference_date"#)
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(forga_core::error::log_default);
     let mut list_entries = Vec::new();
     for row in lists {
         let raw: Value = row.try_get(0).unwrap_or(Value::Null);

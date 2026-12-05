@@ -68,7 +68,7 @@ async fn list_tasks(
         .unwrap_or_else(berlin_today);
     let restricted = crate::privacy::restricted_ids(&auth.db.pool, None)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(crate::error::log_default);
     let inactive: HashSet<String> =
         sqlx::query_scalar::<_, String>("select id from core.module where active = false")
             .fetch_all(&auth.db.pool)

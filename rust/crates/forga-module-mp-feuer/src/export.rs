@@ -30,7 +30,7 @@ async fn export_all(auth: &forga_core::auth::AuthState) -> ApiResult<Value> {
     )
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
 
     let runs: Vec<Value> = runs
         .into_iter()
@@ -105,7 +105,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
     )
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
 
     let mut matches = Vec::new();
     for d in datasets {

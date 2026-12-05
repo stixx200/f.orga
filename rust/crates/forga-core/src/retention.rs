@@ -1828,7 +1828,7 @@ pub async fn categories_dto(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
             let rows = sqlx::query("select key, name from training.session_type order by sort_order asc, key asc")
                 .fetch_all(pool)
                 .await
-                .unwrap_or_default();
+                .unwrap_or_else(crate::error::log_default);
             rows.iter()
                 .map(|r| {
                     let name: Value = r.get("name");

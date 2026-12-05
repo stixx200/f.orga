@@ -89,7 +89,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
     .bind(person_id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default()
+    .unwrap_or_else(forga_core::error::log_default)
     .into_iter()
     .map(|r| nest_row(r, GROUP, &[]))
     .collect::<Vec<_>>();
@@ -104,7 +104,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
         &[],
     )
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
 
     Ok(json!({
         "person": person,

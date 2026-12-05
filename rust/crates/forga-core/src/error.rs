@@ -137,3 +137,9 @@ pub async fn map_json_rejections(request: axum::extract::Request, next: axum::mi
     }
     validation_failed(json!(issues)).into_response()
 }
+
+/// A read that falls back to an empty result must not hide a broken query: log it.
+pub fn log_default<T: Default, E: std::fmt::Display>(error: E) -> T {
+    tracing::error!(%error, "query failed, falling back to an empty result");
+    T::default()
+}

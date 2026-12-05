@@ -38,7 +38,7 @@ pub async fn colors(pool: &PgPool, person_ids: &[String], date: &str) -> HashMap
     };
     f(pool.clone(), person_ids.to_vec(), date.to_string())
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(crate::error::log_default)
 }
 
 type ViewFuture = Pin<Box<dyn Future<Output = anyhow::Result<Option<serde_json::Value>>> + Send>>;

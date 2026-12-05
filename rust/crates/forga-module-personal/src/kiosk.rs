@@ -450,7 +450,7 @@ async fn recent_incidents(pool: &PgPool, person_id: &str) -> ApiResult<Vec<Value
     .bind(person_id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
 
     let mut by_incident: Vec<(Uuid, Value, f64)> = Vec::new();
     for r in rows {
@@ -519,7 +519,7 @@ async fn recent_sessions(pool: &PgPool, person_id: &str) -> ApiResult<Vec<Value>
     .bind(person_id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     Ok(rows
         .into_iter()
         .map(|r| {
@@ -548,7 +548,7 @@ async fn upcoming_sessions(pool: &PgPool, department_ids: &[String]) -> ApiResul
     .bind(department_ids)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     Ok(rows
         .into_iter()
         .map(|r| {
@@ -574,7 +574,7 @@ async fn held_clothing(pool: &PgPool, person_id: &str) -> ApiResult<Vec<Value>> 
     .bind(person_id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     Ok(rows
         .into_iter()
         .map(|r| {

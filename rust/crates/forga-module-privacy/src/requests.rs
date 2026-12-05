@@ -168,7 +168,7 @@ pub(crate) async fn deadlines(db: forga_core::db::Db) -> anyhow::Result<Vec<Dead
             let area_label = area_label(area);
             let depts = person_departments(&db.pool, person_id.as_deref().unwrap())
                 .await
-                .unwrap_or_default();
+                .unwrap_or_else(forga_core::error::log_default);
             out.push(DeadlineInput {
                 id: format!("privacy-rectification:{id}"),
                 kind: "privacy-rectification".into(),

@@ -286,7 +286,7 @@ async fn search(
     let restricted: HashSet<String> =
         crate::privacy::restricted_ids(&auth.db.pool, Some(&person_ids))
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(crate::error::log_default);
     let hits: Vec<Value> = hits
         .into_iter()
         .filter(|h| {

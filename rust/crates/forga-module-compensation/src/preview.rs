@@ -393,7 +393,7 @@ async fn preview(
     .bind(incident.get::<Uuid, _>("id"))
     .fetch_all(&auth.db.pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
 
     let report_ids: Vec<Uuid> = reports.iter().map(|r| r.get("id")).collect();
     let personnel = if report_ids.is_empty() {
@@ -407,7 +407,7 @@ async fn preview(
         .bind(&report_ids)
         .fetch_all(&auth.db.pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(forga_core::error::log_default)
     };
     let vehicles = if report_ids.is_empty() {
         vec![]
@@ -419,7 +419,7 @@ async fn preview(
         .bind(&report_ids)
         .fetch_all(&auth.db.pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(forga_core::error::log_default)
     };
 
     let person_ids: Vec<String> = personnel

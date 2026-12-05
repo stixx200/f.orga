@@ -821,7 +821,7 @@ fn register_birthdays() {
                     .bind(&ids)
                     .fetch_all(&auth.db.pool)
                     .await
-                    .unwrap_or_default()
+                    .unwrap_or_else(forga_core::error::log_default)
                     .into_iter()
                     .collect()
                 };
@@ -1644,7 +1644,7 @@ fn register_course_year() {
             .bind(department_id)
             .fetch_all(&auth.db.pool)
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(forga_core::error::log_default);
             let departments = departments(&auth).await.unwrap_or_default();
             let mut person_ids = Vec::new();
             let rows: Vec<Value> = rows_db
@@ -1747,7 +1747,7 @@ fn register_driver_licenses() {
                 .bind(&ids)
                 .fetch_all(&auth.db.pool)
                 .await
-                .unwrap_or_default()
+                .unwrap_or_else(forga_core::error::log_default)
                 {
                     last_check.insert(
                         r.get("person_id"),
@@ -1761,7 +1761,7 @@ fn register_driver_licenses() {
                 .bind(&ids)
                 .fetch_all(&auth.db.pool)
                 .await
-                .unwrap_or_default()
+                .unwrap_or_else(forga_core::error::log_default)
                 .into_iter()
                 .collect();
                 for r in sqlx::query(
@@ -1774,7 +1774,7 @@ fn register_driver_licenses() {
                 .bind(&ids)
                 .fetch_all(&auth.db.pool)
                 .await
-                .unwrap_or_default()
+                .unwrap_or_else(forga_core::error::log_default)
                 {
                     open_requests
                         .entry(r.get("person_id"))
@@ -1941,7 +1941,7 @@ fn register_driver_license_checks() {
             .bind(&ids)
             .fetch_all(&auth.db.pool)
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(forga_core::error::log_default);
             let departments = departments(&auth).await.unwrap_or_default();
             let yes = if language == "en" { "yes" } else { "ja" };
             let no = if language == "en" { "no" } else { "nein" };

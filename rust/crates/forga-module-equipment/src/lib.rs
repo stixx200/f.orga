@@ -329,7 +329,7 @@ async fn item_candidates(auth: &AuthState, id: &str) -> Vec<(Uuid, String, Strin
     let rows = sqlx::query("select id, category_key, type_key, name, department_id from equipment.item")
         .fetch_all(&auth.db.pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(forga_core::error::log_default);
     rows.into_iter()
         .filter(|r| {
             equipment_group_key(

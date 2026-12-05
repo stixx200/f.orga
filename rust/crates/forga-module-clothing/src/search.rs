@@ -46,7 +46,7 @@ async fn article_names(auth: &AuthState) -> HashMap<String, Value> {
     sqlx::query(r#"select key, name from clothing.article"#)
         .fetch_all(&auth.db.pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(forga_core::error::log_default)
         .into_iter()
         .map(|r| (r.get::<String, _>("key"), r.get::<Value, _>("name")))
         .collect()

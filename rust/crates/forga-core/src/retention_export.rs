@@ -502,7 +502,7 @@ async fn export_sessions(pool: &PgPool, ids: &[String]) -> Result<HashMap<String
     let types: HashMap<String, Value> = sqlx::query(r#"select key, name from training.session_type"#)
         .fetch_all(pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(crate::error::log_default)
         .into_iter()
         .map(|r| (r.get("key"), r.get("name")))
         .collect();

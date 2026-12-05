@@ -788,7 +788,7 @@ async fn block_info_terminal_keys(pool: &PgPool, user: &AuthedUser) -> ApiResult
     )
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     if terminals.is_empty() {
         return Ok(0);
     }
@@ -820,7 +820,7 @@ async fn block_personal_keys(pool: &PgPool, user: &AuthedUser) -> ApiResult<i64>
     )
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     if links.is_empty() {
         return Ok(0);
     }

@@ -65,7 +65,7 @@ pub async fn active_units(pool: &PgPool) -> Vec<&'static Unit> {
     let inactive: Vec<String> = sqlx::query_scalar("select id from core.module where not active")
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(forga_core::error::log_default);
     UNITS.iter().filter(|u| !inactive.iter().any(|m| m == u.module)).collect()
 }
 

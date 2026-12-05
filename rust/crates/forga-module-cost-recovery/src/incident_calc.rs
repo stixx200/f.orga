@@ -504,7 +504,7 @@ pub async fn calculate(pool: &PgPool, incident: &IncidentForCostRecovery, config
     )
     .fetch_all(pool)
     .await
-    .unwrap_or_default()
+    .unwrap_or_else(forga_core::error::log_default)
     .into_iter()
     .collect();
 
@@ -630,7 +630,7 @@ pub async fn calculate(pool: &PgPool, incident: &IncidentForCostRecovery, config
         .bind(&report.report_id)
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(forga_core::error::log_default);
 
         for used in usage_rows {
             let category: String = used.get("category_key");

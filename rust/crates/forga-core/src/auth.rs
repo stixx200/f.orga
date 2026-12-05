@@ -1333,7 +1333,7 @@ pub async fn step_up_enrolment_counts(pool: &PgPool) -> Result<(i64, i64), sqlx:
     )
     .fetch_all(pool)
     .await
-    .unwrap_or_default()
+    .unwrap_or_else(crate::error::log_default)
     .into_iter()
     .collect();
     let mut needing = 0_i64;

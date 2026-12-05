@@ -529,6 +529,7 @@ async fn persons(
     State(auth): State<AuthState>,
     jar: CookieJar,
     headers: HeaderMap,
+    axum::extract::Query(filter): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
     let scope = Scope::load(&auth.db.pool, &user).await?;
@@ -558,19 +559,68 @@ async fn persons(
         }
     }
 
-    let visibility_sql = if brigade_visible {
-        String::new()
-    } else {
-        // Nest visibleWhere: current membership in grant (left members excluded by status filter below).
-        " and exists (
+    // $1 visible departments (null = brigade-wide), $2 status, $3 include left, $4 department,
+    // $5 qualification, $6 departments with the personnel file (null = brigade-wide), $7.. search words.
+    let visibility_sql = " and ($1::uuid[] is null or exists (
               select 1 from masterdata.membership m_vis
               where m_vis.person_id = p.id
                 and m_vis.department_id = any($1::uuid[])
                 and m_vis.\"from\" <= current_date
                 and (m_vis.\"to\" is null or m_vis.\"to\" >= current_date)
-            )"
-        .to_string()
+            ))";
+    let visible_bind: Option<Vec<Uuid>> = if brigade_visible { None } else { Some(visible_depts.clone()) };
+    let status = filter.get("status").filter(|v| !v.is_empty()).cloned();
+    let include_left = filter.get("includeLeft").map(|v| v == "true").unwrap_or(false);
+    let department: Option<Uuid> = match filter.get("departmentId").filter(|v| !v.is_empty()) {
+        Some(v) => match Uuid::parse_str(v) {
+            Ok(u) => Some(u),
+            Err(_) => return Ok(Json(json!([]))),
+        },
+        None => None,
     };
+    let qualification = filter.get("qualification").filter(|v| !v.is_empty()).cloned();
+    // Qualifications belong to the personnel file: filtering by them stays within the readable scope.
+    if qualification.is_some() && !has_read {
+        return Ok(Json(json!([])));
+    }
+    let (visible_bind, visibility_sql) = if qualification.is_some() && has_read {
+        let read_all = matches!(scope.grant(PERSONS_READ), Some(Grant::Brigade));
+        if read_all {
+            (None, visibility_sql)
+        } else {
+            let mut ids: Vec<Uuid> = Vec::new();
+            for id in scope.covered_departments(PERSONS_READ).unwrap_or_default() {
+                if let Ok(u) = Uuid::parse_str(&id) {
+                    ids.push(u);
+                }
+            }
+            (Some(ids), visibility_sql)
+        }
+    } else {
+        (visible_bind, visibility_sql)
+    };
+    let read_bind: Option<Vec<Uuid>> = if matches!(scope.grant(PERSONS_READ), Some(Grant::Brigade)) {
+        None
+    } else {
+        let mut ids: Vec<Uuid> = Vec::new();
+        for id in scope.covered_departments(PERSONS_READ).unwrap_or_default() {
+            if let Ok(u) = Uuid::parse_str(&id) {
+                ids.push(u);
+            }
+        }
+        Some(ids)
+    };
+    let personnel_expr = if has_read {
+        "(case when $6::uuid[] is null or exists (select 1 from masterdata.membership m_pn where m_pn.person_id = p.id and m_pn.department_id = any($6::uuid[]) and m_pn.\"from\" <= current_date and (m_pn.\"to\" is null or m_pn.\"to\" >= current_date)) then p.personnel_number end)"
+    } else {
+        "null::text"
+    };
+    let words = forga_core::data_api::words_where_sql(
+        filter.get("q").map(String::as_str).unwrap_or(""),
+        &["p.first_name", "p.last_name", personnel_expr],
+        7,
+    );
+    let words_sql = words.as_ref().map(|w| format!(" and {}", w.sql)).unwrap_or_default();
 
     // Nest `notRestricted` / ProcessingRestrictions.active — skip Art. 18 while privacy inactive.
     let not_restricted = forga_core::privacy::not_restricted_sql(&auth.db.pool, "p.id::text").await;
@@ -589,21 +639,29 @@ async fn persons(
                      from masterdata.person_qualification q
                      where q.person_id = p.id and (q.valid_until is null or q.valid_until >= current_date)), '[]'::jsonb) as qualifications
            from masterdata.person p
-           where p.status <> 'left'
+           where (($2::text is not null and p.status = $2) or ($2::text is null and ($3::bool or p.status <> 'left')))
+             and ($4::uuid is null or exists (select 1 from masterdata.membership m_d where m_d.person_id = p.id and m_d.department_id = $4))
+             and ($5::text is null or exists (select 1 from masterdata.person_qualification q_f where q_f.person_id = p.id and q_f.qualification = $5))
              {not_restricted}
              {visibility_sql}
+             {words_sql}
            order by p.last_name, p.first_name
            limit 2000"#
     );
 
-    let rows = if brigade_visible {
-        sqlx::query(&sql).fetch_all(&auth.db.pool).await?
-    } else {
-        sqlx::query(&sql)
-            .bind(&visible_depts)
-            .fetch_all(&auth.db.pool)
-            .await?
-    };
+    let mut query = sqlx::query(&sql)
+        .bind(visible_bind)
+        .bind(status)
+        .bind(include_left)
+        .bind(department)
+        .bind(qualification)
+        .bind(read_bind);
+    if let Some(w) = &words {
+        for like in &w.likes {
+            query = query.bind(like);
+        }
+    }
+    let rows = query.fetch_all(&auth.db.pool).await?;
 
     let items: Vec<Value> = rows
         .into_iter()

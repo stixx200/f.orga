@@ -357,7 +357,7 @@ async fn anonymize(pool: PgPool, person_ids: Vec<String>, _ctx: AnonymizeContext
     .bind(&person_ids)
     .fetch_all(&pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(crate::error::log_default);
     if !mappings.is_empty() {
         let texts: Vec<String> = mappings.iter().map(|id| id.to_string()).collect();
         sqlx::query("delete from core.history where entity = 'core.import_mapping' and entity_id = any($1)")

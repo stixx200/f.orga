@@ -83,7 +83,7 @@ pub async fn publish_saved(auth: &AuthState, report_id: Uuid) {
     .bind(report_id)
     .fetch_all(ctx.pool())
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     let personnel: Vec<Value> = people
         .iter()
         .map(|p| {

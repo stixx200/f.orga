@@ -468,7 +468,7 @@ async fn terminal_sessions(
     .bind(to + Duration::minutes(before))
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     Ok(rows
         .into_iter()
         .map(|r| {
@@ -519,7 +519,7 @@ pub async fn members(auth: &AuthState, terminal: &Terminal, department_id: Optio
     .bind(statuses)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     Ok(json!(rows
         .into_iter()
         .map(|r| json!({
@@ -566,7 +566,7 @@ pub async fn search(auth: &AuthState, terminal: &Terminal, department_id: Option
     .bind(&pattern)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     Ok(json!(rows
         .into_iter()
         .map(|r| json!({
@@ -786,7 +786,7 @@ async fn load_open_report(
     .bind(&listed)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     let mut vehicle_dtos: Vec<Value> = vehicles
         .into_iter()
         .map(|v| {
@@ -822,7 +822,7 @@ async fn load_open_report(
     )
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
 
     Ok(json!({
         "reportId": id.to_string(),
@@ -1742,7 +1742,7 @@ async fn open_session(
     .bind(id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     let attendance = att
         .into_iter()
         .map(|a| {
@@ -2191,7 +2191,7 @@ pub async fn driver_license(auth: &AuthState, terminal: &Terminal, body: Value) 
     let original_due = last_in_person.is_none()
         || in_person_due_on.as_deref().is_some_and(|d| d <= today.as_str())
         || sqlx::query_scalar::<_, bool>(
-            "select exists(select 1 from masterdata.driver_license_request where person_id = $1 and fulfilled_at is null)",
+            "select exists(select 1 from masterdata.driver_license_request where person_id = $1 and completed_by_check_id is null and withdrawn_at is null)",
         )
         .bind(person_id)
         .fetch_optional(pool)

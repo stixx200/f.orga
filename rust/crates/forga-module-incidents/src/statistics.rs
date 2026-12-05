@@ -568,7 +568,7 @@ async fn compute(auth: &AuthState, year: i32, corrections: &Value) -> ApiResult<
     .bind(end)
     .fetch_all(&auth.db.pool)
     .await
-    .unwrap_or_default()
+    .unwrap_or_else(forga_core::error::log_default)
     .into_iter()
     .map(|r| {
         let ids: Value = r.get("department_ids");

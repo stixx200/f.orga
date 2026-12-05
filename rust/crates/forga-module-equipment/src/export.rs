@@ -37,7 +37,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
     .bind(person_id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
 
     let defects = if user_ids.is_empty() {
         vec![]
@@ -52,7 +52,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
         .bind(&user_ids)
         .fetch_all(pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(forga_core::error::log_default)
     };
     let reported_defects: Vec<Value> = defects
         .into_iter()
@@ -83,7 +83,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
     .bind(person_id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     let inspections: Vec<Value> = inspections
         .into_iter()
         .map(|r| {
@@ -112,7 +112,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
         .bind(&user_ids)
         .fetch_all(pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(forga_core::error::log_default)
         .into_iter()
         .flat_map(|keys| match keys {
             Value::Array(arr) => arr,

@@ -296,7 +296,7 @@ pub async fn fitness_colors(pool: &PgPool, person_ids: &[String], date: &str) ->
     .bind(person_ids)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     let mut by_person: HashMap<String, Vec<FitnessEvidence>> = HashMap::new();
     for r in evidence_rows {
         let person_id: String = r.get("person_id");

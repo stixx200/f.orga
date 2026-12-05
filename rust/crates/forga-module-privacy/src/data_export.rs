@@ -120,7 +120,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
     .bind(person_id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
 
     let acknowledgements = if user_ids.is_empty() {
         vec![]
@@ -133,7 +133,7 @@ async fn export_person(auth: &forga_core::auth::AuthState, person_id: &str) -> A
         .bind(&user_ids)
         .fetch_all(pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(forga_core::error::log_default)
         .into_iter()
         .map(|r| {
             let at: chrono::DateTime<chrono::Utc> = r.get("acknowledged_at");

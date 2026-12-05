@@ -155,7 +155,7 @@ async fn item_incidents(
     .bind(id)
     .fetch_all(&mut *conn)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(forga_core::error::log_default);
     let items: Vec<Value> = rows
         .into_iter()
         .map(|r| {
@@ -1682,14 +1682,14 @@ async fn me_items(
     )
     .fetch_all(&auth.db.pool)
     .await
-    .unwrap_or_default()
+    .unwrap_or_else(forga_core::error::log_default)
     .into_iter()
     .map(|r| (r.get("id"), r.get("label")))
     .collect();
     let stations: HashMap<String, String> = sqlx::query(r#"select id::text as id, name from masterdata.station"#)
         .fetch_all(&auth.db.pool)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(forga_core::error::log_default)
         .into_iter()
         .map(|r| (r.get("id"), r.get("name")))
         .collect();
