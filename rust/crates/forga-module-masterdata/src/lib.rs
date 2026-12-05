@@ -493,12 +493,17 @@ async fn catalog(
     State(auth): State<AuthState>,
     jar: CookieJar,
     headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
     let _user = require_user(&auth, &jar, &headers).await?;
+    let kind = q.get("kind").filter(|k| !k.is_empty()).cloned();
     let rows = sqlx::query(
         r#"select id, kind, key, name, sort_order, active, attributes, version
-           from masterdata.catalog_entry order by kind, key"#,
+           from masterdata.catalog_entry
+           where ($1::text is null or kind = $1)
+           order by kind, sort_order, key"#,
     )
+    .bind(kind)
     .fetch_all(&auth.db.pool)
     .await?;
     let items: Vec<Value> = rows.iter().map(catalog_json).collect();
