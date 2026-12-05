@@ -74,6 +74,14 @@ fn short_date_time(ts: chrono::DateTime<chrono::Utc>, language: &str) -> String 
     }
 }
 
+/// Name of a unit (Nest `IncidentUnitsRegistry`: the duty officer unit is shown as "EvD").
+fn unit_label(unit: &str) -> String {
+    match unit {
+        "duty-officer" => "EvD".to_string(),
+        other => other.to_string(),
+    }
+}
+
 fn register_open_reports() {
     let meta = meta_from_catalog("incidents.open-reports", READ, true)
         .expect("catalog")
@@ -171,7 +179,7 @@ fn register_open_reports() {
                 let ts: chrono::DateTime<chrono::Utc> = r.get("alarmed_at");
                 rows.push(json!({
                     "author": author,
-                    "department": r.get::<Option<String>, _>("department_name").or(unit).unwrap_or_default(),
+                    "department": r.get::<Option<String>, _>("department_name").or(unit.map(|u| unit_label(&u))).unwrap_or_default(),
                     "dispatchNumber": r.get::<String, _>("dispatch_number"),
                     "alarmedAt": short_date_time(ts, &language),
                     "keyword": r.get::<String, _>("alarm_keyword"),
@@ -180,10 +188,6 @@ fn register_open_reports() {
                     "warnings": warnings,
                 }));
             }
-            rows.sort_by(|a, b| {
-                a.get("author").and_then(Value::as_str).unwrap_or("")
-                    .cmp(b.get("author").and_then(Value::as_str).unwrap_or(""))
-            });
             Ok(ListData {
                 title: list_title(&name, &language),
                 subtitle: None,
@@ -261,7 +265,7 @@ fn register_incidents() {
                         "keyword": r.get::<String, _>("alarm_keyword"),
                         "location": location,
                         "department": r.get::<Option<String>, _>("department_name")
-                            .or_else(|| r.get::<Option<String>, _>("unit"))
+                            .or_else(|| r.get::<Option<String>, _>("unit").map(|u| unit_label(&u)))
                             .unwrap_or_default(),
                         "primary": r.get::<bool, _>("primary"),
                         "status": status_label(&status, &language),

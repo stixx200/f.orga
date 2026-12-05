@@ -915,8 +915,8 @@ fn register_jubilees() {
     let name = meta.name.clone();
     let columns = json!([
         list_column("name", "Name", "Name", Some(2.0), None),
-        list_column("years", "Jahre", "Years", Some(0.7), Some("right")),
         list_column("joinedOn", "Eintritt", "Joined", None, None),
+        list_column("years", "Jahre", "Years", Some(0.6), Some("right")),
         list_column("department", "Abteilung", "Department", Some(1.5), None),
     ]);
     register_list(meta, move |auth, user, params, language, _purpose| {
