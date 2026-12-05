@@ -15,6 +15,7 @@ pub mod core_export;
 pub mod core_reads;
 pub mod core_tasks;
 pub mod crypto;
+pub mod collation;
 pub mod data_api;
 pub mod db;
 pub mod digest;

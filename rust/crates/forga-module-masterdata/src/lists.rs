@@ -395,11 +395,11 @@ fn register_members() {
     let columns = json!([
         list_column("name", "Name", "Name", Some(2.0), None),
         list_column("department", "Abteilung", "Department", Some(1.5), None),
-        list_column("rank", "Dienstgrad", "Rank", None, None),
+        list_column("rank", "Dienstgrad", "Rank", Some(1.5), None),
         list_column("status", "Status", "Status", None, None),
         list_column("joinedOn", "Eintritt", "Joined", None, None),
-        list_column("phoneMobile", "Mobil", "Mobile", None, None),
-        list_column("email", "E-Mail", "E-mail", None, None),
+        list_column("phoneMobile", "Mobil", "Mobile", Some(1.2), None),
+        list_column("email", "E-Mail", "E-mail", Some(2.0), None),
     ]);
     register_list(meta, move |auth, user, params, language, purpose| {
         let columns = columns.clone();
@@ -1001,14 +1001,9 @@ fn register_qualification_matrix() {
             for c in &catalog {
                 let key: String = c.get("key");
                 let label_obj: Value = c.get("name");
-                let label = label_obj
-                    .get(&language)
-                    .or_else(|| label_obj.get("de"))
-                    .and_then(Value::as_str)
-                    .unwrap_or(&key);
                 columns.push(json!({
                     "key": key,
-                    "label": { "de": label, "en": label },
+                    "label": label_obj,
                     "width": 0.8,
                     "align": "center"
                 }));
@@ -1243,9 +1238,9 @@ fn register_age_limits() {
     let name = meta.name.clone();
     let columns = json!([
         list_column("name", "Name", "Name", Some(2.0), None),
-        list_column("age", "Alter", "Age", Some(0.7), Some("right")),
         list_column("birthDate", "Geburtsdatum", "Date of birth", None, None),
-        list_column("meaning", "Bedeutung", "Meaning", Some(2.0), None),
+        list_column("age", "Alter", "Age", Some(0.5), Some("right")),
+        list_column("meaning", "Bedeutung", "Meaning", Some(3.0), None),
         list_column("department", "Abteilung", "Department", Some(1.5), None),
     ]);
     register_list(meta, move |auth, user, params, language, purpose| {
@@ -1407,10 +1402,10 @@ fn register_strength() {
         list_column("active", "Aktiv", "Active", Some(1.0), Some("right")),
         list_column("probation", "Probezeit", "Probation", Some(1.0), Some("right")),
         list_column("youth", "Jugend", "Youth", Some(1.0), Some("right")),
-        list_column("veterans", "Alter", "Veterans", Some(1.0), Some("right")),
+        list_column("veterans", "Altersabteilung", "Veterans", Some(1.0), Some("right")),
         list_column("passive", "Passiv", "Passive", Some(1.0), Some("right")),
-        list_column("female", "weiblich", "female", Some(1.0), Some("right")),
-        list_column("total", "Summe", "Total", Some(1.0), Some("right")),
+        list_column("female", "Davon weiblich", "Thereof female", Some(1.0), Some("right")),
+        list_column("total", "Gesamt", "Total", Some(1.0), Some("right")),
     ]);
     register_list(meta, move |auth, user, _params, language, _purpose| {
         let columns = columns.clone();

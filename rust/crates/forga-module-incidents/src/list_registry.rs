@@ -188,6 +188,15 @@ fn register_open_reports() {
                     "warnings": warnings,
                 }));
             }
+            // Nest: `rows.toSorted((a, b) => a.author.localeCompare(b.author))` (stable), authors listed once.
+            rows.sort_by(|a, b| {
+                forga_core::collation::locale_compare(
+                    a.get("author").and_then(Value::as_str).unwrap_or(""),
+                    b.get("author").and_then(Value::as_str).unwrap_or(""),
+                )
+            });
+            let mut seen = std::collections::HashSet::new();
+            person_ids.retain(|id| seen.insert(id.clone()));
             Ok(ListData {
                 title: list_title(&name, &language),
                 subtitle: None,
