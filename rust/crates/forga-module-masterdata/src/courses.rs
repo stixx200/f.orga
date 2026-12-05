@@ -1196,12 +1196,76 @@ pub async fn remove_nomination(State(auth): State<AuthState>, jar: CookieJar, he
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn person_summary(id: Uuid, first: &str, last: &str, status: &str, rank: Option<&str>, primary: Option<Uuid>, depts: &[String], quals: &[String], phone: &str, email: &str) -> Value {
-    json!({
-        "id": id.to_string(), "personnelNumber": null, "firstName": first, "lastName": last, "status": status,
-        "rank": rank, "primaryDepartmentId": primary.map(|d| d.to_string()), "departmentIds": depts,
-        "qualifications": quals, "phoneMobile": phone, "email": email,
-    })
+/// Nest `PersonsService.summary`: personnel number, current rank, primary and current departments and the qualifications
+/// valid today, for every person of `rows` (`masterdata.person` rows with `personnel_number`).
+async fn summaries(pool: &PgPool, rows: &[&sqlx::postgres::PgRow]) -> ApiResult<HashMap<Uuid, Value>> {
+    let ids: Vec<Uuid> = rows.iter().map(|p| p.get("id")).collect();
+    let today = berlin_today();
+    let memberships = sqlx::query(
+        r#"select person_id, department_id, "primary" from masterdata.membership
+           where person_id = any($1) and "from"::text <= $2 and ("to" is null or "to"::text >= $2) order by "from""#,
+    )
+    .bind(&ids)
+    .bind(&today)
+    .fetch_all(pool)
+    .await?;
+    let ranks = sqlx::query(
+        "select person_id, rank from masterdata.rank_assignment where person_id = any($1) and since::text <= $2 order by since desc",
+    )
+    .bind(&ids)
+    .bind(&today)
+    .fetch_all(pool)
+    .await?;
+    let quals = sqlx::query(
+        r#"select person_id, qualification from masterdata.person_qualification
+           where person_id = any($1) and acquired_on::text <= $2 and (valid_until is null or valid_until::text >= $2)"#,
+    )
+    .bind(&ids)
+    .bind(&today)
+    .fetch_all(pool)
+    .await?;
+    let mut departments: HashMap<Uuid, Vec<(Uuid, bool)>> = HashMap::new();
+    for m in &memberships {
+        departments.entry(m.get("person_id")).or_default().push((m.get("department_id"), m.get("primary")));
+    }
+    let mut rank_of: HashMap<Uuid, String> = HashMap::new();
+    for r in &ranks {
+        rank_of.entry(r.get("person_id")).or_insert_with(|| r.get("rank"));
+    }
+    let mut held: HashMap<Uuid, std::collections::BTreeSet<String>> = HashMap::new();
+    for q in &quals {
+        held.entry(q.get("person_id")).or_default().insert(q.get("qualification"));
+    }
+    Ok(rows
+        .iter()
+        .map(|p| {
+            let id: Uuid = p.get("id");
+            let own = departments.get(&id).cloned().unwrap_or_default();
+            let primary = own.iter().find(|(_, primary)| *primary).or_else(|| own.first()).map(|(d, _)| d.to_string());
+            let mut department_ids: Vec<String> = Vec::new();
+            for (d, _) in &own {
+                if !department_ids.contains(&d.to_string()) {
+                    department_ids.push(d.to_string());
+                }
+            }
+            (
+                id,
+                json!({
+                    "id": id.to_string(),
+                    "personnelNumber": p.get::<Option<String>, _>("personnel_number"),
+                    "firstName": p.get::<String, _>("first_name"),
+                    "lastName": p.get::<String, _>("last_name"),
+                    "status": p.get::<String, _>("status"),
+                    "rank": rank_of.get(&id),
+                    "primaryDepartmentId": primary,
+                    "departmentIds": department_ids,
+                    "qualifications": held.get(&id).map(|q| q.iter().cloned().collect::<Vec<_>>()).unwrap_or_default(),
+                    "phoneMobile": p.get::<String, _>("phone_mobile"),
+                    "email": p.get::<String, _>("email"),
+                }),
+            )
+        })
+        .collect())
 }
 
 pub async fn planning(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap, Path(course_key): Path<String>) -> ApiResult<Json<Value>> {
@@ -1211,7 +1275,8 @@ pub async fn planning(State(auth): State<AuthState>, jar: CookieJar, headers: He
     let mut conn = auth.db.pool.acquire().await?;
     let course = load_course_by_key(&mut conn, &course_key).await?;
     let persons = sqlx::query(
-        r#"select id, first_name, last_name, status, phone_mobile, email, birth_date::text as birth_date from masterdata.person where status <> 'left'"#,
+        r#"select id, first_name, last_name, status, phone_mobile, email, personnel_number, birth_date::text as birth_date
+           from masterdata.person where status <> 'left' order by last_name, first_name"#,
     ).fetch_all(&auth.db.pool).await?;
     let mut visible = Vec::new();
     for p in &persons {
@@ -1228,6 +1293,7 @@ pub async fn planning(State(auth): State<AuthState>, jar: CookieJar, headers: He
     let runs = sqlx::query(&format!("{RUN_SELECT} where r.course_id=$1 order by r.starts_on desc limit 20"))
         .bind(course.get::<Uuid, _>("id")).fetch_all(&auth.db.pool).await?;
     let nominated: HashSet<Uuid> = nominations.iter().map(|n| n.get("person_id")).collect();
+    let summary = summaries(&auth.db.pool, &visible).await?;
     let dto = course_json(&course);
     let allowed: Vec<String> = dto.get("allowedStatuses").and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -1246,7 +1312,7 @@ pub async fn planning(State(auth): State<AuthState>, jar: CookieJar, headers: He
         .await?;
         nomination_rows.push(json!({
             "nomination": nomination_json(n),
-            "person": person_summary(pid, &p.get::<String,_>("first_name"), &p.get::<String,_>("last_name"), &p.get::<String,_>("status"), None, None, &[], &[], &p.get::<String,_>("phone_mobile"), &p.get::<String,_>("email")),
+            "person": summary.get(&pid).cloned().unwrap_or(Value::Null),
             "prerequisitesMet": problem.is_none(),
         }));
     }
@@ -1266,7 +1332,7 @@ pub async fn planning(State(auth): State<AuthState>, jar: CookieJar, headers: He
         .await?;
         // Nest candidates: meets conditions AND not held. eligibility returns held/conditions codes.
         if problem.is_none() {
-            candidates.push(person_summary(id, &p.get::<String,_>("first_name"), &p.get::<String,_>("last_name"), &status, None, None, &[], &[], &p.get::<String,_>("phone_mobile"), &p.get::<String,_>("email")));
+            candidates.push(summary.get(&id).cloned().unwrap_or(Value::Null));
         }
     }
     Ok(Json(json!({
