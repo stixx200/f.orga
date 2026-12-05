@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DomainEvents, MailService } from '@forga/core-api';
-import { INCIDENTS_EVENTS, type ReportReleasedEvent } from '@forga/incidents-contracts';
+import { INCIDENTS_EVENTS, type ReportReleasedEvent, type ReportSavedEvent } from '@forga/incidents-contracts';
 import { RESPIRATORY_PROTECTION_EVENTS, type StatusChangedEvent } from '@forga/respiratory-protection-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -135,6 +135,17 @@ describe('respiratory protection', () => {
     expect(await color(ids.jonas, officer)).toBe('red');
     await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, event);
     expect(await color(ids.jonas, officer)).toBe('green');
+
+    // A report that is only saved (draft) already shows in the record and counts; taking the person out removes it.
+    const saved: ReportSavedEvent = {
+      reportId: '01a16846-0000-7000-8000-000000000003', incidentId: '01a16846-0000-7000-8000-000000000004', alarmedAt: at(-60 * 24), dispatchNumber: '2026-2', alarmKeyword: 'B1',
+      personnel: [{ personId: ids.jonas, breathingApparatus: true, breathingMinutes: 12, chemicalSuit: false, breathingDevice: 'compressed-air' }],
+    };
+    const fromSaved = async () => ((await get(`/respiratory-protection/persons/${ids.jonas}`, officer)).body.evidence as { kind: string; sourceId: string; minutes: number | null; note: string }[]).filter((e) => e.sourceId === saved.reportId);
+    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportSaved, saved);
+    expect(await fromSaved()).toEqual([expect.objectContaining({ kind: 'incident', minutes: 12, note: 'B1 · Nr. 2026-2' })]);
+    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportSaved, { ...saved, personnel: [] });
+    expect(await fromSaved()).toEqual([]);
   });
 
   it('protects evidence of other modules and lets manual evidence be corrected', async () => {
@@ -240,6 +251,9 @@ describe('respiratory protection', () => {
     expect(fitness.rows).toHaveLength(2);
     const record = (await get(`/core/lists/respiratory-protection.record?personId=${ids.jonas}`, officer).expect(200)).body;
     expect(record.rows.map((r: { kind: string }) => r.kind)).toEqual(expect.arrayContaining(['Eignungsuntersuchung', 'Belastungsübung', 'Einsatz']));
+    // The record carries health data: the PDF needs the purpose the page names (FwDV 7), also for the person tab.
+    expect((await get(`/core/lists/respiratory-protection.record/export/pdf?personId=${ids.jonas}`, officer).expect(400)).body.code).toBe('lists.purposeRequired');
+    await get(`/core/lists/respiratory-protection.record/export/pdf?personId=${ids.jonas}&purpose=fwdv7`, officer).expect(200);
     const minutes = (await get('/core/lists/respiratory-protection.minutes', officer).expect(200)).body;
     const missing = (await get('/core/lists/respiratory-protection.missing-this-year', officer).expect(200)).body;
     // Jonas has all yearly evidence; Lena has none this year.

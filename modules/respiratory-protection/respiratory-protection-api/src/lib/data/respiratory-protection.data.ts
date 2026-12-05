@@ -133,7 +133,8 @@ export class RespiratoryProtectionData implements DeadlineProvider {
         typeof e.kilojoules === 'number' ? `${ctx.number(e.kilojoules)} kJ` : '',
         e.passed === null || e.passed === undefined ? '' : e.passed ? ctx.t('bestanden', 'passed') : ctx.t('nicht bestanden', 'not passed'),
         typeof e.minutes === 'number' ? ctx.t(`${ctx.number(e.minutes)} Minuten`, `${ctx.number(e.minutes)} minutes`) : '',
-        e.note,
+        // The note of an incident names its location, which may point to third parties (e.g. the home of an involved person): the record keeps it, the access report leaves it out.
+        e.source === 'incidents' ? e.note.split(' · ').filter((_, i, all) => all.length < 3 || i !== 1).join(' · ') : e.note,
         e.withdrawn ? ctx.t('zurückgezogen', 'withdrawn') : '',
       ]
         .filter(Boolean)
