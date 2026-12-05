@@ -59,6 +59,54 @@ pub async fn publish_released_ctx(ctx: &EventContext, report_id: Uuid, level: &s
     }
 }
 
+/// `INCIDENTS_EVENTS.reportSaved` (`ReportSavedEvent`): the breathing apparatus part of a saved report that is not
+/// released (draft or review), published after the commit; persons under breathing apparatus count at once, the
+/// release replaces it with the full event (Nest `ReportsService.publishSaved`).
+pub async fn publish_saved(auth: &AuthState, report_id: Uuid) {
+    let ctx = EventContext::from(auth);
+    let row = sqlx::query(
+        r#"select r.status, r.incident_id, r.alarmed_at, i.dispatch_number, i.alarm_keyword
+           from incidents.report r join incidents.incident i on i.id = r.incident_id where r.id = $1"#,
+    )
+    .bind(report_id)
+    .fetch_optional(ctx.pool())
+    .await;
+    let Ok(Some(row)) = row else { return };
+    if row.get::<String, _>("status").starts_with("released") {
+        return;
+    }
+    let people = sqlx::query(
+        r#"select person_id, breathing_minutes, chemical_suit, breathing_device
+           from incidents.report_personnel
+           where report_id = $1 and person_id is not null and breathing_apparatus = true order by id"#,
+    )
+    .bind(report_id)
+    .fetch_all(ctx.pool())
+    .await
+    .unwrap_or_default();
+    let personnel: Vec<Value> = people
+        .iter()
+        .map(|p| {
+            json!({
+                "personId": p.get::<Option<String>, _>("person_id"),
+                "breathingApparatus": true,
+                "breathingMinutes": p.get::<Option<i32>, _>("breathing_minutes"),
+                "chemicalSuit": p.get::<bool, _>("chemical_suit"),
+                "breathingDevice": p.get::<Option<String>, _>("breathing_device"),
+            })
+        })
+        .collect();
+    let payload = json!({
+        "reportId": report_id.to_string(),
+        "incidentId": row.get::<Uuid, _>("incident_id").to_string(),
+        "alarmedAt": iso(row.get("alarmed_at")),
+        "dispatchNumber": row.get::<String, _>("dispatch_number"),
+        "alarmKeyword": row.get::<String, _>("alarm_keyword"),
+        "personnel": personnel,
+    });
+    events::publish(&ctx, names::INCIDENTS_REPORT_SAVED, payload).await;
+}
+
 /// `INCIDENTS_EVENTS.reportUnlocked`: receivers withdraw what they took from the report, after unlocking it and after
 /// deleting it (`reason: "deleted"`; a deleted draft may have been released before).
 pub async fn publish_unlocked(auth: &AuthState, report_id: Uuid, incident_id: Uuid, reason: &str) {

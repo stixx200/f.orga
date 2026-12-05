@@ -1294,6 +1294,7 @@ async fn add_report(
         save_report(&mut tx, &auth, &user, &ReportRow::from_row(&row), content).await?;
     }
     tx.commit().await?;
+    events::publish_saved(&auth, report_id).await;
     created(report_response(&auth, &user, report_id).await?)
 }
 
@@ -1379,6 +1380,7 @@ async fn update_report(
     assert_write(&user, &report)?;
     save_report(&mut tx, &auth, &user, &report, content).await?;
     tx.commit().await?;
+    events::publish_saved(&auth, report.id).await;
     ok(report_response(&auth, &user, report.id).await?)
 }
 
@@ -1609,6 +1611,7 @@ async fn restore(
     }
     save_report(&mut tx, &auth, &user, &report, content).await?;
     tx.commit().await?;
+    events::publish_saved(&auth, report.id).await;
     ok(report_response(&auth, &user, report.id).await?)
 }
 
@@ -2220,6 +2223,8 @@ async fn unlock(
     )
     .await?;
     events::publish_unlocked(&auth, report.id, report.incident_id, &reason).await;
+    // The corrected report counts as a draft again until it is released.
+    events::publish_saved(&auth, report.id).await;
     ok(report_response(&auth, &user, report.id).await?)
 }
 

@@ -31,6 +31,8 @@ pub mod names {
     pub const INCIDENTS_REPORT_RELEASED: &str = "incidents.report.released";
     /// `INCIDENTS_EVENTS.reportUnlocked`: `ReportUnlockedEvent`; also published when a report is deleted (`reason: "deleted"`).
     pub const INCIDENTS_REPORT_UNLOCKED: &str = "incidents.report.unlocked";
+    /// `INCIDENTS_EVENTS.reportSaved`: `ReportSavedEvent`, a report that is not released yet was saved.
+    pub const INCIDENTS_REPORT_SAVED: &str = "incidents.report.saved";
     /// `INCIDENTS_EVENTS.incidentCreated`: `IncidentCreatedEvent`.
     pub const INCIDENTS_INCIDENT_CREATED: &str = "incidents.incident.created";
     /// `INCIDENTS_EVENTS.incidentDeleted`: `IncidentDeletedEvent`.

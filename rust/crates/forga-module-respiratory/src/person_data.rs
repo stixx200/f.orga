@@ -103,7 +103,21 @@ async fn describe_person(pool: PgPool, person_id: String, ctx: DescribeContext) 
             ));
         }
         if let Some(n) = e.get::<Option<String>, _>("note").filter(|s| !s.is_empty()) {
-            details.push(n);
+            // The note of an incident names its location, which may point to third parties (e.g. the home of an
+            // involved person): the record keeps it, the access report leaves it out.
+            if e.get::<String, _>("source") == "incidents" {
+                let parts: Vec<&str> = n.split(" · ").collect();
+                let total = parts.len();
+                let kept: Vec<&str> = parts
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| total < 3 || *i != 1)
+                    .map(|(_, p)| p)
+                    .collect();
+                details.push(kept.join(" · "));
+            } else {
+                details.push(n);
+            }
         }
         if e.get::<bool, _>("withdrawn") {
             details.push(ctx.t("zurückgezogen", "withdrawn"));

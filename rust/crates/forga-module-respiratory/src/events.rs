@@ -46,6 +46,9 @@ pub fn register_events() {
     events::subscribe(names::INCIDENTS_REPORT_RELEASED, "respiratory-protection.fromIncident", |ctx, payload| async move {
         from_incident(&ctx, &payload).await
     });
+    events::subscribe(names::INCIDENTS_REPORT_SAVED, "respiratory-protection.fromSavedIncident", |ctx, payload| async move {
+        from_incident(&ctx, &payload).await
+    });
     events::subscribe(names::INCIDENTS_REPORT_UNLOCKED, "respiratory-protection.withdrawIncident", |ctx, payload| async move {
         let report_id = payload.get("reportId").and_then(Value::as_str).context("reportId missing")?;
         withdraw(&ctx, report_id).await
