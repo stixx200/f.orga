@@ -51,8 +51,8 @@ describe('erasure check', () => {
 
   it('reports every module with data about the member', async () => {
     const c = await check();
-    expect(area(c, 'respiratory-protection.evidence')).toMatchObject({ outcome: 'delete', count: 3 });
-    expect(area(c, 'respiratory-protection.evidence')!.data.de).toBe('2 Nachweise, 1 Eignungsuntersuchung');
+    expect(area(c, 'respiratory-protection.evidence')).toMatchObject({ outcome: 'delete', count: 4 });
+    expect(area(c, 'respiratory-protection.evidence')!.data.de).toBe('3 Nachweise, 1 Eignungsuntersuchung');
     expect(area(c, 'training.attendance')).toMatchObject({ outcome: 'anonymize' });
     expect(area(c, 'incidents.personnel')).toMatchObject({ outcome: 'anonymize' });
     expect(area(c, 'clothing.sizes')).toMatchObject({ outcome: 'delete' });
