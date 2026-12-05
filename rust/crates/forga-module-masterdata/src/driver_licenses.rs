@@ -717,7 +717,7 @@ pub async fn record_check(
     }
     let document_expires_on = f.opt_date("documentExpiresOn");
     let note = f.string("note", Some(""), false);
-    let token = if let Some(mut t) = f.child("token") {
+    let token = if let Some(mut t) = f.nullable_child("token") {
         let kind = t.choice("kind", &["nfc", "barcode"], None);
         let code = t.string("code", None, true);
         f.absorb(t);

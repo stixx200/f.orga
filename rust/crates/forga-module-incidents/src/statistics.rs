@@ -412,16 +412,22 @@ async fn compute(auth: &AuthState, year: i32, corrections: &Value) -> ApiResult<
     .await?;
     let dept_in: Vec<DepartmentIn> = departments
         .iter()
-        .map(|r| DepartmentIn {
+        .map(|r| {
+            let department_type: String = r.get("type");
+            // Nest `Department.statisticsRelevant ?? STATISTICS_RELEVANT_TYPES.includes(type)`.
+            let statistics_relevant = r
+                .get::<Option<bool>, _>("statistics_relevant")
+                .unwrap_or_else(|| ["operational", "youth", "veterans", "music"].contains(&department_type.as_str()));
+            DepartmentIn {
             id: r.get("id"),
-            department_type: r.get("type"),
+            department_type,
             special_tasks: r
                 .get::<Value, _>("special_tasks")
                 .as_array()
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                 .unwrap_or_default(),
-            statistics_relevant: r.get("statistics_relevant"),
-        })
+            statistics_relevant,
+        }})
         .collect();
     let type_of: HashMap<String, String> = dept_in
         .iter()

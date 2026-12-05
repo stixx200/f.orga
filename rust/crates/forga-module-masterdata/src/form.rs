@@ -94,6 +94,14 @@ impl<'a> Form<'a> {
         }
     }
 
+    /// Like [`Form::child`] for `z.object(...).nullable()`: `null` and a missing key both mean "none".
+    pub fn nullable_child(&mut self, key: &str) -> Option<Form<'a>> {
+        if matches!(self.object.get(key), Some(Value::Null)) {
+            return None;
+        }
+        self.child(key)
+    }
+
     /// Takes the issues of a child form.
     pub fn absorb(&mut self, child: Form<'_>) {
         self.issues.extend(child.issues);
