@@ -65,8 +65,8 @@ async fn uninformed(State(auth): State<AuthState>, jar: CookieJar, headers: Head
              and not exists (select 1 from privacy.information i where i.person_id = p.id::text)
              and not exists (
                select 1 from core."user" u
-               join privacy.notice_acknowledgement a on a.user_id = u.id
-               where u.person_id = p.id
+               join privacy.notice_acknowledgement a on a.user_id = u.id::text
+               where u.person_id = p.id::text
              )
            order by p.last_name, p.first_name"#,
     )

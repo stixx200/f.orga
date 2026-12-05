@@ -85,7 +85,7 @@ async fn search_incidents(auth: &AuthState, user: &AuthedUser, query: &str) -> V
     {
         let mut parts = Vec::new();
         if !departments.is_empty() {
-            parts.push(format!("r.department_id = any(${next}::uuid[])"));
+            parts.push(format!("r.department_id::uuid = any(${next}::uuid[])"));
             dept_bind = Some(departments.clone());
             next += 1;
         }

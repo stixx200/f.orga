@@ -468,7 +468,7 @@ async fn incidents(
     {
         let mut parts = Vec::new();
         if !departments.is_empty() {
-            parts.push(format!("r.department_id = any(${next}::uuid[])"));
+            parts.push(format!("r.department_id::uuid = any(${next}::uuid[])"));
             binds.push(BindValue::Uuids(departments.clone()));
             next += 1;
         }
