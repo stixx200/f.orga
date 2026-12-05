@@ -429,63 +429,10 @@ async fn open_courses(pool: &PgPool, person_id: Uuid) -> ApiResult<Vec<Value>> {
 }
 
 async fn respiratory_view(pool: &PgPool, person_id: &str) -> ApiResult<Value> {
-    // Nest FitnessLookup.personalView without importing the respiratory crate (module boundaries).
-    // Color comes from the status table; nextDue is the earliest evidence valid_until (Berlin date text).
-    let color: Option<String> = sqlx::query_scalar(
-        r#"select color from respiratory_protection.status where person_id = $1"#,
-    )
-    .bind(person_id)
-    .fetch_optional(pool)
-    .await?;
-    let examinations = sqlx::query(
-        r#"select date::text as date, valid_until::text as valid_until, result
-           from respiratory_protection.evidence
-           where person_id = $1 and kind = 'examination' and not withdrawn
-           order by date desc
-           limit 20"#,
-    )
-    .bind(person_id)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-    let evidence = sqlx::query(
-        r#"select kind, date::text as date, valid_until::text as valid_until, passed
-           from respiratory_protection.evidence
-           where person_id = $1 and kind <> 'examination' and not withdrawn
-           order by date desc
-           limit 40"#,
-    )
-    .bind(person_id)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-    let mut next_due: Option<String> = None;
-    for r in examinations.iter().chain(evidence.iter()) {
-        if let Some(v) = r.get::<Option<String>, _>("valid_until") {
-            if next_due.as_ref().map(|n| v.as_str() < n.as_str()).unwrap_or(true) {
-                next_due = Some(v);
-            }
-        }
-    }
-    let color = color.unwrap_or_else(|| "grey".into());
-    if color == "grey" && examinations.is_empty() && evidence.is_empty() {
-        return Ok(Value::Null);
-    }
-    Ok(json!({
-        "color": color,
-        "nextDue": next_due,
-        "examinations": examinations.into_iter().map(|r| json!({
-            "date": r.get::<Option<String>, _>("date"),
-            "validUntil": r.get::<Option<String>, _>("valid_until"),
-            "result": r.get::<Option<String>, _>("result"),
-        })).collect::<Vec<_>>(),
-        "evidence": evidence.into_iter().map(|r| json!({
-            "kind": r.get::<String, _>("kind"),
-            "date": r.get::<Option<String>, _>("date"),
-            "validUntil": r.get::<Option<String>, _>("valid_until"),
-            "passed": r.get::<Option<bool>, _>("passed"),
-        })).collect::<Vec<_>>(),
-    }))
+    // Nest FitnessLookup.personalView, resolved through the core registry (module boundaries).
+    Ok(forga_core::fitness_lookup::personal_view(pool, person_id)
+        .await
+        .unwrap_or(Value::Null))
 }
 
 async fn recent_incidents(pool: &PgPool, person_id: &str) -> ApiResult<Vec<Value>> {

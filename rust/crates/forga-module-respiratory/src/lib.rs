@@ -23,6 +23,11 @@ pub fn register_fitness_lookup() {
             .await
             .map_err(|e| anyhow::anyhow!("{e:?}"))
     });
+    forga_core::fitness_lookup::register_personal_view(|pool, id| async move {
+        write::personal_fitness_view(&pool, &id)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))
+    });
 }
 
 /// Registers respiratory-protection `describePerson` / erasure handlers.

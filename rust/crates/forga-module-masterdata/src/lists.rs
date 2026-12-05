@@ -1527,8 +1527,7 @@ fn register_course_nominations() {
             .bind(OPEN_NOMINATION)
             .bind(department_id)
             .fetch_all(&auth.db.pool)
-            .await
-            .unwrap_or_default();
+            .await?;
             let departments = departments(&auth).await.unwrap_or_default();
             let mut person_ids = Vec::new();
             let rows: Vec<Value> = rows_db
@@ -1923,18 +1922,18 @@ fn register_driver_license_checks() {
             let ids: Vec<String> = visible_ids.iter().cloned().collect();
             let rows_db = sqlx::query(
                 r#"select c.checked_on::text as checked_on, c.method, c.original_presented, c.classes,
-                          c.person_id, c.checked_by_id, c.device,
+                          c.person_id::text as person_id, c.checked_by_id::text as checked_by_id, c.device,
                           p.last_name, p.first_name,
                           cb.first_name as checker_first, cb.last_name as checker_last,
                           (select m.department_id::text from masterdata.membership m
                              where m.person_id = p.id and m."to" is null
                              order by m."primary" desc, m."from" desc limit 1) as department_id
                    from masterdata.driver_license_check c
-                   join masterdata.person p on p.id::text = c.person_id
-                   left join masterdata.person cb on cb.id::text = c.checked_by_id
+                   join masterdata.person p on p.id = c.person_id
+                   left join masterdata.person cb on cb.id = c.checked_by_id
                    where c.cancelled_at is null
-                     and c.checked_on >= $1 and c.checked_on <= $2
-                     and c.person_id = any($3)
+                     and c.checked_on >= $1::date and c.checked_on <= $2::date
+                     and c.person_id::text = any($3)
                    order by c.checked_on, c.recorded_at"#,
             )
             .bind(&from)

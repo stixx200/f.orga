@@ -40,3 +40,28 @@ pub async fn colors(pool: &PgPool, person_ids: &[String], date: &str) -> HashMap
         .await
         .unwrap_or_default()
 }
+
+type ViewFuture = Pin<Box<dyn Future<Output = anyhow::Result<Option<serde_json::Value>>> + Send>>;
+type ViewFn = Arc<dyn Fn(PgPool, String) -> ViewFuture + Send + Sync>;
+
+fn view_provider() -> &'static RwLock<Option<ViewFn>> {
+    static P: OnceLock<RwLock<Option<ViewFn>>> = OnceLock::new();
+    P.get_or_init(|| RwLock::new(None))
+}
+
+/// Nest `FitnessLookup.personalView(personId)` for the personal kiosk.
+pub fn register_personal_view<F, Fut>(f: F)
+where
+    F: Fn(PgPool, String) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = anyhow::Result<Option<serde_json::Value>>> + Send + 'static,
+{
+    if let Ok(mut slot) = view_provider().write() {
+        *slot = Some(Arc::new(move |pool, id| Box::pin(f(pool, id))));
+    }
+}
+
+/// Respiratory block of a personal access link; `None` for a non-wearer without records or without a provider.
+pub async fn personal_view(pool: &PgPool, person_id: &str) -> Option<serde_json::Value> {
+    let f = view_provider().read().ok().and_then(|g| g.clone())?;
+    f(pool.clone(), person_id.to_string()).await.ok().flatten()
+}
