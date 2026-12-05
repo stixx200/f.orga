@@ -284,6 +284,38 @@ fn register_candidates() {
             .into_iter()
             .map(|r| (r.get("id"), r.get("name")))
             .collect();
+            // Rank abbreviation of the catalog, else the name in the language of the list (Nest `abbreviation`).
+            let ranks: std::collections::HashMap<String, String> =
+                sqlx::query("select key, name, attributes from masterdata.catalog_entry where kind = 'rank'")
+                    .fetch_all(&auth.db.pool)
+                    .await?
+                    .into_iter()
+                    .map(|r| {
+                        let key: String = r.get("key");
+                        let name: Value = r.get("name");
+                        let attributes: Value = r.get("attributes");
+                        let label = attributes
+                            .get("abbreviation")
+                            .and_then(Value::as_str)
+                            .filter(|a| !a.is_empty())
+                            .or_else(|| name.get(language.as_str()).and_then(Value::as_str))
+                            .unwrap_or(&key)
+                            .to_string();
+                        (key, label)
+                    })
+                    .collect();
+            let abbreviation = |key: Option<&str>| key.map(|k| ranks.get(k).cloned().unwrap_or_else(|| k.to_string())).unwrap_or_default();
+            let state_label = |state: &str| -> String {
+                let (de, en) = match state {
+                    "fulfilled" => ("erfüllt", "fulfilled"),
+                    "preview" => ("demnächst", "soon"),
+                    "missing" => ("offen", "open"),
+                    "excluded" => ("ausgeschlossen", "excluded"),
+                    "manual" => ("außerhalb der Regel", "outside the rules"),
+                    other => return other.to_string(),
+                };
+                if language == "en" { en } else { de }.to_string()
+            };
             let mut person_ids = Vec::new();
             let rows: Vec<Value> = candidates
                 .into_iter()
@@ -314,10 +346,10 @@ fn register_candidates() {
                             c.get("lastName").and_then(Value::as_str).unwrap_or(""),
                             c.get("firstName").and_then(Value::as_str).unwrap_or("")),
                         "department": departments.get(dept_id).cloned().unwrap_or_default(),
-                        "rank": c.get("rank").cloned().unwrap_or(Value::Null),
+                        "rank": abbreviation(c.get("rank").and_then(Value::as_str)),
                         "since": c.get("rankSince").cloned().unwrap_or(Value::Null),
-                        "target": c.get("targetRank").cloned().unwrap_or(Value::Null),
-                        "state": c.get("state").cloned().unwrap_or(Value::Null),
+                        "target": abbreviation(c.get("targetRank").and_then(Value::as_str)),
+                        "state": state_label(c.get("state").and_then(Value::as_str).unwrap_or("")),
                         "metOn": c.get("metOn").cloned().unwrap_or(Value::Null),
                     })
                 })

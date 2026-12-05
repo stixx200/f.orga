@@ -63,6 +63,17 @@ pub fn register_lists() {
     register_hours_per_person();
 }
 
+/// Nest `toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Berlin' })`:
+/// `24.10.26, 01:30` (de-DE), `24/10/2026, 01:30` (en-GB).
+fn short_date_time(ts: chrono::DateTime<chrono::Utc>, language: &str) -> String {
+    let local = ts.with_timezone(&chrono_tz::Europe::Berlin);
+    if language == "en" {
+        local.format("%d/%m/%Y, %H:%M").to_string()
+    } else {
+        local.format("%d.%m.%y, %H:%M").to_string()
+    }
+}
+
 fn register_open_reports() {
     let meta = meta_from_catalog("incidents.open-reports", READ, true)
         .expect("catalog")
@@ -162,7 +173,7 @@ fn register_open_reports() {
                     "author": author,
                     "department": r.get::<Option<String>, _>("department_name").or(unit).unwrap_or_default(),
                     "dispatchNumber": r.get::<String, _>("dispatch_number"),
-                    "alarmedAt": ts.with_timezone(&chrono_tz::Europe::Berlin).format("%d.%m.%Y %H:%M").to_string(),
+                    "alarmedAt": short_date_time(ts, &language),
                     "keyword": r.get::<String, _>("alarm_keyword"),
                     "status": status_label(&status, &language),
                     "errors": errors,
@@ -245,7 +256,7 @@ fn register_incidents() {
                     .collect::<Vec<_>>()
                     .join(" ");
                     json!({
-                        "alarmedAt": ts.with_timezone(&chrono_tz::Europe::Berlin).format("%d.%m.%Y %H:%M").to_string(),
+                        "alarmedAt": short_date_time(ts, &language),
                         "dispatchNumber": r.get::<String, _>("dispatch_number"),
                         "keyword": r.get::<String, _>("alarm_keyword"),
                         "location": location,

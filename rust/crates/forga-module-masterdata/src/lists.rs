@@ -1737,12 +1737,13 @@ fn register_driver_licenses() {
             let mut open_requests: HashMap<String, Vec<String>> = HashMap::new();
             if !ids.is_empty() {
                 for r in sqlx::query(
-                    r#"select distinct on (person_id) person_id::text as person_id,
-                              checked_on::text as checked_on, method,
-                              coalesce(checked_by_id::text, '') as checked_by_id
-                       from masterdata.driver_license_check
-                       where person_id::text = any($1) and cancelled_at is null
-                       order by person_id, checked_on desc, recorded_at desc"#,
+                    r#"select distinct on (c.person_id) c.person_id::text as person_id,
+                              c.checked_on::text as checked_on, c.method,
+                              coalesce(p.first_name || ' ' || p.last_name, '') as checked_by_id
+                       from masterdata.driver_license_check c
+                       left join masterdata.person p on p.id = c.checked_by_id
+                       where c.person_id::text = any($1) and c.cancelled_at is null
+                       order by c.person_id, c.checked_on desc, c.recorded_at desc"#,
                 )
                 .bind(&ids)
                 .fetch_all(&auth.db.pool)

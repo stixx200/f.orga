@@ -149,7 +149,8 @@ async function main(): Promise<void> {
   rmSync(TOTP_USED_FILE, { force: true });
   rmSync(BACKUP_ROOT, { recursive: true, force: true });
   rmSync(READY_FILE, { force: true });
-  writeFileSync(KEY_FILE, randomBytes(32).toString('base64'), { mode: 0o600 });
+  // A template database holds secrets encrypted with the key it was seeded with (`FORGA_E2E_TEMPLATE_KEY`: that key file).
+  writeFileSync(KEY_FILE, process.env['FORGA_E2E_TEMPLATE_KEY'] && TEMPLATE_DB ? readFileSync(process.env['FORGA_E2E_TEMPLATE_KEY'], 'utf8') : randomBytes(32).toString('base64'), { mode: 0o600 });
   await recreateDatabase();
   mkdirSync(BACKUP_ROOT, { recursive: true });
 

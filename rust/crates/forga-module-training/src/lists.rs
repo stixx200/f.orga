@@ -50,7 +50,8 @@ fn date_time(dt: chrono::DateTime<chrono::Utc>, language: &str) -> String {
     if language == "en" {
         berlin.format("%d/%m/%Y, %H:%M").to_string()
     } else {
-        berlin.format("%d.%m.%Y, %H:%M").to_string()
+        // de-DE `dateStyle: 'short'`: two-digit year.
+        berlin.format("%d.%m.%y, %H:%M").to_string()
     }
 }
 
@@ -287,7 +288,10 @@ fn register_schedule() {
                     let date = if language == "en" {
                         berlin_s.format("%a %d/%m/%Y").to_string()
                     } else {
-                        berlin_s.format("%a %d.%m.%Y").to_string()
+                        // de-DE short weekday with period: "Fr., 09.01.2026".
+                        use chrono::Datelike;
+                        let weekday = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."][berlin_s.weekday().num_days_from_monday() as usize];
+                        format!("{weekday}, {}", berlin_s.format("%d.%m.%Y"))
                     };
                     let title_text = [title.as_str(), topic.as_str()]
                         .into_iter()

@@ -129,7 +129,7 @@ fn register_statement() {
                 });
             }
             let mut sql = String::from(
-                r#"select i.person_id, i.date, i.label, i.kind, i.hours, i.amount, i.working_hours, i.correction,
+                r#"select i.person_id, i.date, i.label, i.kind, i.hours, i.amount::float8 as amount, i.working_hours, i.correction,
                           p.last_name, p.first_name, p.street, p.postal_code, p.city
                    from compensation.item i
                    left join masterdata.person p on p.id::text = i.person_id
