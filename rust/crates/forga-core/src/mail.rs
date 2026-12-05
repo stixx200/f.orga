@@ -124,10 +124,11 @@ pub async fn is_configured(pool: &PgPool, config: &Config) -> bool {
 /// Nest `MailService.send`: `400 mail.notConfigured`, or `502` with a `mail.*` code if the server refuses the mail or
 /// cannot be reached.
 pub async fn send_mail(pool: &PgPool, config: &Config, mail: &Mail) -> ApiResult<()> {
-    let smtp = load_settings(pool, config).await?.ok_or_else(not_configured)?;
+    // Nest: the memory transport answers before the SMTP settings are looked at.
     if memory_transport() {
         return memory_send(mail);
     }
+    let smtp = load_settings(pool, config).await?.ok_or_else(not_configured)?;
     let message = build_message(&smtp, mail)?;
     let transport = transport(&smtp).map_err(|error| {
         tracing::warn!(%error, "invalid SMTP settings");

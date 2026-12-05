@@ -270,9 +270,9 @@ async fn personal_view(pool: &PgPool, person_id: &str) -> ApiResult<Value> {
     let membership_ids: Vec<String> = memberships.iter().map(|r| r.get("department_id")).collect();
 
     let rank_key: Option<String> = sqlx::query_scalar(
-        r#"select rank from masterdata.person_rank
-           where person_id = $1 and "from"::text <= $2 and ("to" is null or "to"::text >= $2)
-           order by "from" desc limit 1"#,
+        r#"select rank from masterdata.rank_assignment
+           where person_id = $1 and since::text <= $2
+           order by since desc limit 1"#,
     )
     .bind(id)
     .bind(&today)
@@ -309,7 +309,7 @@ async fn personal_view(pool: &PgPool, person_id: &str) -> ApiResult<Value> {
 
     let office_rows = sqlx::query(
         r#"select office, "from"::text as "from", "to"::text as "to"
-           from masterdata.person_office
+           from masterdata.office_assignment
            where person_id = $1 and "from"::text <= $2 and ("to" is null or "to"::text >= $2)
            order by "from""#,
     )
