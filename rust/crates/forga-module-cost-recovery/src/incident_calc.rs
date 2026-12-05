@@ -375,7 +375,7 @@ pub async fn load_incident(pool: &PgPool, incident_id: &str) -> ApiResult<Incide
 
         reports.push(ReportData {
             report_id: report_id.to_string(),
-            department_id: r.get::<Option<Uuid>, _>("department_id").map(|d| d.to_string()),
+            department_id: r.get::<Option<String>, _>("department_id"),
             unit: r.get("unit"),
             status: r.get("status"),
             alarmed_at: report_alarmed_iso,

@@ -104,9 +104,10 @@ async fn start_enrolment(
         .await?;
     } else {
         sqlx::query(
-            r#"insert into core.user_mfa (user_id, secret, recovery_codes, failures)
-               values ($1, $2, '[]'::jsonb, 0)"#,
+            r#"insert into core.user_mfa (id, user_id, secret, recovery_codes, failures)
+               values ($1, $2, $3, '[]'::jsonb, 0)"#,
         )
+        .bind(Uuid::now_v7())
         .bind(user.id)
         .bind(&stored)
         .execute(&auth.db.pool)
