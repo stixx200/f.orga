@@ -3,9 +3,9 @@ import '@mantine/notifications/styles.css';
 import '@mantine/dates/styles.css';
 import 'dayjs/locale/de';
 import '@forga/web-ui/forga.css';
-import { type ReactNode, StrictMode } from 'react';
+import { type ReactNode, StrictMode, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MantineProvider } from '@mantine/core';
+import { createTheme, MantineProvider, mergeThemeOverrides, NumberInput } from '@mantine/core';
 import { DatesProvider } from '@mantine/dates';
 import { Notifications } from '@mantine/notifications';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -22,6 +22,19 @@ function LocalizedDates({ children }: { children: ReactNode }) {
   return <DatesProvider settings={{ locale: i18n.language, firstDayOfWeek: 1 }}>{children}</DatesProvider>;
 }
 
+/**
+ * Decimal numbers are typed the way the language writes them: with German as language, `120,50` is 120.50 (the
+ * default decimal separator of the number fields is the dot, which swallowed the comma: 12050).
+ */
+function LocalizedTheme({ children }: { children: ReactNode }) {
+  const { i18n } = useTranslation();
+  const theme = useMemo(
+    () => mergeThemeOverrides(forgaTheme, createTheme({ components: { NumberInput: NumberInput.extend({ defaultProps: { decimalSeparator: i18n.language.startsWith('de') ? ',' : '.' } }) } })),
+    [i18n.language],
+  );
+  return <MantineProvider theme={theme}>{children}</MantineProvider>;
+}
+
 const container = document.getElementById('root');
 if (!container) throw new Error('#root element not found');
 
@@ -29,13 +42,13 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } 
 
 createRoot(container).render(
   <StrictMode>
-    <MantineProvider theme={forgaTheme}>
+    <LocalizedTheme>
       <Notifications position="top-right" />
       <QueryClientProvider client={queryClient}>
         <LocalizedDates>
           <App />
         </LocalizedDates>
       </QueryClientProvider>
-    </MantineProvider>
+    </LocalizedTheme>
   </StrictMode>,
 );
