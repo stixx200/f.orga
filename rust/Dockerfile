@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # f.orga Rust server (forga-server), release build.
 #
-# Build context is the rust/ folder:
-#   docker build -t forga-rust:latest rust
+# Build context is the repository root (the image also contains the built frontends):
+#   docker build -f rust/Dockerfile -t forga-rust:latest .
 #
 # Dependencies are compiled in a separate layer (cargo-chef), so a change to the sources only rebuilds the
 # workspace crates. The database schema is owned by the Nest server; this image runs no migrations.
@@ -13,7 +13,7 @@ WORKDIR /rust
 
 # Reduces the workspace to its dependency graph (recipe.json); changes only when Cargo.toml/Cargo.lock change.
 FROM chef AS planner
-COPY . .
+COPY rust/ .
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS build
@@ -22,23 +22,47 @@ COPY --from=planner /rust/recipe.json recipe.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo chef cook --release --locked -p forga-server --recipe-path recipe.json
-COPY . .
+COPY rust/ .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build --release --locked -p forga-server \
  && strip target/release/forga-server
 
+# Frontends (shell and module apps), built exactly as in the Node image (docker/Dockerfile).
+FROM node:24-alpine AS web
+WORKDIR /repo
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY apps apps
+COPY libs libs
+COPY modules modules
+COPY tools tools
+COPY e2e e2e
+COPY nx.json tsconfig.base.json tsconfig.json ./
+RUN corepack enable && pnpm install --frozen-lockfile
+ENV NX_DAEMON=false NX_NO_CLOUD=true
+RUN pnpm exec nx run-many -t build -p shell masterdata-web incidents-web training-web respiratory-protection-web compensation-web equipment-web cost-recovery-web promotions-web clothing-web duty-officer-web info-terminal-web mp-feuer-web backup-web privacy-web personal-web
+RUN mkdir -p /web/modules \
+ && cp -r apps/shell/dist /web/shell \
+ && for m in modules/*/*-web; do cp -r "$m/dist" "/web/modules/$(basename "$m" -web)"; done
+
 FROM debian:bookworm-slim AS runtime
 # ca-certificates: outgoing HTTPS (OIDC, import by URL); curl: container health check.
-# postgresql-client: optional for backups (`pg_dump` / `pg_restore`). Match the major version of the DB server
-# (Nest image uses postgresql17-client); without it, create/verify answer `backup.toolsMissing`.
+# postgresql-client-17 (PGDG): pg_dump, pg_restore and psql in the version of the database server (module backup;
+# the Nest image uses postgresql17-client). Without them, create/verify answer `backup.toolsMissing`.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl \
+ && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+ && install -d /usr/share/keyrings \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
+ && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client-17 \
+ && apt-get purge -y gnupg && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 1000 --create-home forga \
  && mkdir -p /backups /plugins \
  && chown forga:forga /backups /plugins
 COPY --from=build /rust/target/release/forga-server /usr/local/bin/forga-server
+COPY --from=web /web /app/web
 
 # Same variables as the Nest server (docker/compose.yml). Required: DATABASE_URL. Optional, among others:
 #   FORGA_SECRET_KEY, FORGA_SETUP_TOKEN, FORGA_PUBLIC_URL, FORGA_TRUST_PROXY, FORGA_SECURE_COOKIES,
@@ -46,6 +70,7 @@ COPY --from=build /rust/target/release/forga-server /usr/local/bin/forga-server
 #   FORGA_{RETENTION,DIGEST,STATUS,PRIVACY,BACKUP}_SCHEDULER=off (disable one background job).
 # FORGA_LISTEN wins over PORT; the default port of the binary is 3002.
 ENV FORGA_STAGE=production \
+    FORGA_WEB_DIR=/app/web \
     FORGA_LISTEN=0.0.0.0:3002 \
     FORGA_BACKUP_ROOT=/backups \
     RUST_LOG=info

@@ -97,3 +97,19 @@ pub fn fallback(web_dir: Option<PathBuf>) -> Router {
 pub async fn method_not_allowed(request: Request) -> Response {
     cannot(request.method(), request.uri().path())
 }
+
+/// Node keeps handling a request after the client has gone away (e.g. a page navigates right after a save); hyper
+/// would drop the handler future instead and cancel a write half way. Changes therefore run as their own task.
+pub async fn run_changes_to_completion(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if matches!(request.method(), &axum::http::Method::GET | &axum::http::Method::HEAD | &axum::http::Method::OPTIONS) {
+        return next.run(request).await;
+    }
+    match tokio::spawn(next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}

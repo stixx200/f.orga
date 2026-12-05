@@ -14,8 +14,8 @@
 services:
   forga-rust:
     build:
-      context: ../rust
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: rust/Dockerfile
     image: forga-rust:latest
     restart: unless-stopped
     environment:
