@@ -167,6 +167,9 @@ describe('incidents and reports', () => {
     expect(musterstadt.body.personnel[2].compensation.amount).toBe(0);
     expect(musterstadt.body.compensationTotal).toBe(90);
     expect(rules(musterstadt.body)).toEqual(['warning:breathing-without-qualification']);
+    // Under breathing apparatus counts at once, before the release: it shows in the record of the person (FwDV 7).
+    const record = (await get(`/respiratory-protection/persons/${ids.jonas}`)).body;
+    expect(record.evidence).toContainEqual(expect.objectContaining({ kind: 'incident', source: 'incidents', sourceId: ids.musterstadtReport, minutes: 28 }));
 
     // The group leader of Musterstadt cannot even see the report of Ahornfeld.
     await save(ids.ahornfeldReport, content([{ personId: ids.lena, standbyStationId: ids.station }]), writer).expect(404);

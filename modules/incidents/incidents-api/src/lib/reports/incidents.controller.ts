@@ -811,7 +811,10 @@ export class IncidentsController {
     return date.toLocaleDateString(language === 'de' ? 'de-DE' : 'en-GB', { timeZone: 'Europe/Berlin' });
   }
 
-  private save(em: EntityManager, report: ReportEntity, input: ReturnType<typeof ReportInput.parse>, user: AuthenticatedUser) {
-    return this.reports.save(em, report, input, user);
+  private async save(em: EntityManager, report: ReportEntity, input: ReturnType<typeof ReportInput.parse>, user: AuthenticatedUser) {
+    await this.reports.save(em, report, input, user);
+    // Committed before the other modules hear of it (persons under breathing apparatus count at once).
+    await em.flush();
+    await this.reports.publishSaved(report);
   }
 }

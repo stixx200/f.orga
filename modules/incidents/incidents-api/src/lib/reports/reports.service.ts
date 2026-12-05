@@ -16,6 +16,7 @@ import {
   type Report,
   ReportInput,
   type ReportReleasedEvent,
+  type ReportSavedEvent,
   type ReportStatus,
   type ReportUnlockedEvent,
   type StatisticsSuggestion,
@@ -1022,6 +1023,24 @@ export class ReportsService {
     });
   }
 
+  /**
+   * Tells the other modules about the personnel of a saved report that is not released (published after the flush):
+   * persons under breathing apparatus already show in their record and count for their fitness; the release replaces it.
+   */
+  async publishSaved(report: ReportEntity): Promise<void> {
+    if (report.status.startsWith('released')) return;
+    await this.events.publish<ReportSavedEvent>(INCIDENTS_EVENTS.reportSaved, {
+      reportId: report.id,
+      incidentId: report.incident.id,
+      alarmedAt: report.alarmedAt.toISOString(),
+      dispatchNumber: report.incident.dispatchNumber,
+      alarmKeyword: report.incident.alarmKeyword,
+      personnel: report.personnel.getItems().flatMap((p) =>
+        p.personId && p.breathingApparatus ? [{ personId: p.personId, breathingApparatus: true, breathingMinutes: p.breathingMinutes ?? null, chemicalSuit: p.chemicalSuit, breathingDevice: p.breathingDevice ?? null }] : [],
+      ),
+    });
+  }
+
   async unlock(em: EntityManager, report: ReportEntity, reason: string, toStatus: 'draft' | 'review'): Promise<void> {
     if (!report.locked && !report.status.startsWith('released')) {
       throw new ConflictException({ code: 'incidents.notLocked' });
@@ -1040,6 +1059,8 @@ export class ReportsService {
     await em.flush();
     await this.audit.log('incidents.report-unlocked', { reportId: report.id, reportNumber: report.number, dispatchNumber: report.incident.dispatchNumber, reason, toStatus });
     await this.publishUnlocked(report, reason);
+    // The corrected report counts as a draft again until it is released.
+    await this.publishSaved(report);
   }
 
   /**

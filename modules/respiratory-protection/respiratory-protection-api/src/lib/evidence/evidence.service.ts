@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, No
 import { EntityManager } from '@mikro-orm/core';
 import { AccessLog, assertNotRestricted, type AuthenticatedUser, berlinDate, DomainEvents, Notifications, SettingsService } from '@forga/core-api';
 import { SecuritySettings } from '@forga/core-contracts';
-import { INCIDENTS_EVENTS, INCIDENTS_LOOKUP, type IncidentsLookup, type ReportReleasedEvent, type ReportUnlockedEvent } from '@forga/incidents-contracts';
+import { INCIDENTS_EVENTS, INCIDENTS_LOOKUP, type IncidentsLookup, type ReportReleasedEvent, type ReportSavedEvent, type ReportUnlockedEvent } from '@forga/incidents-contracts';
 import { PERSON_DIRECTORY, type PersonDirectory, type PersonSnapshot } from '@forga/masterdata-contracts';
 import {
   type BreathingDevice,
@@ -107,6 +107,7 @@ export class EvidenceService implements OnModuleInit, OnApplicationBootstrap, On
     this.events.subscribe<SessionClosedEvent>(TRAINING_EVENTS.sessionClosed, (e) => this.fromTraining(e));
     this.events.subscribe<SessionReopenedEvent>(TRAINING_EVENTS.sessionReopened, (e) => this.replace('training', e.sessionId, []));
     this.events.subscribe<ReportReleasedEvent>(INCIDENTS_EVENTS.reportReleased, (e) => this.fromIncident(e));
+    this.events.subscribe<ReportSavedEvent>(INCIDENTS_EVENTS.reportSaved, (e) => this.fromIncident(e));
     this.events.subscribe<ReportUnlockedEvent>(INCIDENTS_EVENTS.reportUnlocked, (e) => this.withdraw('incidents', e.reportId));
   }
 
@@ -377,10 +378,10 @@ export class EvidenceService implements OnModuleInit, OnApplicationBootstrap, On
   }
 
   /**
-   * Real incidents under breathing apparatus of a released report, with keyword, location and dispatch number for the
+   * Real incidents under breathing apparatus of a report (already when saved, final when released), with keyword, location and dispatch number for the
    * record (FwDV 7); releasing again replaces them. The report stays linked as source.
    */
-  async fromIncident(event: ReportReleasedEvent): Promise<void> {
+  async fromIncident(event: ReportReleasedEvent | ReportSavedEvent): Promise<void> {
     const date = berlinDate(new Date(event.alarmedAt));
     const [report] = this.incidents ? await this.incidents.reports([event.reportId]) : [];
     const note = [event.alarmKeyword, report?.location, event.dispatchNumber ? `Nr. ${event.dispatchNumber}` : ''].filter(Boolean).join(' · ');
