@@ -40,7 +40,7 @@ export function PersonTab({ personId }: { personId?: unknown }) {
           <Group gap="sm" wrap="wrap" justify="flex-end">
             <FitnessBadge color={status.color} />
             {status.color !== 'grey' && (
-              <Button component="a" href={apiUrl('core/lists/respiratory-protection.record/export/pdf', { personId: id, lang: i18n.language })} target="_blank" variant="default" style={{ maxWidth: '100%', height: 'auto', whiteSpace: 'normal' }}>
+              <Button component="a" href={apiUrl('core/lists/respiratory-protection.record/export/pdf', { personId: id, purpose: 'fwdv7', lang: i18n.language })} target="_blank" variant="default" style={{ maxWidth: '100%', height: 'auto', whiteSpace: 'normal' }}>
                 {t('person.recordPdf')}
               </Button>
             )}

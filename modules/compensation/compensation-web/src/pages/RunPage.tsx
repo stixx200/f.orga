@@ -221,7 +221,7 @@ export function RunPage() {
                   <Menu.Item key={d.departmentId} component="a" href={apiUrl(`compensation/runs/${id}/statements.pdf`, { departmentId: d.departmentId })} target="_blank" onClick={(e) => statements(e, apiUrl(`compensation/runs/${id}/statements.pdf`, { departmentId: d.departmentId }))}>{department(d.departmentId)}</Menu.Item>
                 ))}
                 {prepares && <Menu.Divider />}
-                {prepares && <Menu.Item component="a" href={apiUrl('core/lists/compensation.statement/export/pdf', { runId: id, lang: i18n.language })} target="_blank">{t('run.overview')}</Menu.Item>}
+                {prepares && <Menu.Item component="a" href={apiUrl('core/lists/compensation.statement/export/pdf', { runId: id, purpose: 'treasury', lang: i18n.language })} target="_blank">{t('run.overview')}</Menu.Item>}
               </Menu.Dropdown>
             </Menu>
             {!draft && prepares && <Button variant="default" disabled={approvalNeeded} title={approvalNeeded ? t('run.approvalBeforeTransfer') : undefined} loading={download.isPending} onClick={() => download.mutate('transfer.csv')}>{t('run.transfer')}</Button>}

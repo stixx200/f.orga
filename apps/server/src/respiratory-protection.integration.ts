@@ -240,6 +240,9 @@ describe('respiratory protection', () => {
     expect(fitness.rows).toHaveLength(2);
     const record = (await get(`/core/lists/respiratory-protection.record?personId=${ids.jonas}`, officer).expect(200)).body;
     expect(record.rows.map((r: { kind: string }) => r.kind)).toEqual(expect.arrayContaining(['Eignungsuntersuchung', 'Belastungsübung', 'Einsatz']));
+    // The record carries health data: the PDF needs the purpose the page names (FwDV 7), also for the person tab.
+    expect((await get(`/core/lists/respiratory-protection.record/export/pdf?personId=${ids.jonas}`, officer).expect(400)).body.code).toBe('lists.purposeRequired');
+    await get(`/core/lists/respiratory-protection.record/export/pdf?personId=${ids.jonas}&purpose=fwdv7`, officer).expect(200);
     const minutes = (await get('/core/lists/respiratory-protection.minutes', officer).expect(200)).body;
     const missing = (await get('/core/lists/respiratory-protection.missing-this-year', officer).expect(200)).body;
     // Jonas has all yearly evidence; Lena has none this year.
