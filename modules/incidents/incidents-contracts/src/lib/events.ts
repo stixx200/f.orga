@@ -2,6 +2,8 @@
 export const INCIDENTS_EVENTS = {
   reportReleased: 'incidents.report.released',
   reportUnlocked: 'incidents.report.unlocked',
+  /** A report that is not released yet was saved (draft or review): its personnel is not final, but already counts, e.g. for breathing apparatus evidence. */
+  reportSaved: 'incidents.report.saved',
   /** A new incident was created (in the UI, through the API or by an import). */
   incidentCreated: 'incidents.incident.created',
   /** The incident and every report were deleted. */
@@ -59,6 +61,16 @@ export interface ReportReleasedEvent {
     lossOfEarnings: boolean;
   }[];
   vehicleIds: string[];
+}
+
+/** The breathing apparatus part of a saved, not yet released report; the release replaces it with the full event. */
+export interface ReportSavedEvent {
+  reportId: string;
+  incidentId: string;
+  alarmedAt: string;
+  dispatchNumber: string;
+  alarmKeyword: string;
+  personnel: Pick<ReportReleasedEvent['personnel'][number], 'personId' | 'breathingApparatus' | 'breathingMinutes' | 'chemicalSuit' | 'breathingDevice'>[];
 }
 
 export interface ReportUnlockedEvent {
