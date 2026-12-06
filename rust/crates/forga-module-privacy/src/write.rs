@@ -1051,6 +1051,10 @@ async fn withdraw_consent(
 // ----- own consents ("My area", first sign-in) -----
 
 fn own_person(user: &AuthedUser) -> ApiResult<String> {
+    // Nest `assertOwn`: not during an impersonation and not with an API token.
+    if user.impersonator.is_some() || user.via_token {
+        return Err(ForgaError::new(StatusCode::FORBIDDEN, "privacy.ownConsentOnly"));
+    }
     user.person_id.clone().ok_or_else(|| bad("privacy.noPerson"))
 }
 

@@ -36,6 +36,11 @@ struct Manifest {
     kiosk_exposed: Option<&'static str>,
 }
 
+/// Name of an installed module (German, English), e.g. for areas named in lists and requests.
+pub fn module_name(id: &str) -> Option<(&'static str, &'static str)> {
+    MANIFESTS.iter().find(|m| m.id == id).map(|m| (m.name_de, m.name_en))
+}
+
 const MANIFESTS: &[Manifest] = &[
     Manifest {
         id: "masterdata",

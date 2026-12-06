@@ -295,7 +295,9 @@ fn days_in_month(year: i32, month: u32) -> Option<u32> {
 }
 
 fn area_label(area: &str) -> Value {
-    if area == "core" {
+    if let Some((de, en)) = forga_core::modules_api::module_name(area) {
+        json!({ "de": de, "en": en })
+    } else if area == "core" {
         json!({ "de": "Benutzerkonto", "en": "User account" })
     } else {
         json!({ "de": "Sonstiges", "en": "Other" })
