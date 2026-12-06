@@ -260,7 +260,7 @@ pub fn register_core() {
             Ok(rows
                 .into_iter()
                 .map(|r| {
-                    let mut target = json!({ "label": r.get::<String, _>("name") });
+                    let mut target = json!({ "label": r.get::<Value, _>("name") });
                     if let Some(to) = to {
                         target["to"] = json!(to);
                     }

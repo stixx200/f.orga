@@ -178,7 +178,7 @@ async fn load_users(auth: &AuthState, person_id: Option<&str>) -> ApiResult<Vec<
                 "username": r.get::<String, _>("username"),
                 "displayName": r.get::<String, _>("display_name"),
                 "email": r.get::<Option<String>, _>("email"),
-                "personId": r.get::<Option<uuid::Uuid>, _>("person_id").map(|p| p.to_string()),
+                "personId": r.get::<Option<String>, _>("person_id"),
                 "language": r.get::<String, _>("language"),
                 "receiveDigest": r.get::<bool, _>("receive_digest"),
                 "active": r.get::<bool, _>("active"),
