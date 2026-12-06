@@ -1641,6 +1641,23 @@ async fn work(state: &RunState, user: &AuthedUser, id: Uuid, dry_run: bool) -> R
                 }
             }
             if !dry_run {
+                // Nest `ImportService.runRows`: one `imports.applied` entry per part, with the source and the part.
+                audit(
+                    pool,
+                    Some(&user.id.to_string()),
+                    user.impersonator_id().as_deref(),
+                    "imports.applied",
+                    json!({
+                        "profile": plan.profile,
+                        "source": { "module": "mp-feuer", "runId": id.to_string() },
+                        "files": files,
+                        "part": index + 1,
+                        "parts": parts,
+                        "counts": counts_json(&result.counts),
+                    }),
+                )
+                .await
+                .map_err(db)?;
                 remember_used(pool, user, &plan.profile, &result.used).await.map_err(db)?;
                 for u in &result.used {
                     if !u.remembered {
