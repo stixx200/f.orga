@@ -1330,8 +1330,7 @@ fn build_workbook(
             rows: person_rows,
             widths: vec![26.0, 30.0, 12.0, 12.0, 16.0, 14.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: sheets_names.1.into(),
             title: sheets_names.1.into(),
@@ -1340,8 +1339,7 @@ fn build_workbook(
             rows: department_rows,
             widths: vec![30.0, 12.0, 12.0, 14.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: sheets_names.2.into(),
             title: sheets_names.2.into(),
@@ -1361,8 +1359,7 @@ fn build_workbook(
             rows: assignment_rows,
             widths: vec![22.0, 26.0, 18.0, 18.0, 16.0, 16.0, 10.0, 10.0, 12.0, 22.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: sheets_names.3.into(),
             title: sheets_names.3.into(),
@@ -1380,8 +1377,7 @@ fn build_workbook(
             rows: duty_rows,
             widths: vec![22.0, 26.0, 28.0, 18.0, 18.0, 8.0, 10.0, 12.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: sheets_names.4.into(),
             title: sheets_names.4.into(),
@@ -1396,8 +1392,7 @@ fn build_workbook(
             rows: problem_rows,
             widths: vec![46.0, 26.0, 18.0, 16.0, 26.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: sheets_names.5.into(),
             title: sheets_names.5.into(),
@@ -1406,8 +1401,7 @@ fn build_workbook(
             rows: overlap_rows,
             widths: vec![26.0, 18.0, 16.0, 34.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
     ];
 
     documents::render_styled_workbook(&sheets).map_err(|err| {

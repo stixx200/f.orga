@@ -955,8 +955,7 @@ async fn contacts_xlsx(
         rows,
         widths: vec![18.0, 16.0, 26.0, 8.0, 18.0, 30.0, 18.0, 16.0],
         purpose: None,
-        footer: None,
-    };
+        footer: None, numeric: Vec::new() };
     let bytes = documents::render_styled_workbook(&[sheet]).map_err(|_| {
         ForgaError::new(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,

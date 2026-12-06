@@ -1246,6 +1246,20 @@ fn render_xlsx(data: &ListData, language: &str) -> Result<Vec<u8>, rust_xlsxwrit
             "Personenbezogene Daten – nur für den Dienstgebrauch, nach Gebrauch vernichten".into()
         }
     });
+    let numeric: Vec<(usize, usize, f64)> = data
+        .rows
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .enumerate()
+                .flat_map(|(r, row)| {
+                    keys.iter().enumerate().filter_map(move |(c, k)| {
+                        row.get(k.as_str()).and_then(Value::as_f64).map(|n| (r, c, n))
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     crate::documents::render_styled_workbook(&[crate::documents::StyledSheet {
         name: if sheet_name.is_empty() {
             "Liste".into()
@@ -1259,6 +1273,7 @@ fn render_xlsx(data: &ListData, language: &str) -> Result<Vec<u8>, rust_xlsxwrit
         widths,
         purpose,
         footer,
+        numeric,
     }])
 }
 

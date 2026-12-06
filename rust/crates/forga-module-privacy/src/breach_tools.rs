@@ -314,8 +314,7 @@ async fn audit_protocol_sheet(
         rows: data,
         widths: vec![18.0, 22.0, 22.0, 34.0, 30.0, 80.0],
         purpose: None,
-        footer: None,
-    })
+        footer: None, numeric: Vec::new() })
 }
 
 async fn access_log_protocol_sheet(
@@ -384,8 +383,7 @@ async fn access_log_protocol_sheet(
         rows: data,
         widths: vec![12.0, 22.0, 24.0, 30.0, 10.0, 18.0, 18.0],
         purpose: None,
-        footer: None,
-    })
+        footer: None, numeric: Vec::new() })
 }
 
 async fn sources(

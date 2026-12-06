@@ -672,8 +672,7 @@ pub(crate) fn render_register_xlsx(
             rows,
             widths: vec![26.0, 16.0, 40.0, 30.0, 40.0, 26.0, 40.0, 16.0, 34.0, 34.0, 30.0, 18.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: if language == "en" {
                 "Recipients".into()
@@ -694,8 +693,7 @@ pub(crate) fn render_register_xlsx(
             rows: recipient_rows,
             widths: vec![30.0, 60.0, 18.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: if language == "en" {
                 "Technical measures".into()
@@ -715,8 +713,7 @@ pub(crate) fn render_register_xlsx(
             rows: measure_rows,
             widths: vec![26.0, 100.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
     ];
     documents::render_styled_workbook(&sheets).map_err(|_| {
         ForgaError::new(StatusCode::SERVICE_UNAVAILABLE, "privacy.generationFailed")

@@ -138,7 +138,7 @@ fn register_statement() {
             let mut binds: Vec<String> = Vec::new();
             if let Some(run) = run_id {
                 binds.push(run.to_string());
-                sql.push_str(&format!(" and i.run_id = ${}", binds.len()));
+                sql.push_str(&format!(" and i.run_id::text = ${}", binds.len()));
             } else {
                 binds.push(format!("{year}-01-01"));
                 sql.push_str(&format!(" and i.date >= ${}", binds.len()));

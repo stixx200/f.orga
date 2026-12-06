@@ -10,6 +10,8 @@ pub struct StyledSheet {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
     pub widths: Vec<f64>,
+    /// Cells (row, column, value) written as numbers instead of text (Nest keeps numbers numeric).
+    pub numeric: Vec<(usize, usize, f64)>,
     /// Nest list `PURPOSE_LABEL: purpose` row above the table (L11).
     pub purpose: Option<String>,
     /// Nest list personal-data notice below the table (L11).
@@ -33,6 +35,7 @@ impl StyledSheet {
             headers,
             rows,
             widths,
+            numeric: Vec::new(),
             purpose: None,
             footer: None,
         }
@@ -104,7 +107,11 @@ pub fn render_styled_workbook(sheets: &[StyledSheet]) -> Result<Vec<u8>, XlsxErr
         for (row_i, values) in sheet.rows.iter().enumerate() {
             let fmt = if row_i % 2 == 1 { &alt_fmt } else { &cell_fmt };
             for (col, value) in values.iter().enumerate() {
-                worksheet.write_string_with_format(row, col as u16, value, fmt)?;
+                if let Some((_, _, number)) = sheet.numeric.iter().find(|(r, c, _)| *r == row_i && *c == col) {
+                    worksheet.write_number_with_format(row, col as u16, *number, fmt)?;
+                } else {
+                    worksheet.write_string_with_format(row, col as u16, value, fmt)?;
+                }
             }
             row += 1;
         }

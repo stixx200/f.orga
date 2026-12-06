@@ -369,8 +369,7 @@ fn build_file(config: &Config, rows: &[ExportRow]) -> ApiResult<(String, &'stati
         rows: values,
         widths,
         purpose: None,
-        footer: None,
-    }])
+        footer: None, numeric: Vec::new() }])
     .map_err(|_| ForgaError::bad_request("cost-recovery.exportFailed"))?;
     Ok((
         format!("Kostenersatz_Sollstellung_{date}.xlsx"),

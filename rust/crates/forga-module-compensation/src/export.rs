@@ -307,8 +307,7 @@ async fn workbook(
             rows: person_rows,
             widths: vec![24.0, 30.0, 12.0, 12.0, 14.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: if de { "Summe je Abteilung" } else { "Total per department" }.into(),
             title: if de { "Summe je Abteilung" } else { "Total per department" }.into(),
@@ -324,8 +323,7 @@ async fn workbook(
             rows: dept_rows,
             widths: vec![28.0, 12.0, 12.0, 14.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: if de { "Posten" } else { "Items" }.into(),
             title: if de { "Posten" } else { "Items" }.into(),
@@ -347,8 +345,7 @@ async fn workbook(
             rows: item_rows,
             widths: vec![22.0, 28.0, 18.0, 18.0, 10.0, 30.0, 16.0, 10.0, 10.0, 12.0, 30.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: if de { "Hinweise" } else { "Notes" }.into(),
             title: if de { "Hinweise" } else { "Notes" }.into(),
@@ -364,8 +361,7 @@ async fn workbook(
             rows: problem_rows,
             widths: vec![40.0, 30.0, 50.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
         StyledSheet {
             name: if de { "Verdienstausfall" } else { "Loss of earnings" }.into(),
             title: if de {
@@ -386,8 +382,7 @@ async fn workbook(
             rows: lost,
             widths: vec![30.0, 28.0, 14.0, 30.0, 14.0],
             purpose: None,
-            footer: None,
-        },
+            footer: None, numeric: Vec::new() },
     ];
 
     let bytes = documents::render_styled_workbook(&sheets).map_err(|_| {
