@@ -550,7 +550,12 @@ impl AuthState {
             return Ok(None);
         }
         let user_id: Uuid = row.get("id");
-        let held = self.load_permissions(user_id).await?;
+        let mut held = self.load_permissions(user_id).await?;
+        // Nest `permissions('active')`: permissions of a deactivated module are not granted while it is off.
+        let inactive = crate::modules_api::inactive_ids(&self.db.pool).await.unwrap_or_default();
+        if !inactive.is_empty() {
+            held.retain(|id, _| id.split('.').next().is_none_or(|m| !inactive.contains(m)));
+        }
         let mut permissions = held.clone();
         let elevated_until: Option<chrono::DateTime<Utc>> = row.get("elevated_until");
         let elevated_until = elevated_until.filter(|t| *t > now);

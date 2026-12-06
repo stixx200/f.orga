@@ -578,7 +578,9 @@ fn register_phones() {
                 "über Gruppenführer"
             };
             // Nest `CONSENTS.withEffect('masterdata.phone-list-mobile')`: catalog keys whose effects include it.
-            let consented: Option<HashSet<String>> = if leaders {
+            // Without the privacy module there is no consent management: lists behave as without consents.
+            let privacy_off = forga_core::modules_api::inactive_ids(&auth.db.pool).await?.contains("privacy");
+            let consented: Option<HashSet<String>> = if leaders || privacy_off {
                 None
             } else {
                 let ids: Vec<String> = rows_db.iter().map(|r| r.get("id")).collect();
@@ -800,7 +802,8 @@ fn register_birthdays() {
                 load_persons(&auth, &user, SENSITIVE, department_id, None, ALL_EXCEPT_LEFT).await?;
             let posting = purpose.as_deref() == Some("posting");
             // Nest: posting only with consent `masterdata.birthdays-posting`.
-            if posting {
+            let privacy_off = forga_core::modules_api::inactive_ids(&auth.db.pool).await?.contains("privacy");
+            if posting && !privacy_off {
                 let ids: Vec<String> = rows_db.iter().map(|r| r.get("id")).collect();
                 let consented: HashSet<String> = if ids.is_empty() {
                     HashSet::new()
