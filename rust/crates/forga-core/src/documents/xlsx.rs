@@ -19,6 +19,27 @@ pub struct StyledSheet {
 }
 
 impl StyledSheet {
+    /// Cells that hold a plain number ("7", "70.5", "-3") become numeric cells (Nest writes numbers as numbers).
+    pub fn mark_numbers(&mut self) {
+        let plain = |t: &str| {
+            let t = t.strip_prefix('-').unwrap_or(t);
+            let (int, frac) = t.split_once('.').map_or((t, None), |(a, b)| (a, Some(b)));
+            !int.is_empty()
+                && int.chars().all(|c| c.is_ascii_digit())
+                && (int == "0" || !int.starts_with('0'))
+                && frac.is_none_or(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()))
+        };
+        for (r, row) in self.rows.iter().enumerate() {
+            for (c, value) in row.iter().enumerate() {
+                if plain(value) {
+                    if let Ok(n) = value.parse::<f64>() {
+                        self.numeric.push((r, c, n));
+                    }
+                }
+            }
+        }
+    }
+
     /// Sheet without purpose/footer meta rows (module exports, handover, …).
     pub fn plain(
         name: impl Into<String>,
@@ -116,6 +137,9 @@ pub fn render_styled_workbook(sheets: &[StyledSheet]) -> Result<Vec<u8>, XlsxErr
             row += 1;
         }
         if let Some(footer) = &sheet.footer {
+            // Printed page footer as in Nest `headerFooter.oddFooter`.
+            let page = if footer.starts_with("Personal data") { "Page" } else { "Seite" };
+            worksheet.set_footer(format!("&L{footer}&R{page} &P/&N"));
             row += 1; // blank row like Nest
             worksheet.write_string_with_format(row, 0, footer, &footer_fmt)?;
         }

@@ -650,7 +650,7 @@ pub fn register_core_and_privacy() {
 /// Active API tokens as Nest `tokenRecipients` for the register.
 pub async fn token_recipients(pool: &PgPool) -> Result<Vec<(String, Value)>, sqlx::Error> {
     let rows = sqlx::query(
-        r#"select id, name, purpose, scopes from core.api_token
+        r#"select id, name, recipient, purpose, scopes from core.api_token
            where revoked_at is null and (expires_at is null or expires_at > now())
            order by name asc"#,
     )
@@ -661,6 +661,8 @@ pub async fn token_recipients(pool: &PgPool) -> Result<Vec<(String, Value)>, sql
         let id: uuid::Uuid = row.get("id");
         let name: String = row.get("name");
         let purpose: Option<String> = row.get("purpose");
+        let token_recipient: Option<String> = row.get("recipient");
+        let suffix = token_recipient.filter(|r| !r.is_empty()).map(|r| format!(" – {r}")).unwrap_or_default();
         let scopes: Value = row.get("scopes");
         let modules: HashSet<String> = scopes
             .as_array()
@@ -671,7 +673,7 @@ pub async fn token_recipients(pool: &PgPool) -> Result<Vec<(String, Value)>, sql
             .collect();
         let recipient = json!({
             "id": format!("token:{id}"),
-            "name": { "de": name.clone(), "en": name },
+            "name": { "de": format!("Schnittstelle „{name}“{suffix}"), "en": format!("Interface \"{name}\"{suffix}") },
             "note": purpose.unwrap_or_default(),
             "source": "token",
         });

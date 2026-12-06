@@ -1314,7 +1314,7 @@ fn build_workbook(
         }
     }
 
-    let sheets = [
+    let mut sheets = [
         StyledSheet {
             name: sheets_names.0.into(),
             title: sheets_names.0.into(),
@@ -1404,6 +1404,9 @@ fn build_workbook(
             footer: None, numeric: Vec::new() },
     ];
 
+    for sheet in sheets.iter_mut() {
+        sheet.mark_numbers();
+    }
     documents::render_styled_workbook(&sheets).map_err(|err| {
         tracing::error!(?err, "compensation workbook failed");
         ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal.error")
