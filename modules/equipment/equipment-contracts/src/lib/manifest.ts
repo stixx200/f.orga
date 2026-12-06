@@ -43,8 +43,9 @@ export const EQUIPMENT_MANIFEST = {
       key: 'equipment-inspections',
       name: { de: 'Prüfungen buchen', en: 'Record inspections' },
       description: { de: 'Prüfungen erfassen, auch in der Sammelbuchung', en: 'Record inspections, including in bulk booking' },
-      permissions: ['equipment.read', 'equipment.inspect'],
-      permissionsAllDepartments: ['equipment.read', 'equipment.inspect'],
+      // The directory (name, status, department only) lets the helper pick the inspector, who may belong to any department.
+      permissions: ['equipment.read', 'equipment.inspect', 'masterdata.persons.directory'],
+      permissionsAllDepartments: ['equipment.read', 'equipment.inspect', 'masterdata.persons.directory'],
     },
     {
       key: 'equipment-due',

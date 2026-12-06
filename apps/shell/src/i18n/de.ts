@@ -254,6 +254,7 @@ export const de = {
     newPasswordHint: 'Leer lassen, um das Passwort nicht zu ändern.',
     roles: 'Rollen',
     noRoles: 'Noch keine Rolle zugewiesen.',
+    saveHint: 'Rollen und Änderungen gelten erst nach „Speichern“.',
     role: 'Rolle',
     area: 'Bereich',
     brigade: 'Gesamtwehr',
@@ -313,6 +314,7 @@ export const de = {
     resent: 'Einladung erneut gesendet.',
   },
   roles: {
+    saveHint: 'Änderungen an der Rolle gelten erst nach „Speichern“.',
     create: '+ Rolle anlegen',
     new: 'Neue Rolle',
     editTitle: 'Rolle: {{name}}',

@@ -180,6 +180,7 @@ export function BulkPage() {
           clearable
           w={280}
         />
+        {recentKeys.length > 0 && <Text size="sm" c="dimmed" pb={8}>{t('bulk.recentCategories')}</Text>}
         {recentKeys.map((key) => (
           <Chip key={key} checked={categoryKey === key} onChange={() => { if (key !== categoryKey) chooseCategory(key); }}>{categoryName(key)}</Chip>
         ))}

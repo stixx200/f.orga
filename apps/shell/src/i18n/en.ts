@@ -255,6 +255,7 @@ export const en: typeof de = {
     newPasswordHint: 'Leave empty to keep the password.',
     roles: 'Roles',
     noRoles: 'No role assigned yet.',
+    saveHint: 'Roles and changes only apply after “Save”.',
     role: 'Role',
     area: 'Area',
     brigade: 'Whole brigade',
@@ -314,6 +315,7 @@ export const en: typeof de = {
     resent: 'Invitation sent again.',
   },
   roles: {
+    saveHint: 'Changes to the role only apply after “Save”.',
     create: '+ Create role',
     new: 'New role',
     editTitle: 'Role: {{name}}',
