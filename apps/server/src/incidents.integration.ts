@@ -1084,3 +1084,57 @@ describe('statistics of the incident', () => {
     expect(without.map((i) => i.dispatchNumber)).toEqual(['2027-000003']);
   });
 });
+
+const exported = (variant: string, cookie = admin, extra = '') => get(`/incidents/incidents/${ids.incident}/export?variant=${variant}${extra}`, cookie).buffer(true).parse(binary());
+const entriesOf = async (action: string) => (await auditOf()).filter((e) => e.action === action);
+
+describe('export of incidents in variants', () => {
+
+  it('creates the PDF of each variant for a reader who sees everything', async () => {
+    for (const variant of ['full', 'redacted', 'insurance', 'summary']) {
+      const response = await exported(variant).expect(200);
+      expect(response.headers['content-type']).toBe('application/pdf');
+      expect(response.headers['content-disposition']).toContain(`_${variant}.pdf`);
+      expect((response.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+    }
+    await exported('redacted', admin, '&narrative=true&lang=en').expect(200);
+    await exported('insurance', admin, '&recipient=Muster%20Versicherung&note=Schadensmeldung').expect(200);
+  });
+
+  it('gives the full export as JSON with all reports and without persons whose processing is restricted', async () => {
+    const response = await get(`/incidents/incidents/${ids.incident}/export?variant=full&format=json`).expect(200);
+    expect(response.headers['content-type']).toContain('application/json');
+    const body = JSON.parse(response.text);
+    expect(body.incident).toMatchObject({ dispatchNumber: '2026-104711' });
+    expect(body.incident.alarmKeyword).toBeTruthy();
+    expect(body.reports).toHaveLength(2);
+    expect(body.reports.every((r: { restrictedPersonnel: number }) => r.restrictedPersonnel === 0)).toBe(true);
+    expect(body.reports.some((r: { personnel: unknown[] }) => r.personnel.length > 0)).toBe(true);
+  });
+
+  it('refuses the full export to readers without the injury details, but not the other variants', async () => {
+    expect((await exported('full', writer).expect(403)).body.toString()).toContain('incidents.exportFullRestricted');
+    for (const variant of ['redacted', 'insurance', 'summary']) await exported(variant, writer).expect(200);
+    // The writer of the other department reads only its own report.
+    await exported('full', ahornfeldWriter).expect(403);
+    await exported('summary', ahornfeldWriter).expect(200);
+  });
+
+  it('answers wrong requests with 400, 401 and 404', async () => {
+    await exported('everything').expect(400);
+    await exported('full', admin, '&format=xml').expect(400);
+    await test.http.get(`/api/incidents/incidents/${ids.incident}/export?variant=summary`).expect(401);
+    await get('/incidents/incidents/01a16846-0000-7000-8000-0000000000ff/export?variant=summary').expect(404);
+  });
+
+  it('logs every export with variant and remark, the full one also for the persons it names', async () => {
+    const logged = await entriesOf('incidents.exported');
+    expect(logged.map((e) => e.details['variant'])).toEqual(expect.arrayContaining(['full', 'redacted', 'insurance', 'summary']));
+    expect(logged.find((e) => e.details['note'] === 'Schadensmeldung')?.details).toMatchObject({ variant: 'insurance', recipient: 'Muster Versicherung', dispatchNumber: '2026-104711' });
+    const full = logged.filter((e) => e.details['variant'] === 'full');
+    expect(full.length).toBeGreaterThan(0);
+    expect(full.some((e) => Array.isArray(e.details['personIds']) && (e.details['personIds'] as string[]).includes(ids.jonas))).toBe(true);
+    // The refused exports are not logged.
+    expect(logged.filter((e) => e.details['variant'] === 'full').length).toBe(2);
+  });
+});

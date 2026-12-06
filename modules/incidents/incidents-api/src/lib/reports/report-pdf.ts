@@ -2,14 +2,14 @@ import { Inject, Injectable } from '@nestjs/common';
 import { EntityManager } from '@mikro-orm/core';
 import { brigadeLogoDataUrl, pdfHeaderCell, PDF_TABLE_LAYOUT, renderLetterPdf, SettingsService } from '@forga/core-api';
 import type { BrigadeSettings, Language } from '@forga/core-contracts';
-import type { IncidentStatistics, PartyRole } from '@forga/incidents-contracts';
+import type { IncidentStatistics, PartyRole, Report } from '@forga/incidents-contracts';
 import { ORGANIZATION, type Organization } from '@forga/masterdata-contracts';
 import { locationText } from '../data/incidents.lookup.js';
 import type { ReportEntity } from '../incidents.entities.js';
 import { ReportsService } from './reports.service.js';
 
 /** Texts of the report PDF in both languages. */
-const TEXT = {
+export const TEXT = {
   de: {
     title: (number: string) => `Einsatzbericht ${number}`,
     primary: 'Hauptbericht',
@@ -56,6 +56,7 @@ const TEXT = {
     organization: 'Organisation',
     forces: 'Kräfte',
     none: '–',
+    restricted: '(eingeschränkt)',
     yes: 'ja',
     statusNames: { draft: 'Entwurf', review: 'Zur Prüfung', 'released-compensation': 'Freigabe Entschädigung', 'released-billing': 'Freigabe Abrechnung' },
     roles: { 'injured-party': 'Geschädigte/r', causer: 'Verursacher/in', witness: 'Zeuge/Zeugin', owner: 'Eigentümer/in', 'vehicle-keeper': 'Fahrzeughalter/in', caller: 'Anrufer/in', other: 'Sonstige' },
@@ -122,6 +123,7 @@ const TEXT = {
     organization: 'Organization',
     forces: 'Forces',
     none: '–',
+    restricted: '(restricted)',
     yes: 'yes',
     statusNames: { draft: 'Draft', review: 'For review', 'released-compensation': 'Released for compensation', 'released-billing': 'Released for billing' },
     roles: { 'injured-party': 'Injured party', causer: 'Causer', witness: 'Witness', owner: 'Owner', 'vehicle-keeper': 'Vehicle keeper', caller: 'Caller', other: 'Other' },
@@ -144,7 +146,7 @@ const TEXT = {
   },
 };
 
-type Texts = (typeof TEXT)['de'];
+export type Texts = (typeof TEXT)['de'];
 
 /** The incident report as PDF in the letter style of the brigade (letterhead or coat of arms, footer with pages). */
 @Injectable()
@@ -157,14 +159,38 @@ export class ReportPdf {
 
   async render(em: EntityManager, report: ReportEntity, language: Language): Promise<{ fileName: string; pdf: Buffer }> {
     const t: Texts = TEXT[language];
+    const content = await this.content(em, report, language);
+    const incident = report.incident;
+    const brigade = await this.settings.get<BrigadeSettings>('brigade');
+    const pdf = await renderLetterPdf({
+      brigade,
+      letterhead: await brigadeLogoDataUrl(em, 'letterhead'),
+      logo: await brigadeLogoDataUrl(em),
+      title: `${t.title(report.number)} · ${incident.dispatchNumber}`,
+      content,
+      language,
+      now: new Date(),
+    });
+    const fileName = `${language === 'de' ? 'Einsatzbericht' : 'Incident-report'}_${incident.dispatchNumber}_${report.number}.pdf`.replace(/[^\w.-]+/g, '_');
+    return { fileName, pdf };
+  }
+
+  /**
+   * The content blocks of one report (pdfmake). `dto` is the report as the reader may see it (without injuries when
+   * hidden); without it the full report is taken.
+   */
+  async content(em: EntityManager, report: ReportEntity, language: Language, dto?: Report, redactPerson?: (id: string) => boolean): Promise<unknown[]> {
+    const t: Texts = TEXT[language];
     const context = await this.reports.contextFor(report);
-    const dto = await this.reports.toDto(em, report, context);
+    dto ??= await this.reports.toDto(em, report, context);
     const [stations, functions] = await Promise.all([this.organization.stations(), this.organization.catalog('function')]);
     const locale = language === 'de' ? 'de-DE' : 'en-GB';
     const dateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Berlin' }) : t.none);
     const clock = (iso: string) => new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
+    // Persons whose processing is restricted (Art. 18) appear without their name.
     const person = (id: string | null) => {
       const p = id ? context.persons.get(id) : undefined;
+      if (id && redactPerson?.(id)) return t.restricted;
       return p ? `${p.lastName}, ${p.firstName}` : '';
     };
     const vehicle = (id: string | null) => (id ? (context.vehicles.get(id)?.designation ?? '') : '');
@@ -185,7 +211,7 @@ export class ReportPdf {
       margin: [0, 0, 0, 4],
     });
 
-    const content: unknown[] = [
+    return [
       { text: t.title(report.number), style: 'title' },
       { text: [department, ...(unit && !report.primary ? [] : [report.primary ? t.primary : t.secondary]), t.statusNames[dto.status]].join(' · '), style: 'small', margin: [0, 0, 0, 8] },
       heading(t.incident),
@@ -262,27 +288,14 @@ export class ReportPdf {
           ]
         : []),
     ];
-
-    const brigade = await this.settings.get<BrigadeSettings>('brigade');
-    const pdf = await renderLetterPdf({
-      brigade,
-      letterhead: await brigadeLogoDataUrl(em, 'letterhead'),
-      logo: await brigadeLogoDataUrl(em),
-      title: `${t.title(report.number)} · ${incident.dispatchNumber}`,
-      content,
-      language,
-      now: new Date(),
-    });
-    const fileName = `${language === 'de' ? 'Einsatzbericht' : 'Incident-report'}_${incident.dispatchNumber}_${report.number}.pdf`.replace(/[^\w.-]+/g, '_');
-    return { fileName, pdf };
   }
 }
 
-const heading = (text: string) => ({ text, style: 'heading' });
+export const heading = (text: string) => ({ text, style: 'heading' });
 
-const paragraph = (label: string, text: string) => (text.trim() ? [{ text: label, bold: true, margin: [0, 4, 0, 2] }, { text }] : []);
+export const paragraph = (label: string, text: string) => (text.trim() ? [{ text: label, bold: true, margin: [0, 4, 0, 2] }, { text }] : []);
 
-function table(widths: (number | string)[], header: string[], rows: string[][], align: ('left' | 'right')[] = []) {
+export function table(widths: (number | string)[], header: string[], rows: string[][], align: ('left' | 'right')[] = []) {
   return {
     table: {
       headerRows: 1,
@@ -295,7 +308,7 @@ function table(widths: (number | string)[], header: string[], rows: string[][], 
   };
 }
 
-function statisticsBlock(statistics: IncidentStatistics | null, t: Texts): unknown {
+export function statisticsBlock(statistics: IncidentStatistics | null, t: Texts): unknown {
   if (!statistics) return { text: t.noStatistics };
   const rows: [string, string][] = [[t.mainTypes[statistics.mainType], statistics.ownMunicipality ? t.place2.own : t.place2.overland]];
   if (statistics.fireSize) rows.push([t.fireSize, t.fireSizes[statistics.fireSize]]);
