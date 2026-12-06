@@ -890,7 +890,10 @@ async fn invite_bulk(
     let mut invited = Vec::new();
     let mut skipped = Vec::new();
     let mut server_failure: Option<String> = None;
-    for person_id in person_ids.iter().cloned().collect::<HashSet<_>>() {
+    // In the order of the request, each person once (Nest iterates a `Set` in insertion order).
+    let mut seen_ids = HashSet::new();
+    let ordered_ids: Vec<String> = person_ids.iter().filter(|p| seen_ids.insert((*p).clone())).cloned().collect();
+    for person_id in ordered_ids {
         let Some(person) = persons.get(&person_id) else {
             skipped.push(json!({ "personId": person_id, "reason": "unknownPerson" }));
             continue;

@@ -1035,7 +1035,7 @@ impl AuthState {
                 person_id: user.person_id.clone(),
                 language: user.language.clone(),
                 email: user.email.clone(),
-                pending_email: None,
+                pending_email: crate::password_reset::pending_email(&self.db.pool, user.id).await?,
                 receive_digest: user.receive_digest,
                 hidden_tasks: user.hidden_tasks.clone(),
             },

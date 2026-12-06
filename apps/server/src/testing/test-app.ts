@@ -120,7 +120,16 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
     // The Rust server keeps the memory mailbox: `MailService.sent` and `failWith` of the tests go to its outbox.
     const mailer = app.get(MailService) as unknown as { sent: unknown[]; failWith: string | null };
     const call = (args: string[]) => spawnSync('curl', ['-fs', '-X', args[0], '-H', 'content-type: application/json', ...(args[2] ? ['-d', args[2]] : []), `${current()}${args[1]}`]).stdout?.toString() ?? '';
-    Object.defineProperty(mailer, 'sent', { configurable: true, get: () => JSON.parse(call(['GET', '/api/core/test-outbox']) || '[]') });
+    const outbox = (): unknown[] => JSON.parse(call(['GET', '/api/core/test-outbox']) || '[]');
+    // A live view: tests keep the array and read it again after further requests.
+    const live = new Proxy([] as unknown[], {
+      get: (_target, property) => {
+        const list = outbox();
+        const value = Reflect.get(list, property);
+        return typeof value === 'function' ? value.bind(list) : value;
+      },
+    });
+    Object.defineProperty(mailer, 'sent', { configurable: true, get: () => live });
     Object.defineProperty(mailer, 'failWith', { configurable: true, get: () => null, set: (code: string | null) => void call(['PUT', '/api/core/test-outbox/fail', JSON.stringify({ code })]) });
   }
   const http = (rust
