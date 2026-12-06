@@ -114,12 +114,24 @@ fn berlin_day_after(date: &str) -> ApiResult<DateTime<Utc>> {
 }
 
 fn parse_period(from: &Option<String>, to: &Option<String>) -> ApiResult<(String, String)> {
-    let from = from.as_deref().unwrap_or("");
-    let to = to.as_deref().unwrap_or("");
-    if !iso_date(from) || !iso_date(to) {
-        return Err(ForgaError::bad_request("validation.failed"));
+    let mut issues = Vec::new();
+    for (name, value) in [("from", from), ("to", to)] {
+        match value.as_deref() {
+            None => issues.push(json!({
+                "expected": "string", "code": "invalid_type", "path": [name],
+                "message": "Invalid input: expected string, received undefined",
+            })),
+            Some(v) if !iso_date(v) => issues.push(json!({
+                "origin": "string", "code": "invalid_format", "format": "date", "path": [name],
+                "message": "Invalid ISO date",
+            })),
+            _ => {}
+        }
     }
-    Ok((from.to_string(), to.to_string()))
+    if !issues.is_empty() {
+        return Err(forga_core::error::validation_failed(Value::Array(issues)));
+    }
+    Ok((from.clone().unwrap_or_default(), to.clone().unwrap_or_default()))
 }
 
 fn language(user: &AuthedUser, lang: Option<&str>) -> &'static str {

@@ -227,6 +227,7 @@ async fn main() -> anyhow::Result<()> {
     // Background schedulers (Nest parity, gated by FORGA_*_SCHEDULER=off); AppState (db + config) is ready.
     let jobs = forga_core::jobs::spawn_all(db.clone(), std::sync::Arc::new(config.clone()));
     tracing::info!("background jobs enabled: {:?}", jobs.enabled_ids());
+    let auth_for_ip = auth.clone();
     let app = router(db.clone(), config)
         .merge(forga_core::jobs::health_routes(db, jobs.clone()))
         .merge(forga_core::core_reads::routes(auth.clone()))
@@ -273,11 +274,12 @@ async fn main() -> anyhow::Result<()> {
         .method_not_allowed_fallback(forga_core::web_serving::method_not_allowed)
         .layer(axum::middleware::from_fn(forga_core::error::map_json_rejections))
         .layer(axum::middleware::from_fn(forga_core::web_serving::run_changes_to_completion))
+        .layer(axum::middleware::from_fn_with_state(auth_for_ip, forga_core::web_serving::client_ip_middleware))
         .layer(axum::middleware::from_fn(forga_core::web_serving::security_headers));
 
     tracing::info!("f.orga (Rust) listening on http://{listen}");
     let listener = TcpListener::bind(&listen).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     jobs.abort_all();
     Ok(())
 }

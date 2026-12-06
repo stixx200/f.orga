@@ -289,7 +289,7 @@ async fn start_check_in(
         "/training/check-in?code={}",
         urlencoding_lite(&redirect_code)
     );
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+    forga_core::web_serving::express_redirect(&location)
 }
 
 fn urlencoding_lite(s: &str) -> String {

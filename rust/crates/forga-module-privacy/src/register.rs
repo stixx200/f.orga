@@ -56,6 +56,13 @@ async fn active_activities(pool: &PgPool) -> ApiResult<Vec<&'static KnownActivit
         .iter()
         .filter(|a| a.module_id != "core" && !inactive.contains(a.module_id))
         .collect();
+    // Module load order of Nest (stable: several activities of one module keep their order).
+    const ORDER: [&str; 16] = [
+        "core", "masterdata", "incidents", "training", "respiratory-protection", "compensation", "equipment",
+        "cost-recovery", "promotions", "clothing", "duty-officer", "info-terminal", "mp-feuer", "backup", "privacy",
+        "personal",
+    ];
+    out.sort_by_key(|a| ORDER.iter().position(|m| *m == a.module_id).unwrap_or(ORDER.len()));
     out.extend(KNOWN_ACTIVITIES.iter().filter(|a| a.module_id == "core"));
     Ok(out)
 }

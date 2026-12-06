@@ -33,12 +33,9 @@ pub fn idle_seconds(headers: &HeaderMap) -> Option<i64> {
 
 fn client_ip(headers: &HeaderMap) -> Option<&str> {
     headers
-        .get("x-forwarded-for")
+        .get(crate::web_serving::CLIENT_IP_HEADER)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(str::trim)
         .filter(|s| !s.is_empty())
-        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()))
 }
 
 /// Nest `AuthGuard.authenticate`: Bearer API token first, else session cookie.

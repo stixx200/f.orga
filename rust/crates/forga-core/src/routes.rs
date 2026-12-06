@@ -212,7 +212,7 @@ async fn step_up_end(
 
 /// A `302 Found` redirect like Express `res.redirect`.
 fn found(location: &str) -> Response {
-    (StatusCode::FOUND, [(header::LOCATION, location.to_string())]).into_response()
+    crate::web_serving::express_redirect(location)
 }
 
 fn pending_cookie(config: &Config, id: &str) -> Cookie<'static> {
@@ -578,16 +578,12 @@ fn set_session_cookie(
     jar.add(cookie)
 }
 
-fn client_ip(headers: &HeaderMap, config: &Config) -> Option<String> {
-    if config.trust_proxy.is_some() {
-        headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .map(|s| s.trim().to_string())
-    } else {
-        None
-    }
+fn client_ip(headers: &HeaderMap, _config: &Config) -> Option<String> {
+    headers
+        .get(crate::web_serving::CLIENT_IP_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 fn client_user_agent(headers: &HeaderMap) -> Option<String> {

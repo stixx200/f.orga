@@ -34,7 +34,7 @@ pub(crate) const KNOWN_ACTIVITIES: &[KnownActivity] = &[
     KnownActivity {
         key: "clothing.issues",
         module_id: "clothing",
-        module_name: Loc { de: "Dienstkleidung", en: "Clothing" },
+        module_name: Loc { de: "Kleiderkammer", en: "Clothing store" },
         name: Loc { de: "Kleiderkammer", en: "Clothing store" },
         purpose: Loc { de: "Ausgabe, Rücknahme und Pflege der persönlichen Schutzausrüstung", en: "Issue, return and care of personal protective equipment" },
         subjects: &[
@@ -53,7 +53,7 @@ pub(crate) const KNOWN_ACTIVITIES: &[KnownActivity] = &[
     KnownActivity {
         key: "compensation.payouts",
         module_id: "compensation",
-        module_name: Loc { de: "Entschädigung", en: "Compensation" },
+        module_name: Loc { de: "Entschädigungen", en: "Compensation" },
         name: Loc { de: "Entschädigung", en: "Compensation" },
         purpose: Loc { de: "Berechnung und Auszahlung der Entschädigung nach der Entschädigungssatzung", en: "Calculating and paying compensation under the compensation statute" },
         subjects: &[
@@ -117,7 +117,7 @@ pub(crate) const KNOWN_ACTIVITIES: &[KnownActivity] = &[
     KnownActivity {
         key: "equipment.inspections",
         module_id: "equipment",
-        module_name: Loc { de: "Gerät", en: "Equipment" },
+        module_name: Loc { de: "Geräte", en: "Equipment" },
         name: Loc { de: "Geräteprüfung", en: "Equipment inspection" },
         purpose: Loc { de: "Prüfung und Instandhaltung der Geräte, Nachweis der Prüfungen und gemeldeten Mängel", en: "Inspection and maintenance of equipment, evidence of inspections and reported defects" },
         subjects: &[

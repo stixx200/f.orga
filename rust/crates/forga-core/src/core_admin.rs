@@ -2069,11 +2069,9 @@ async fn password_reset_request(
         return Err(crate::validate::invalid("login", "required"));
     }
     let address = headers
-        .get("x-forwarded-for")
+        .get(crate::web_serving::CLIENT_IP_HEADER)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
         .unwrap_or("")
-        .trim()
         .to_string();
     password_reset::request_reset(&auth.db, &auth.config, login, &address).await?;
     Ok(Json(json!({ "ok": true })))

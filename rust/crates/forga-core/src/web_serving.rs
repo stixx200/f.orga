@@ -113,3 +113,47 @@ pub async fn run_changes_to_completion(
         Err(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
+
+/// Express `res.redirect(url)`: 302 with `Location` and the plain text body "Found. Redirecting to <url>".
+pub fn express_redirect(location: &str) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        axum::http::StatusCode::FOUND,
+        [
+            (axum::http::header::LOCATION, location.to_string()),
+            (axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8".to_string()),
+        ],
+        format!("Found. Redirecting to {location}"),
+    )
+        .into_response()
+}
+
+/// Header the middleware below sets for the handlers; anything the client sends under this name is dropped.
+pub const CLIENT_IP_HEADER: &str = "x-forga-client-ip";
+
+/// Express `req.ip`: the socket peer, or with a trusted proxy (`FORGA_TRUST_PROXY`) the first `X-Forwarded-For`
+/// entry. Without a trusted proxy a forwarded header from the client must never count (token address allow-lists).
+pub async fn client_ip_middleware(
+    axum::extract::State(auth): axum::extract::State<crate::auth::AuthState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    request.headers_mut().remove(CLIENT_IP_HEADER);
+    let forwarded = if auth.config.trust_proxy.is_some() {
+        request
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    } else {
+        None
+    };
+    let ip = forwarded.unwrap_or_else(|| peer.ip().to_string());
+    if let Ok(value) = axum::http::HeaderValue::from_str(&ip) {
+        request.headers_mut().insert(CLIENT_IP_HEADER, value);
+    }
+    next.run(request).await
+}

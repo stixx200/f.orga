@@ -46,17 +46,12 @@ fn coded(status: StatusCode, code: &str) -> ForgaError {
     ForgaError::new(status, code)
 }
 
-pub fn client_ip(headers: &HeaderMap, config: &Config) -> String {
-    if config.trust_proxy.is_some() {
-        headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-    } else {
-        String::new()
-    }
+pub fn client_ip(headers: &HeaderMap, _config: &Config) -> String {
+    headers
+        .get(forga_core::web_serving::CLIENT_IP_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string()
 }
 
 pub fn terminal_cookie(config: &Config, key: &str) -> Cookie<'static> {

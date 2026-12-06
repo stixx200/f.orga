@@ -65,9 +65,16 @@ pub struct ListMeta {
     pub orientation: String,
     pub parameters: Vec<ListParamDef>,
     pub purposes: Vec<ListPurposeDef>,
+    /// Parameters the schema requires although the template does not mark them (not shown in the catalog).
+    pub schema_required: Vec<String>,
 }
 
 impl ListMeta {
+    pub fn with_schema_required(mut self, keys: &[&str]) -> Self {
+        self.schema_required = keys.iter().map(|k| (*k).to_string()).collect();
+        self
+    }
+
     pub fn with_description(mut self, de: &str, en: &str) -> Self {
         self.description = Some(json!({ "de": de, "en": en }));
         self
@@ -130,6 +137,7 @@ pub fn meta_from_catalog(id: &str, permission: &str, personal_data: bool) -> Opt
         orientation: "portrait".into(),
         parameters: Vec::new(),
         purposes: Vec::new(),
+        schema_required: Vec::new(),
     })
 }
 
@@ -261,6 +269,7 @@ fn empty_meta(list_id: &str) -> ListMeta {
         orientation: "portrait".into(),
         parameters: Vec::new(),
         purposes: Vec::new(),
+        schema_required: Vec::new(),
     }
 }
 
@@ -920,7 +929,7 @@ async fn build(
     let missing: Vec<Value> = meta
         .parameters
         .iter()
-        .filter(|p| p.required && params.get(&p.key).is_none())
+        .filter(|p| (p.required || meta.schema_required.contains(&p.key)) && params.get(&p.key).is_none())
         .map(|p| {
             json!({
                 "path": p.key,

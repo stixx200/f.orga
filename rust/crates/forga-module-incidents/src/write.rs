@@ -661,9 +661,14 @@ async fn matches(
 ) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_permission(&auth, &user, WRITE).await?;
-    let alarmed_at = query
-        .get("alarmedAt")
-        .and_then(|v| DateTime::parse_from_rfc3339(v).ok())
+    let Some(raw_alarmed_at) = query.get("alarmedAt") else {
+        return Err(forga_core::error::validation_failed(json!([{
+            "path": "alarmedAt", "code": "invalid_type",
+            "message": "Invalid input: expected string, received undefined",
+        }])));
+    };
+    let alarmed_at = DateTime::parse_from_rfc3339(raw_alarmed_at)
+        .ok()
         .map(|d| d.with_timezone(&Utc))
         .ok_or_else(|| invalid("alarmedAt", "Invalid ISO datetime"))?;
     let dispatch = query.get("dispatchNumber").map(|v| v.trim().to_string()).unwrap_or_default();
@@ -768,7 +773,9 @@ async fn authors(
     let department = query.get("departmentId").filter(|v| !v.is_empty());
     let unit = query.get("unit").filter(|v| !v.is_empty());
     if department.is_some() == unit.is_some() {
-        return Err(invalid("departmentId", "Department or unit"));
+        return Err(forga_core::error::validation_failed(json!([{
+            "path": "departmentId", "code": "custom", "message": "Department or unit",
+        }])));
     }
     if let Some(d) = department {
         crate::content::uuid_text("departmentId", d)?;

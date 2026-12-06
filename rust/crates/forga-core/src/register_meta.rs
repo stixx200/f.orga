@@ -248,8 +248,8 @@ const CATEGORY_META: &[CategoryMeta] = &[
     },
     CategoryMeta {
         key: "compensation.runs",
-        name_de: "Entschädigungsauszahlungen",
-        name_en: "Compensation payouts",
+        name_de: "Auszahlungsläufe der Entschädigung",
+        name_en: "Compensation payout runs",
         event_de: "Auszahlung",
         event_en: "Payout",
         default_years: None,
@@ -257,12 +257,12 @@ const CATEGORY_META: &[CategoryMeta] = &[
     },
     CategoryMeta {
         key: "mp-feuer.run-reports",
-        name_de: "MP-Feuer-Laufberichte",
-        name_en: "MP-Feuer run reports",
+        name_de: "Laufberichte der Datenübernahme aus MP-Feuer",
+        name_en: "Run reports of the data transfer from MP-Feuer",
         event_de: "Ende des Laufs",
         event_en: "End of the run",
-        default_years: None,
-        default_action: "none",
+        default_years: Some(1),
+        default_action: "delete",
     },
 ];
 
