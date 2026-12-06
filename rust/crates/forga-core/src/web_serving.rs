@@ -195,3 +195,39 @@ pub async fn express_cookie_order(
     }
     response
 }
+
+/// Express routes without case sensitivity and decodes the path: `/api/Cost-Recovery/…` and `/api/cost%2Drecovery/…`
+/// reach the same module (and its gate for inactive modules). Only the module segment is normalised.
+pub fn normalize_module_segment(mut request: axum::extract::Request) -> axum::extract::Request {
+    let path = request.uri().path().to_string();
+    if let Some(rest) = path.strip_prefix("/api/") {
+        let (segment, tail) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
+        };
+        let decoded = {
+            let bytes = segment.as_bytes();
+            let mut out = Vec::with_capacity(bytes.len());
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'%' && i + 2 < bytes.len() + 0 && i + 2 <= bytes.len() - 1 {
+                    if let Ok(v) = u8::from_str_radix(&segment[i + 1..i + 3], 16) {
+                        out.push(v);
+                        i += 3;
+                        continue;
+                    }
+                }
+                out.push(bytes[i]);
+                i += 1;
+            }
+            String::from_utf8_lossy(&out).to_lowercase()
+        };
+        if decoded != segment {
+            let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+            if let Ok(uri) = format!("/api/{decoded}{tail}{query}").parse::<axum::http::Uri>() {
+                *request.uri_mut() = uri;
+            }
+        }
+    }
+    request
+}

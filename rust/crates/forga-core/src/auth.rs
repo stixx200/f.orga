@@ -944,7 +944,7 @@ impl AuthState {
         assignments: &[RoleGrantInput],
     ) -> ApiResult<Vec<String>> {
         let own = self.load_permissions(actor.id).await?;
-        let wanted = grants_from_assignments(assignments);
+        let wanted = grants_from_assignments(assignments, &sub_department_map(&self.db.pool).await?);
         let mut wider: Vec<String> = wanted
             .iter()
             .filter(|(id, grant)| !grant_covered(own.get(*id), grant))
@@ -1279,6 +1279,70 @@ pub fn is_step_up_permission(id: &str) -> bool {
     crate::permissions_catalog::by_id(id).is_some_and(|p| p.step_up)
 }
 
+/// A department with all departments below it, recursively (Nest `OrganizationDirectory.subDepartments`).
+pub async fn sub_department_map(pool: &PgPool) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
+    let rows = sqlx::query("select id::text as id, parent_id::text as parent_id from masterdata.department")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    let mut children: HashMap<String, Vec<String>> = HashMap::new();
+    let mut all = Vec::new();
+    for r in &rows {
+        let id: String = r.get("id");
+        if let Some(parent) = r.get::<Option<String>, _>("parent_id") {
+            children.entry(parent).or_default().push(id.clone());
+        }
+        all.push(id);
+    }
+    let mut result = HashMap::new();
+    for id in all {
+        let mut seen: Vec<String> = Vec::new();
+        let mut queue = std::collections::VecDeque::from([id.clone()]);
+        while let Some(next) = queue.pop_front() {
+            if seen.contains(&next) {
+                continue;
+            }
+            seen.push(next.clone());
+            queue.extend(children.get(&next).cloned().unwrap_or_default());
+        }
+        result.insert(id, seen);
+    }
+    Ok(result)
+}
+
+fn department_scoped(id: &str) -> bool {
+    crate::permissions_catalog::by_id(id).is_none_or(|p| p.scope == "department")
+}
+
+/// Nest `computeGrants`: brigade-wide wins; an assignment to a department covers the departments below it and only
+/// grants permissions of department scope.
+fn add_grants(
+    map: &mut HashMap<String, Value>,
+    patterns: &[String],
+    department: Option<&str>,
+    subs: &HashMap<String, Vec<String>>,
+) {
+    for pattern in patterns {
+        for id in expand_permission_pattern(pattern, &known_permission_ids()) {
+            match department {
+                None => merge_grant(map, id, json!("brigade")),
+                Some(d) => {
+                    if !department_scoped(&id) {
+                        continue;
+                    }
+                    let mut covered = vec![json!(d)];
+                    for sub in subs.get(d).into_iter().flatten() {
+                        if sub != d {
+                            covered.push(json!(sub));
+                        }
+                    }
+                    merge_grant(map, id, Value::Array(covered));
+                }
+            }
+        }
+    }
+}
+
 /// Nest `AuthService` grant expansion for a user (roles → permissions), without a session.
 pub async fn load_held_permissions(pool: &PgPool, user_id: Uuid) -> Result<HashMap<String, Value>, sqlx::Error> {
     let rows = sqlx::query(
@@ -1290,40 +1354,16 @@ pub async fn load_held_permissions(pool: &PgPool, user_id: Uuid) -> Result<HashM
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    let catalog = known_permission_ids();
+    let subs = sub_department_map(pool).await?;
     let mut map = HashMap::new();
+    let strings = |v: Value| -> Vec<String> {
+        v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    };
     for row in rows {
-        let perms: Value = row.get("permissions");
-        let all_depts: Value = row.get("permissions_all_departments");
         let dept: Option<String> = row.get("department_id");
-        if let Some(arr) = perms.as_array() {
-            for p in arr {
-                let Some(pattern) = p.as_str() else { continue };
-                let expanded = expand_permission_pattern(pattern, &catalog);
-                for id in expanded {
-                    let grant = if dept.is_none()
-                        || all_depts
-                            .as_array()
-                            .map(|a| a.iter().any(|x| x.as_str() == Some(id.as_str())))
-                            .unwrap_or(false)
-                    {
-                        json!("brigade")
-                    } else {
-                        json!([dept.clone().unwrap()])
-                    };
-                    merge_grant(&mut map, id, grant);
-                }
-            }
-        }
-        // Nest: `permissionsAllDepartments` are patterns of their own that always apply brigade-wide.
-        if let Some(arr) = all_depts.as_array() {
-            for p in arr {
-                let Some(pattern) = p.as_str() else { continue };
-                for id in expand_permission_pattern(pattern, &catalog) {
-                    merge_grant(&mut map, id, json!("brigade"));
-                }
-            }
-        }
+        add_grants(&mut map, &strings(row.get("permissions")), dept.as_deref(), &subs);
+        // `permissionsAllDepartments` are patterns of their own that always apply brigade-wide.
+        add_grants(&mut map, &strings(row.get("permissions_all_departments")), None, &subs);
     }
     Ok(map)
 }
@@ -1393,25 +1433,15 @@ fn known_permission_ids() -> Vec<String> {
     vec!["core.users.manage".into(), "core.settings.manage".into()]
 }
 
-/// Effective grants of role pattern assignments (Nest `computeGrants` without sub-departments).
-pub fn grants_from_assignments(assignments: &[RoleGrantInput]) -> HashMap<String, Value> {
+/// Effective grants of role pattern assignments (Nest `computeGrants`).
+pub fn grants_from_assignments(
+    assignments: &[RoleGrantInput],
+    subs: &HashMap<String, Vec<String>>,
+) -> HashMap<String, Value> {
     let mut map = HashMap::new();
     for a in assignments {
-        for pattern in &a.permissions {
-            for id in crate::permissions_catalog::expand_pattern(pattern) {
-                let grant = if a.department_id.is_none() {
-                    json!("brigade")
-                } else {
-                    json!([a.department_id.clone().unwrap()])
-                };
-                merge_grant(&mut map, id, grant);
-            }
-        }
-        for pattern in &a.permissions_all_departments {
-            for id in crate::permissions_catalog::expand_pattern(pattern) {
-                merge_grant(&mut map, id, json!("brigade"));
-            }
-        }
+        add_grants(&mut map, &a.permissions, a.department_id.as_deref(), subs);
+        add_grants(&mut map, &a.permissions_all_departments, None, subs);
     }
     map
 }

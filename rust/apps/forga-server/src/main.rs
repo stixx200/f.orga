@@ -281,7 +281,15 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!("f.orga (Rust) listening on http://{listen}");
     let listener = TcpListener::bind(&listen).await?;
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
+// The module segment is normalised before routing (a layer on the router would run after the route matched).
+    let app = tower::ServiceBuilder::new()
+        .layer(tower::util::MapRequestLayer::new(forga_core::web_serving::normalize_module_segment))
+        .service(app);
+    axum::serve(
+        listener,
+        axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<std::net::SocketAddr>(app),
+    )
+    .await?;
     jobs.abort_all();
     Ok(())
 }
