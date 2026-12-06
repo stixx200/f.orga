@@ -548,16 +548,8 @@ async fn require_user(
     jar: &CookieJar,
     headers: &HeaderMap,
 ) -> ApiResult<AuthedUser> {
-    let token = jar
-        .get(SESSION_COOKIE)
-        .map(|c| c.value().to_string())
-        .ok_or_else(|| ForgaError::new(StatusCode::UNAUTHORIZED, "auth.required"))?;
-    // Seconds since the last input in the browser; polling requests do not keep the session alive.
-    state
-        .auth
-        .user_from_session_idle(&token, idle_seconds(headers))
-        .await?
-        .ok_or_else(|| ForgaError::new(StatusCode::UNAUTHORIZED, "auth.required"))
+    // Same as every other route: API token (Bearer) first, else the session cookie.
+    crate::guard::require_user(&state.auth, jar, headers).await
 }
 
 fn set_session_cookie(

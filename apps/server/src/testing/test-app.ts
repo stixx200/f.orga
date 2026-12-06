@@ -4,7 +4,7 @@ import { MikroORM } from '@mikro-orm/core';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import request from 'supertest';
 import { EntityManager } from '@mikro-orm/core';
-import { hashSecret, Session, SettingsService } from '@forga/core-api';
+import { hashSecret, MailService, Session, SettingsService } from '@forga/core-api';
 import { resetTestDatabase, TEST_DATABASE_URL } from './test-database';
 
 /** Header that marks requests from the UI (CSRF protection). */
@@ -116,6 +116,13 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
     }
     return rust!.url;
   };
+  if (rust) {
+    // The Rust server keeps the memory mailbox: `MailService.sent` and `failWith` of the tests go to its outbox.
+    const mailer = app.get(MailService) as unknown as { sent: unknown[]; failWith: string | null };
+    const call = (args: string[]) => spawnSync('curl', ['-fs', '-X', args[0], '-H', 'content-type: application/json', ...(args[2] ? ['-d', args[2]] : []), `${current()}${args[1]}`]).stdout?.toString() ?? '';
+    Object.defineProperty(mailer, 'sent', { configurable: true, get: () => JSON.parse(call(['GET', '/api/core/test-outbox']) || '[]') });
+    Object.defineProperty(mailer, 'failWith', { configurable: true, get: () => null, set: (code: string | null) => void call(['PUT', '/api/core/test-outbox/fail', JSON.stringify({ code })]) });
+  }
   const http = (rust
     ? new Proxy({}, { get: (_target, method: string) => (...args: unknown[]) => (request(current()) as unknown as Record<string, (...a: unknown[]) => unknown>)[method](...args) })
     : request(app.getHttpServer())) as ReturnType<typeof request>;

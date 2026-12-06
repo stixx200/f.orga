@@ -1315,6 +1315,15 @@ pub async fn load_held_permissions(pool: &PgPool, user_id: Uuid) -> Result<HashM
                 }
             }
         }
+        // Nest: `permissionsAllDepartments` are patterns of their own that always apply brigade-wide.
+        if let Some(arr) = all_depts.as_array() {
+            for p in arr {
+                let Some(pattern) = p.as_str() else { continue };
+                for id in expand_permission_pattern(pattern, &catalog) {
+                    merge_grant(&mut map, id, json!("brigade"));
+                }
+            }
+        }
     }
     Ok(map)
 }

@@ -230,6 +230,7 @@ async fn main() -> anyhow::Result<()> {
     let auth_for_ip = auth.clone();
     let app = router(db.clone(), config)
         .merge(forga_core::jobs::health_routes(db, jobs.clone()))
+        .merge(forga_core::mail::test_outbox_routes())
         .merge(forga_core::core_reads::routes(auth.clone()))
         .merge(forga_core::core_admin::routes(auth.clone()))
         .merge(forga_core::mfa_enrolment::routes(auth.clone()))

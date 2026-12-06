@@ -434,3 +434,35 @@ mod tests {
         assert_eq!((err.status, err.body.code.as_str()), (StatusCode::BAD_GATEWAY, "mail.rejected"));
     }
 }
+
+// ----- test outbox (only with the memory transport) -----
+
+/// `GET /api/core/test-outbox`, `PUT /api/core/test-outbox/fail`: lets integration tests that run against this server
+/// read the mails of the memory transport and make sending fail. Only added when `FORGA_MAIL_TRANSPORT=memory`.
+pub fn test_outbox_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
+    use axum::routing::{get, put};
+    use axum::Json;
+    use serde_json::{json, Value};
+    if !memory_transport() {
+        return axum::Router::new();
+    }
+    axum::Router::new()
+        .route(
+            "/api/core/test-outbox",
+            get(|| async {
+                Json(Value::Array(
+                    memory_sent()
+                        .into_iter()
+                        .map(|m| json!({ "to": m.to, "subject": m.subject, "text": m.text, "html": m.html }))
+                        .collect(),
+                ))
+            }),
+        )
+        .route(
+            "/api/core/test-outbox/fail",
+            put(|Json(body): Json<Value>| async move {
+                memory_fail_with(body.get("code").and_then(Value::as_str));
+                Json(json!({ "ok": true }))
+            }),
+        )
+}
