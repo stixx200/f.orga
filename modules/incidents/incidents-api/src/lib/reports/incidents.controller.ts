@@ -39,6 +39,7 @@ import {
   type RemindResult,
   type Report,
   type ReportRevision,
+  ReportExportQuery,
   ReportInput,
   ReportUpdate,
   ReturnToAuthor,
@@ -49,6 +50,7 @@ import {
 import { AlarmKeywordEntity, IncidentEntity, ReportEntity, ReportPersonnelEntity, ReportRevisionEntity } from '../incidents.entities.js';
 import { UnitReportsService } from '../units/unit-reports.service.js';
 import { ownerName } from '../units/units.registry.js';
+import { IncidentExport } from './incident-export.js';
 import { ReportPdf } from './report-pdf.js';
 import { ReportWriters } from './report-writers.js';
 import { COSTS, DELETE_REPORT, normalized, READ, RELEASE, REPORT_POPULATE, ReportsService, REVIEW, UNLOCK, WRITE } from './reports.service.js';
@@ -117,6 +119,7 @@ export class IncidentsController {
     private readonly audit: Audit,
     private readonly attachments: Attachments,
     private readonly pdf: ReportPdf,
+    private readonly incidentExport: IncidentExport,
     private readonly writers: ReportWriters,
     private readonly unitReports: UnitReportsService,
     @Inject(PERSON_DIRECTORY) private readonly directory: PersonDirectory,
@@ -416,6 +419,23 @@ export class IncidentsController {
     await this.save(em, report, input, user);
     await em.flush();
     return this.reports.toDtoFor(user, em, report);
+  }
+
+  /**
+   * Export of the incident in a variant: `full` (all reports with all details, PDF or JSON), `redacted` (data protection),
+   * `insurance` (confirmation letter), `summary` (short report). Logged in the audit log.
+   */
+  @Get('incidents/:id/export')
+  @RequirePermissions(READ)
+  async exportIncident(@Param('id') id: string, @Query(new ZodPipe(ReportExportQuery)) query: ReportExportQuery, @CurrentUser() user: AuthenticatedUser, @Res() res: Response): Promise<void> {
+    const em = this.em.fork();
+    const incident = await em.findOne(IncidentEntity, id, { populate: ['reports'] });
+    if (!incident || !this.visible(user, incident)) throw new NotFoundException();
+    await em.populate(incident.reports.getItems(), REPORT_POPULATE);
+    const file = await this.incidentExport.export(em, incident, user, query);
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    res.send(file.body);
   }
 
   /** The report as PDF (letterhead of the brigade) with times, personnel, vehicles, narrative, statistics and parties. */

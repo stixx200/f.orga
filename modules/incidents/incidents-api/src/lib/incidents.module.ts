@@ -1,6 +1,6 @@
 import { Global, Inject, Module, type OnModuleInit } from '@nestjs/common';
 import { EntityManager } from '@mikro-orm/core';
-import { Attachments, AuditReferenceRegistry, DeadlineRegistry, defineModule, ExportRegistry, HistoryAccessRegistry, ImportRegistry, ListRegistry, PersonDataRegistry, RetentionRegistry, SearchRegistry, ThirdPartyRegistry } from '@forga/core-api';
+import { AccessLog, Attachments, AuditReferenceRegistry, DeadlineRegistry, defineModule, ExportRegistry, HistoryAccessRegistry, ImportRegistry, ListRegistry, PersonDataRegistry, RetentionRegistry, SearchRegistry, ThirdPartyRegistry } from '@forga/core-api';
 import { INCIDENT_UNITS, INCIDENTS_LOOKUP, INCIDENTS_MANIFEST, INCIDENTS_SETTINGS, INCIDENTS_TERMINAL_BOOKING, INCIDENTS_UNIT_REPORTS } from '@forga/incidents-contracts';
 import { CATALOG_REFERENCES, type CatalogReferences, ORGANIZATION, type Organization, ORGANIZATION_REFERENCES, type OrganizationReferences } from '@forga/masterdata-contracts';
 import { INCIDENTS_MIGRATIONS } from '../migrations/index.js';
@@ -33,6 +33,7 @@ import { IncidentsLists } from './lists/incidents.lists.js';
 import { StatisticsController } from './statistics/statistics.controller.js';
 import { IncidentsController } from './reports/incidents.controller.js';
 import { ReportContextLoader } from './reports/report-context.js';
+import { EXPORT_ACCESS_AREA, IncidentExport } from './reports/incident-export.js';
 import { ReportPdf } from './reports/report-pdf.js';
 import { ReportWriters } from './reports/report-writers.js';
 import { RELEASE, ReportsService } from './reports/reports.service.js';
@@ -46,7 +47,7 @@ import { TerminalBookingService } from './terminal/terminal-booking.service.js';
 @Module({
   controllers: [KeywordsController, IncidentsController, PersonAssignmentsController, MyIncidentsController, ExternalController, CompensationExportController, StatisticsController, UnitsController],
   providers: [
-    IncidentsData, IncidentsRetention, IncidentsPersonData, InvolvedParties, ReportContextLoader, ReportsService, ReportPdf, ReportWriters, IncidentsDeadlines, AssignmentLines, IncidentsLists, PersonnelImport, CompensationChecker,
+    IncidentsData, IncidentsRetention, IncidentsPersonData, InvolvedParties, ReportContextLoader, ReportsService, ReportPdf, IncidentExport, ReportWriters, IncidentsDeadlines, AssignmentLines, IncidentsLists, PersonnelImport, CompensationChecker,
     IncidentsLookupService, { provide: INCIDENTS_LOOKUP, useExisting: IncidentsLookupService },
     IncidentUnitsRegistry, { provide: INCIDENT_UNITS, useExisting: IncidentUnitsRegistry },
     UnitReportsService, { provide: INCIDENTS_UNIT_REPORTS, useExisting: UnitReportsService },
@@ -79,10 +80,12 @@ export class IncidentsModule implements OnModuleInit {
     private readonly involvedParties: InvolvedParties,
     private readonly personData: PersonDataRegistry,
     private readonly incidentsPersonData: IncidentsPersonData,
+    private readonly accessLog: AccessLog,
   ) {}
 
   /** Reports are readable per department (or brigade-wide unit); incidents for everyone who can read one of their reports. */
   onModuleInit(): void {
+    this.accessLog.registerArea(EXPORT_ACCESS_AREA, { de: 'Vollständiger Export von Einsätzen (Personal, Zeiten, Beteiligte)', en: 'Full export of incidents (personnel, times, parties)' });
     this.deadlineRegistry.register(this.deadlines);
     for (const definition of this.incidentsLists.definitions()) this.lists.register('incidents', definition);
     this.imports.register('incidents', this.personnelImport.profile());

@@ -7,6 +7,7 @@ import { api, apiUrl, can, extensionsOf, formatDate, formatDateTime, formatMoney
 import { ConfirmDialog, EmptyState, Notice, PageHeader, Panel, ResponsiveDialog, useAction } from '@forga/web-ui';
 import { COSTS, DELETE_REPORT, keys, ledByMpFeuer, useDepartments, useIncident, useKeywords, useNames, useReportAccess, useSettings } from '../api';
 import { DepartmentBadge, keywordLabel, locationLabel, notifyReleaseResult, ReportStatusBadge } from '../parts';
+import { ExportDialog } from './ExportDialog';
 import { StatisticsPanel } from './StatisticsPanel';
 
 function EditIncidentDialog({ incident, onClose }: { incident: Incident; onClose: () => void }) {
@@ -211,6 +212,7 @@ export function IncidentPage() {
   });
   const [releasingAll, setReleasingAll] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [primaryFor, setPrimaryFor] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Incident['reports'][number] | null>(null);
   const [deletingIncident, setDeletingIncident] = useState(false);
@@ -280,12 +282,11 @@ export function IncidentPage() {
         breadcrumbs={[{ label: t('module') }, { label: t('incidents.title'), to: '/incidents/incidents' }, { label: incident.dispatchNumber }]}
         title={keywordLabel(incident)}
         actions={
-          (editable || canDeleteIncident) && (
-            <Group>
-              {editable && <Button variant="default" onClick={() => setEditing(true)}>{t('incident.edit')}</Button>}
-              {canDeleteIncident && <Button variant="default" onClick={() => setDeletingIncident(true)}>{t('incident.delete')}</Button>}
-            </Group>
-          )
+          <Group>
+            <Button variant="default" onClick={() => setExporting(true)}>{t('export.open')}</Button>
+            {editable && <Button variant="default" onClick={() => setEditing(true)}>{t('incident.edit')}</Button>}
+            {canDeleteIncident && <Button variant="default" onClick={() => setDeletingIncident(true)}>{t('incident.delete')}</Button>}
+          </Group>
         }
       />
       <Panel>
@@ -339,6 +340,7 @@ export function IncidentPage() {
           ))}
       </SimpleGrid>
       {editing && <EditIncidentDialog incident={incident} onClose={() => setEditing(false)} />}
+      {exporting && <ExportDialog incidentId={incident.id} onClose={() => setExporting(false)} />}
       <ConfirmDialog
         opened={releasingAll}
         onClose={() => setReleasingAll(false)}
