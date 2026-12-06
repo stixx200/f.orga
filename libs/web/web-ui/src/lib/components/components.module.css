@@ -171,7 +171,8 @@
   font-weight: 700;
   border: 1px solid transparent;
   white-space: normal;
-  overflow-wrap: anywhere;
+  /* Wrap between words; `anywhere` also counted for the minimum width of a column, which then squeezed badges to single letters. */
+  overflow-wrap: break-word;
   max-width: 100%;
 }
 

@@ -97,7 +97,7 @@ const de = {
   defectStatus: { reported: 'Gemeldet', 'in-progress': 'In Bearbeitung', fixed: 'Behoben', retired: 'Ausgesondert', withdrawn: 'Zurückgezogen' },
   bulk: {
     title: 'Sammelbuchungen', subtitle: 'Viele Geräte einer Art auf einmal buchen: Prüfung, fällig setzen oder Standort', record: 'Zu buchende Prüfung', fillableHint: 'Prüfungen mit ausfüllbarem Formular erfassen Sie einzeln am Gerät.', approve: 'Prüfung bestätigt',
-    category: 'Geräteart', categoryPlaceholder: 'Kategorie wählen', chooseCategory: 'Zuerst die Geräteart wählen.', noItems: 'Keine Geräte dieser Art, die Sie buchen dürfen.',
+    category: 'Geräteart', categoryPlaceholder: 'Geräteart wählen', recentCategories: 'Zuletzt verwendet:', chooseCategory: 'Zuerst die Geräteart wählen.', noItems: 'Keine Geräte dieser Art, die Sie buchen dürfen.',
     dueOnly: 'Nur fällige', onlyWithKind: 'Nur Geräte mit dieser Prüfung werden angezeigt.', hiddenByKind: '{{count}} ausgeblendet, weil sie die Prüfung „{{kind}}“ nicht haben', lacksKind: '{{item}} hat die Prüfung „{{kind}}“ nicht.', deselected: '{{count}} Geräte ohne diese Prüfung wurden abgewählt.',
     washed: 'Beim Scannen fällig setzen ({{trigger}})', washedHint: 'Statt die Prüfung zu buchen wird sie fällig. Beim Scannen sofort, sonst mit „Buchen“.',
     dueOnlyMode: 'Sie dürfen Prüfungen nur fällig setzen, nicht buchen. Es stehen nur Prüfungen nach Gebrauch, Wäsche oder Einsatz zur Wahl.',
@@ -281,7 +281,7 @@ const en: typeof de = {
   defectStatus: { reported: 'Reported', 'in-progress': 'In progress', fixed: 'Fixed', retired: 'Retired', withdrawn: 'Withdrawn' },
   bulk: {
     title: 'Bulk booking', subtitle: 'Book many items of one kind at once: an inspection, marking due, or a place', record: 'Inspection to record', fillableHint: 'Inspections with a fillable form are recorded per item.', approve: 'Inspection confirmed',
-    category: 'Kind of equipment', categoryPlaceholder: 'Choose a category', chooseCategory: 'Choose the kind of equipment first.', noItems: 'No items of this kind that you may book.',
+    category: 'Kind of equipment', categoryPlaceholder: 'Choose a kind of equipment', recentCategories: 'Recently used:', chooseCategory: 'Choose the kind of equipment first.', noItems: 'No items of this kind that you may book.',
     dueOnly: 'Due only', onlyWithKind: 'Only items with this inspection are shown.', hiddenByKind: '{{count}} hidden because they do not have the inspection "{{kind}}"', lacksKind: '{{item}} does not have the inspection "{{kind}}".', deselected: '{{count}} items without this inspection were deselected.',
     washed: 'Make due when scanned ({{trigger}})', washedHint: 'Instead of recording the inspection it becomes due. Immediately when scanning, otherwise with “Book”.',
     dueOnlyMode: 'You may only mark inspections due, not record them. Only inspections after use, washing or an incident are offered.',

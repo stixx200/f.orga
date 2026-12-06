@@ -59,6 +59,10 @@ export function ReviewPage() {
   const summaries = incidents.flatMap((incident) =>
     incident.reports.filter((r) => r.status === status && access.review(r)).map((summary) => ({ incident, summary })),
   );
+  // Numbers on the views: the badge in the menu counts both, so the views must show what it is made of.
+  const { data: inReview = [] } = useIncidents({ status: 'review' });
+  const { data: inCompensation = [] } = useIncidents({ status: 'released-compensation' }, releaser);
+  const count = (list: Incident[], wanted: ReportStatus) => list.flatMap((i) => i.reports).filter((r) => r.status === wanted && access.review(r)).length;
   const details = useQueries({
     queries: summaries.map(({ summary }) => ({ queryKey: keys.report(summary.id), queryFn: () => api<Report>(`incidents/reports/${summary.id}`) })),
   });
@@ -89,8 +93,8 @@ export function ReviewPage() {
       {releaser && (
         <Chip.Group value={status} onChange={(value) => { setStatus(value as ReportStatus); setSelected(null); setChosen([]); }}>
           <Group gap="xs">
-            <Chip value="review" radius="xs">{t('review.views.review')}</Chip>
-            <Chip value="released-compensation" radius="xs">{t('review.views.compensation')}</Chip>
+            <Chip value="review" radius="xs">{t('review.views.review')} ({count(inReview, 'review')})</Chip>
+            <Chip value="released-compensation" radius="xs">{t('review.views.compensation')} ({count(inCompensation, 'released-compensation')})</Chip>
           </Group>
         </Chip.Group>
       )}
