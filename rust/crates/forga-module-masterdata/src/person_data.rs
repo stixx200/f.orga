@@ -670,7 +670,7 @@ async fn describe_person(pool: PgPool, person_id: String, ctx: DescribeContext) 
                 if let Some(n) = c.get::<Option<String>, _>("note").filter(|s| !s.is_empty()) {
                     note_parts.push(n);
                 }
-                if c.get::<bool, _>("self_declaration") {
+                if c.get::<Option<String>, _>("self_declaration").is_some_and(|t| !t.is_empty()) {
                     note_parts.push(ctx.t("Selbsterklärung bestätigt", "self-declaration confirmed"));
                 }
                 if let Some(cancelled) = c.get::<Option<chrono::DateTime<chrono::Utc>>, _>("cancelled_at") {

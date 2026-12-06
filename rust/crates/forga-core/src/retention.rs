@@ -622,9 +622,9 @@ async fn candidates(pool: &PgPool, planned: &Planned) -> Result<Vec<Candidate>, 
                 .collect()
         }
         Kind::VehiclesRetired => sqlx::query(
-            r#"select id::text as id, designation, radio_call_sign, license_plate, decommissioned_on
+            r#"select id::text as id, designation, radio_call_sign, license_plate, decommissioned_on::text as decommissioned_on
                from masterdata.vehicle
-               where status = 'retired' and decommissioned_on is not null and decommissioned_on < $1
+               where status = 'retired' and decommissioned_on is not null and decommissioned_on < $1::date
                order by decommissioned_on"#,
         )
         .bind(day(cutoff))
@@ -733,9 +733,9 @@ async fn candidates(pool: &PgPool, planned: &Planned) -> Result<Vec<Candidate>, 
                 "and anonymized_at is null"
             };
             let sql = format!(
-                r#"select id::text as id, last_name, first_name, personnel_number, left_on
+                r#"select id::text as id, last_name, first_name, personnel_number, left_on::text as left_on
                    from masterdata.person
-                   where status = 'left' and left_on is not null and left_on < $1 {extra}
+                   where status = 'left' and left_on is not null and left_on < $1::date {extra}
                    order by left_on"#
             );
             sqlx::query(&sql)
