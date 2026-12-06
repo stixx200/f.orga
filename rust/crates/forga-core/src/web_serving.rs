@@ -157,3 +157,41 @@ pub async fn client_ip_middleware(
     }
     next.run(request).await
 }
+
+/// The `cookie` package of Express writes the attributes as `Max-Age; Domain; Path; Expires; HttpOnly; Secure;
+/// SameSite`; the cookie crate of Rust writes another order. Clients and tests that match the text see the same.
+pub async fn express_cookie_order(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut response = next.run(request).await;
+    let cookies: Vec<axum::http::HeaderValue> = response
+        .headers()
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .cloned()
+        .collect();
+    if cookies.is_empty() {
+        return response;
+    }
+    let rank = |attribute: &str| -> usize {
+        let name = attribute.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
+        ["max-age", "domain", "path", "expires", "httponly", "secure", "partitioned", "priority", "samesite"]
+            .iter()
+            .position(|n| *n == name)
+            .unwrap_or(99)
+    };
+    response.headers_mut().remove(axum::http::header::SET_COOKIE);
+    for value in cookies {
+        let text = value.to_str().unwrap_or("").to_string();
+        let mut parts = text.split("; ").map(str::to_string);
+        let head = parts.next().unwrap_or_default();
+        let mut attributes: Vec<String> = parts.collect();
+        attributes.sort_by_key(|a| rank(a));
+        let rebuilt = std::iter::once(head).chain(attributes).collect::<Vec<_>>().join("; ");
+        if let Ok(header) = axum::http::HeaderValue::from_str(&rebuilt) {
+            response.headers_mut().append(axum::http::header::SET_COOKIE, header);
+        }
+    }
+    response
+}

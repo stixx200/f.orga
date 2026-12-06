@@ -135,8 +135,8 @@ async fn module_settings(pool: &PgPool) -> ApiResult<ModuleSettings> {
     Ok(ModuleSettings {
         idle_seconds: value.get("idleSeconds").and_then(Value::as_i64).unwrap_or(60),
         max_alarm_age_hours: value.get("maxAlarmAgeHours").and_then(Value::as_i64).unwrap_or(6),
-        after_end_minutes: value.get("afterEndMinutes").and_then(Value::as_i64).unwrap_or(30),
-        open_end_hours: value.get("openEndHours").and_then(Value::as_i64).unwrap_or(12),
+        after_end_minutes: value.get("afterEndMinutes").and_then(Value::as_i64).unwrap_or(60),
+        open_end_hours: value.get("openEndHours").and_then(Value::as_i64).unwrap_or(6),
     })
 }
 
@@ -303,13 +303,13 @@ fn window_open(opens: DateTime<Utc>, closes: DateTime<Utc>, now: DateTime<Utc>) 
 }
 
 async fn external_leading(pool: &PgPool) -> bool {
-    let value: Value = sqlx::query_scalar("select value from core.setting where section = 'incidents.external'")
+    let value: Value = sqlx::query_scalar("select value from core.setting where section = 'incidents.general'")
         .fetch_optional(pool)
         .await
         .ok()
         .flatten()
         .unwrap_or_else(|| json!({}));
-    value.get("leading").and_then(Value::as_bool).unwrap_or(false)
+    value.get("externalLeading").and_then(Value::as_str) == Some("mp-feuer")
 }
 
 pub async fn overview(auth: &AuthState, terminal: &Terminal, department_id: Option<&str>) -> ApiResult<Value> {
@@ -1025,7 +1025,7 @@ pub async fn book(auth: &AuthState, terminal: &Terminal, report_id: &str, person
                 r#"update incidents.report_personnel set
                      vehicle_id = $2, standby_station_id = $3, function = $4, breathing_apparatus = $5,
                      "from" = $6, "to" = $7, loss_of_earnings = $8, during_working_hours = $9,
-                     booked_via = $10, booked_at = now(), terminal_id = $11, terminal_editable = true,
+                     booked_via = $10, booked_at = date_trunc('milliseconds', now()), terminal_id = $11, terminal_editable = true,
                      breathing_minutes = case when $5 then breathing_minutes else null end,
                      chemical_suit = case when $5 then chemical_suit else false end,
                      breathing_device = case when $5 then breathing_device else null end
@@ -1063,7 +1063,7 @@ pub async fn book(auth: &AuthState, terminal: &Terminal, report_id: &str, person
                     "from", "to", loss_of_earnings, during_working_hours, allowances, injured, killed,
                     booked_via, booked_at, terminal_id, terminal_editable, chemical_suit)
                    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, '[]'::jsonb, false, false,
-                           $12, now(), $13, true, false)"#,
+                           $12, date_trunc('milliseconds', now()), $13, true, false)"#,
             )
             .bind(personnel_id)
             .bind(report_uuid)
