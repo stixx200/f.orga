@@ -1,12 +1,17 @@
 # Integration tests of apps/server that run against the Rust server in CI (FORGA_TEST_BACKEND=rust), one file per line,
 # relative to apps/server. Add a file when it passes against Rust; remove none without a reason.
+# backup.integration.ts is not in the list: it calls the Nest scheduler and restore in process, which cannot test the Rust server (see local report).
 src/access-report.integration.ts
 src/anonymization.integration.ts
-src/backup.integration.ts
 src/catalog.integration.ts
+src/clothing.integration.ts
 src/erasure.integration.ts
 src/history.integration.ts
 src/import-mappings.integration.ts
+src/info-terminal.integration.ts
 src/other-course.integration.ts
+src/person-devices.integration.ts
+src/personal.integration.ts
 src/setup.integration.ts
+src/step-up.integration.ts
 src/vehicle-equipment.integration.ts

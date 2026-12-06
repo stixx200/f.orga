@@ -1227,12 +1227,15 @@ async fn preview_report(
         .ok_or_else(|| ForgaError::bad_request("data.invalidPersonId"))?;
     let language = Language::parse(q.language.as_deref().unwrap_or("de"));
     let name_row = sqlx::query(
-        r#"select first_name, last_name from masterdata.person where id::text = $1"#,
+        r#"select first_name, last_name, anonymized_at is not null as anonymized from masterdata.person where id::text = $1"#,
     )
     .bind(&person_id)
     .fetch_optional(&auth.db.pool)
     .await?
-    .ok_or_else(ForgaError::not_found)?;
+    .ok_or_else(|| not_found("data.unknownPerson"))?;
+    if name_row.get::<bool, _>("anonymized") {
+        return Err(conflict("privacy.personAnonymized"));
+    }
     let person_name = format!(
         "{} {}",
         name_row.get::<String, _>("first_name"),
@@ -1544,18 +1547,17 @@ async fn create_report(
         }
     }
     let id = Uuid::now_v7();
-    let expires_at = Utc::now() + Duration::days(ACCESS_REPORT_DAYS);
     let mut tx = pool.begin().await?;
     sqlx::query(
         r#"insert into privacy.document (id, kind, person_id, language, include_json, status, created_at, created_by, expires_at, request_id)
-           values ($1, 'access-report', $2, $3, $4, 'pending', now(), $5, $6, $7)"#,
+           values ($1, 'access-report', $2, $3, $4, 'pending', now(), $5, now() + make_interval(days => $6), $7)"#,
     )
     .bind(id)
     .bind(&input.person_id)
     .bind(&language)
     .bind(include_json)
     .bind(user.id.to_string())
-    .bind(expires_at)
+    .bind(ACCESS_REPORT_DAYS as i32)
     .bind(&input.request_id)
     .execute(&mut *tx)
     .await?;

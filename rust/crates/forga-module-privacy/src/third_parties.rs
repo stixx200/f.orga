@@ -121,7 +121,6 @@ async fn create_report(
         }
     }
     let id = Uuid::now_v7();
-    let expires_at = Utc::now() + Duration::days(ACCESS_REPORT_DAYS);
     let third_party_json = json!({
         "name": name,
         "address": address,
@@ -131,13 +130,13 @@ async fn create_report(
     sqlx::query(
         r#"insert into privacy.document
            (id, kind, person_id, third_party, language, include_json, status, created_at, created_by, expires_at, request_id)
-           values ($1, 'access-report', null, $2, $3, false, 'pending', now(), $4, $5, $6)"#,
+           values ($1, 'access-report', null, $2, $3, false, 'pending', now(), $4, now() + make_interval(days => $5), $6)"#,
     )
     .bind(id)
     .bind(&third_party_json)
     .bind(&language)
     .bind(user.id.to_string())
-    .bind(expires_at)
+    .bind(ACCESS_REPORT_DAYS as i32)
     .bind(&input.request_id)
     .execute(&mut *tx)
     .await?;
