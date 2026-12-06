@@ -1243,7 +1243,7 @@ fn register_inspection_report() {
                     let key: String = r.get("inspection_key");
                     let result: String = r.get("result");
                     let checklist: Value = r.get("checklist");
-                    let form: Value = r.get("form");
+                    let form: Value = r.get::<Option<Value>, _>("form").unwrap_or_else(|| json!({}));
                     let measurements: String = r.get("measurements");
                     let notes: String = r.get("notes");
                     let company: String = r.get("inspector_company");

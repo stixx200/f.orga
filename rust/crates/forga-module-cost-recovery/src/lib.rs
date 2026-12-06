@@ -74,7 +74,7 @@ pub fn routes(auth: AuthState) -> Router {
 pub(crate) const NOTICE_COLUMNS: &str = r#"id, number, incident_id, dispatch_number, alarm_keyword, alarmed_at, location,
     offense_key, debtors, positions, reasoning, remedy, cash_reference, status,
     submitted_at, submitted_by, submitted_by_id, last_edited_by, last_edited_by_id,
-    issued_at, issued_by, due_on, handed_over_at, objection, cancellation, paid_on,
+    issued_at, issued_by, due_on, handed_over_at, change_reported_at, objection, cancellation, paid_on,
     payments, reminders, guests_not_charged, amends_id, amends_number,
     amended_by_id, amended_by_number, version"#;
 

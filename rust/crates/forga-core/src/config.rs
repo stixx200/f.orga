@@ -22,7 +22,12 @@ impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let database_url = env::var("DATABASE_URL")
             .map_err(|_| anyhow::anyhow!("DATABASE_URL is required"))?;
-        let stage = env::var("FORGA_STAGE").unwrap_or_else(|_| "production".into());
+        // Nest `forgaStage`: unset = development; an unknown value stops the start (a typo must not turn a
+        // production system into a development one).
+        let stage = env::var("FORGA_STAGE").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "development".into());
+        if !["production", "test", "development"].contains(&stage.as_str()) {
+            anyhow::bail!("FORGA_STAGE must be one of production, test, development, not \"{stage}\".");
+        }
         let public_url = env::var("FORGA_PUBLIC_URL").ok().filter(|s| !s.is_empty());
         let trust_proxy = env::var("FORGA_TRUST_PROXY").ok().filter(|s| !s.is_empty());
         let secure_from_url = public_url

@@ -212,6 +212,16 @@ fn trim_default(value: Option<String>, max: usize) -> ApiResult<String> {
     Ok(trimmed.to_string())
 }
 
+/// Nest `assertValid`: every activity of the breach is in the register options.
+async fn check_activities(pool: &PgPool, input: &ParsedBreach) -> ApiResult<()> {
+    for key in input.activity_keys.as_array().into_iter().flatten().filter_map(|k| k.as_str()) {
+        if !crate::register::is_active_key(pool, key).await? {
+            return Err(bad("privacy.activityUnknown"));
+        }
+    }
+    Ok(())
+}
+
 fn parse_breach(body: BreachBody, require_title: bool) -> ApiResult<ParsedBreach> {
     let title = body.title.unwrap_or_default();
     let title = title.trim().to_string();
@@ -469,6 +479,7 @@ async fn create(
 ) -> ApiResult<Json<Value>> {
     let user = authorize(&auth, &jar, &headers, PRIVACY_MANAGE).await?;
     let input = parse_breach(parse_body(body)?, true)?;
+    check_activities(&auth.db.pool, &input).await?;
     let id = Uuid::now_v7();
     let actor = HistoryActor::from(&user);
     let mut tx = auth.db.pool.begin().await?;
@@ -561,6 +572,7 @@ async fn update(
     let version = body.version;
     let input = parse_breach(body, true)?;
     let pool = &auth.db.pool;
+    check_activities(pool, &input).await?;
     let existing = load(pool, &id).await?;
     let row_id: Uuid = existing.get("id");
     assert_version(existing.get("version"), version)?;

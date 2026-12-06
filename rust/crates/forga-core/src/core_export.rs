@@ -111,8 +111,8 @@ async fn export_person(auth: &AuthState, person_id: &str) -> ApiResult<Value> {
             let ts: chrono::DateTime<chrono::Utc> = r.get("timestamp");
             json!({
                 "timestamp": ts.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                "userId": r.get::<Option<uuid::Uuid>, _>("user_id").map(|u| u.to_string()),
-                "impersonatorId": r.get::<Option<uuid::Uuid>, _>("impersonator_id").map(|u| u.to_string()),
+                "userId": r.get::<Option<String>, _>("user_id"),
+                "impersonatorId": r.get::<Option<String>, _>("impersonator_id"),
                 "action": r.get::<String, _>("action"),
                 "details": r.get::<Value, _>("details"),
             })

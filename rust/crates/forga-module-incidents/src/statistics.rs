@@ -558,7 +558,7 @@ async fn compute(auth: &AuthState, year: i32, corrections: &Value) -> ApiResult<
 
     // Nest `TRAINING_CASUALTIES.injured(year)`: closed sessions with present injured attendance.
     let training_casualties: Vec<CasualtyIn> = sqlx::query(
-        r#"select s.department_ids
+        r#"select to_jsonb(s.department_ids) as department_ids
            from training.attendance a
            join training.session s on s.id = a.session_id
            where s.status = 'closed' and a.injured and a.status = 'present'

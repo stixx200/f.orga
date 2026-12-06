@@ -304,7 +304,7 @@ async fn build_register(pool: &PgPool, context: MeasureContext) -> ApiResult<Val
     }))
 }
 
-async fn is_active_key(pool: &PgPool, key: &str) -> ApiResult<bool> {
+pub(crate) async fn is_active_key(pool: &PgPool, key: &str) -> ApiResult<bool> {
     Ok(active_activities(pool).await?.iter().any(|a| a.key == key))
 }
 

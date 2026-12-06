@@ -28,7 +28,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::notice::{fill_placeholders, privacy_contacts, privacy_texts};
-use crate::register::activity_name_for;
+use crate::register::{activity_name_for, is_active_key};
 use crate::write::{
     audit, authorize, bad, close_request_done, iso, is_uuid, not_found, setting_value, PRIVACY_MANAGE,
 };
@@ -753,6 +753,12 @@ async fn create(
 ) -> ApiResult<Json<Value>> {
     let user = authorize(&auth, &jar, &headers, PRIVACY_MANAGE).await?;
     let input = parse_create(parse_body(body)?, None)?;
+    // Nest `assertActivity`: an objection refers to an activity of the register (core or an active module).
+    if let Some(key) = &input.activity_key {
+        if !is_active_key(&auth.db.pool, key).await? {
+            return Err(bad("privacy.activityUnknown"));
+        }
+    }
     if let Some(pid) = &input.person_id {
         if !person_known(&auth.db.pool, pid).await? {
             return Err(bad("privacy.personUnknown"));

@@ -866,10 +866,10 @@ async fn notice_incident(
 
     let mut reports = Vec::new();
     for (r, vehicles_rows, personnel_rows, parties_rows) in report_payloads {
-        let department_id: Option<Uuid> = r.get("department_id");
+        let department_id: Option<String> = r.get("department_id");
         let unit: Option<String> = r.get("unit");
         let department = match department_id {
-            Some(id) => departments.get(&id.to_string()).cloned().unwrap_or_default(),
+            Some(id) => departments.get(&id).cloned().unwrap_or_default(),
             None => unit_label(unit.as_deref()),
         };
         let personnel: Vec<Value> = personnel_rows
