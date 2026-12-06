@@ -596,6 +596,13 @@ async fn run_import(
     if !import_lookups::holds(&user, permission) {
         return Err(ForgaError::new(StatusCode::NOT_FOUND, "imports.unknownProfile"));
     }
+    // Real personal data stay out of the test system; only the made-up data of the seed may come in.
+    if profile.get("lockedInTestStage").and_then(Value::as_bool).unwrap_or(false)
+        && test_stage(&state.auth)
+        && !body.demo_data.unwrap_or(false)
+    {
+        return Err(ForgaError::new(StatusCode::FORBIDDEN, "imports.lockedInTestStage"));
+    }
 
     let headers_json: Value = upload.get("headers");
     let upload_headers: Vec<String> = headers_json

@@ -156,7 +156,7 @@ fn text_of<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// The report as the API returns it; readers without `incidents.injuries.read` get only the counts.
-async fn report_response(auth: &AuthState, user: &AuthedUser, id: Uuid) -> ApiResult<Value> {
+pub(crate) async fn report_response(auth: &AuthState, user: &AuthedUser, id: Uuid) -> ApiResult<Value> {
     let mut conn = auth.db.pool.acquire().await?;
     let sql = format!("select {} from incidents.report where id = $1", crate::access::REPORT_COLS);
     let row = sqlx::query(&sql).bind(id).fetch_optional(&mut *conn).await?;

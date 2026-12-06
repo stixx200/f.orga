@@ -664,7 +664,8 @@ async fn report_detail(
     if !report.can_read(&user) {
         return Err(ForgaError::new(StatusCode::NOT_FOUND, "incidents.unknownReport"));
     }
-    Ok(Json(report_value(&auth, id, None).await?))
+    // Readers without `incidents.injuries.read` get only the counts (L5).
+    Ok(Json(write::report_response(&auth, &user, id).await?))
 }
 
 /// The report as the API returns it, with its findings. `acknowledgements` replaces the stored ones (e.g. those sent

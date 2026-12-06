@@ -41,7 +41,7 @@ pub async fn report_pdf(
         _ if user.language == "en" => "en",
         _ => "de",
     };
-    let dto = report_value(&auth, report.id, None).await?;
+    let dto = crate::write::report_response(&auth, &user, report.id).await?;
     let incident = sqlx::query(
         r#"select dispatch_number, alarm_keyword, alarm_message, location, statistics
            from incidents.incident where id = $1"#,
