@@ -269,7 +269,7 @@ impl AuthState {
         }
         assert_password_allowed(
             &input.password,
-            &[&input.username, &input.display_name, &input.email],
+            &[&input.username, &input.display_name, input.email.as_deref().unwrap_or("")],
         )?;
         let password_hash = hash_password(&input.password)
             .map_err(|_| ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal.error"))?;
@@ -309,7 +309,7 @@ impl AuthState {
         .bind(user_id)
         .bind(&input.username)
         .bind(&input.display_name)
-        .bind(&input.email)
+        .bind(input.email.as_deref().filter(|e| !e.is_empty()))
         .bind(&password_hash)
         .bind(&input.language)
         .execute(&mut *tx)

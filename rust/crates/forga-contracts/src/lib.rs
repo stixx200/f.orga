@@ -26,7 +26,8 @@ pub struct SetupRequest {
     pub brigade_name: String,
     pub username: String,
     pub display_name: String,
-    pub email: String,
+    #[serde(default)]
+    pub email: Option<String>,
     pub password: String,
     #[serde(default = "default_language")]
     pub language: String,
