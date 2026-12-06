@@ -21,6 +21,12 @@ async function bootstrap() {
   // Apply pending migrations of core and modules before serving the first request.
   const executed = await app.get(MikroORM).migrator.up();
   if (executed.length) Logger.log(`${executed.length} migration(s) executed`);
+  // Only the schema: another backend (the Rust server) serves from here on and does not migrate itself.
+  if (process.env.FORGA_MIGRATE_ONLY === '1') {
+    Logger.log('Migrations done (FORGA_MIGRATE_ONLY), exiting');
+    await app.close();
+    process.exit(0);
+  }
 
   const port = process.env.PORT || 3000;
   // Without FORGA_HOST the server listens on all interfaces (0.0.0.0 and ::).

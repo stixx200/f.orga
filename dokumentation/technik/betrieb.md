@@ -157,6 +157,27 @@ f.orga verarbeitet personenbezogene Daten und Gesundheitsdaten der Mitglieder. D
 - **Infoterminals:** nicht in öffentlich zugänglichen Räumen aufstellen, Bildschirm nicht von außen einsehbar; bei Verlust des Geräts den Link neu erzeugen oder das Terminal widerrufen.
 - **Folgenabschätzung (Art. 35):** Ob für die Tätigkeiten mit Gesundheitsdaten eine Folgenabschätzung nötig ist, entscheidet der Verantwortliche mit dem DSB; das Verzeichnis exportiert die Angaben dafür („Angaben für die Folgenabschätzung“).
 
+### Rust-Server statt Nest-Server
+
+Der Dienst `forga` kann statt vom Nest-Server (Image `forga`, aus `docker/Dockerfile`) vom Rust-Server (Image `forga-rust`, aus `rust/Dockerfile`) bedient werden. Beide arbeiten auf demselben Datenbankschema und derselben Datenbank; der Rust-Server enthält dieselben Oberflächen (Image-Inhalt `/app/web`) und liest dieselben Umgebungsvariablen (siehe Tabelle oben). Datenbank, Caddy, Volumes und Port-Zuordnung bleiben unverändert: der Rust-Server hört im Container auf Port 3000.
+
+Umschalten mit `docker/switch-backend.sh` (im Ordner `docker`, Profile wie sonst über `COMPOSE_PROFILES`):
+
+```bash
+COMPOSE_PROFILES=https-internal docker/switch-backend.sh status   # welcher Server antwortet
+COMPOSE_PROFILES=https-internal docker/switch-backend.sh rust     # auf Rust umschalten
+COMPOSE_PROFILES=https-internal docker/switch-backend.sh node     # zurück auf Nest
+```
+
+Beim Umschalten auf Rust gilt:
+
+- **Vorher sichern** (`docker/backup.sh`); das Skript erinnert daran.
+- **Schema:** Der Rust-Server migriert nicht selbst. Das Skript baut das Nest-Image des aktuellen Standes, behält das bisherige als `forga:node-previous` und führt mit dem neuen Image nur die Migrationen aus (`FORGA_MIGRATE_ONLY=1`, Dienst `forga-migrate` in `docker/compose.rust-switch.yml`, alle Hintergrundjobs aus, keine Anfragen). Danach startet der Dienst `forga` mit dem Rust-Image und das Skript wartet auf dessen Gesundheitsprüfung (`/api/core/health`).
+- **Rückweg:** `switch-backend.sh node` startet das Nest-Image `forga:latest` wieder, ohne neu zu bauen. Das Schema bleibt dabei bestehen, der Rust-Server ändert es nicht.
+- **Hintergrundjobs** (Aufbewahrungsfristen, Wochenübersicht, Atemschutz-Ampel, Datenschutz-Bereinigung, Datensicherung) laufen im jeweils bedienenden Server mit denselben Schaltern `FORGA_RETENTION_SCHEDULER`, `FORGA_DIGEST_SCHEDULER`, `FORGA_STATUS_SCHEDULER`, `FORGA_PRIVACY_SCHEDULER` und `FORGA_BACKUP_SCHEDULER` (`off` schaltet einen Job aus). Beim Umschalten läuft nur einer der beiden Server, die Jobs laufen also nie doppelt.
+- **Gleichzeitiger Betrieb** (Rust neben Nest zum Vergleich, z. B. auf Port 3002): `docker/compose.rust.yml`. Dort sind alle Hintergrundjobs des Rust-Servers aus (`FORGA_RUST_SCHEDULERS=off`), damit nichts doppelt läuft.
+- **Plugins** unterstützt der Rust-Server nicht: die Liste ist leer, ein Hochladen antwortet mit `plugins.disabled`.
+
 ## Datensicherung
 
 **Was gesichert werden muss:** Alle Daten liegen in der PostgreSQL-Datenbank, auch Binärdaten: Anhänge (Fotos, Alarmfax, Unterlagen; `core.attachment`), Wappen und Briefkopf, die erlassenen PDF-Kostenbescheide und hochgeladene Importdateien. Außerhalb der Datenbank liegen nur die Plugins (Volume `forga-plugins` bzw. `forga_real_plugins`). Eine Sicherung besteht deshalb aus einem Abzug je Datenbank und, falls Plugins installiert sind, dem Plugin-Ordner. Die Umgebungsdatei `docker/.env` (Passwörter, `FORGA_SECRET_KEY`) gehört getrennt und geschützt aufbewahrt; ohne den alten `FORGA_SECRET_KEY` lassen sich die Links der Infoterminals nach einer Wiederherstellung nicht mehr anzeigen (neuer Link nötig).
