@@ -332,6 +332,7 @@ fn register_fire_alarms() {
                             == Some("fire-alarm-system")
                     })
                     .collect();
+                let mut order: Vec<String> = Vec::new();
                 let mut by_object: std::collections::HashMap<String, Vec<Value>> =
                     std::collections::HashMap::new();
                 for a in alarms {
@@ -342,11 +343,15 @@ fn register_fire_alarms() {
                         .or_else(|| a.get("location").and_then(Value::as_str))
                         .unwrap_or("")
                         .to_string();
+                    if !by_object.contains_key(&object) {
+                        order.push(object.clone());
+                    }
                     by_object.entry(object).or_default().push(a);
                 }
-                let mut rows: Vec<Value> = by_object
+                let mut rows: Vec<Value> = order
                     .into_iter()
-                    .map(|(object, list)| {
+                    .map(|object| {
+                        let list = by_object.remove(&object).unwrap_or_default();
                         let mut dates: Vec<String> = list
                             .iter()
                             .filter_map(|l| {

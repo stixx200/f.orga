@@ -916,6 +916,22 @@ async fn build(
             obj.insert(k.clone(), json!(v));
         }
     }
+    // Nest: the parameter schema (zod) rejects a missing required parameter.
+    let missing: Vec<Value> = meta
+        .parameters
+        .iter()
+        .filter(|p| p.required && params.get(&p.key).is_none())
+        .map(|p| {
+            json!({
+                "path": p.key,
+                "code": "invalid_type",
+                "message": "Invalid input: expected string, received undefined",
+            })
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Err(crate::error::validation_failed(Value::Array(missing)));
+    }
     let purpose_key = chosen.as_ref().map(|c| c.key.clone());
     let mut data = rows_fn(
         auth.clone(),

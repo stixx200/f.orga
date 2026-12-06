@@ -963,8 +963,8 @@ fn register_inspection_sheet() {
         .with_orientation("portrait")
         .with_signature_column()
         .with_parameters(vec![
-            list_param("itemId", "Gerät", "Item", "choice"),
-            list_param("inspectionKey", "Prüfart (Schlüssel)", "Inspection type (key)", "text"),
+            forga_core::lists::list_param_required("itemId", "Gerät", "Item", "choice"),
+            forga_core::lists::list_param_required("inspectionKey", "Prüfart (Schlüssel)", "Inspection type (key)", "text"),
         ]);
     let name = meta.name.clone();
     let columns = json!([

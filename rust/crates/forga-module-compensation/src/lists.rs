@@ -149,14 +149,14 @@ fn register_statement() {
                 binds.push(pid.to_string());
                 sql.push_str(&format!(" and i.person_id = ${}", binds.len()));
             }
-            sql.push_str(" order by p.last_name nulls last, p.first_name nulls last, i.date");
+            sql.push_str(" order by i.person_id, i.date, i.ctid");
             let mut q = sqlx::query(&sql);
             for b in &binds {
                 q = q.bind(b);
             }
             let rows_db = q.fetch_all(&auth.db.pool).await?;
             let mut person_ids = Vec::new();
-            let rows: Vec<Value> = rows_db
+            let mut rows: Vec<Value> = rows_db
                 .into_iter()
                 .filter(|r| {
                     allowed
@@ -204,6 +204,14 @@ fn register_statement() {
                     })
                 })
                 .collect();
+            // Nest: `toSorted((a, b) => a.name.localeCompare(b.name) || a.date.localeCompare(b.date))`, stable.
+            rows.sort_by(|a, b| {
+                let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                forga_core::collation::locale_compare(&text(a, "name"), &text(b, "name"))
+                    .then_with(|| text(a, "date").cmp(&text(b, "date")))
+            });
+            let mut seen = std::collections::HashSet::new();
+            person_ids.retain(|id| seen.insert(id.clone()));
             let subtitle = if let Some(run) = run_id {
                 if let Ok(Some(row)) = sqlx::query(
                     r#"select number, "from", "to" from compensation.run where id = $1"#,
