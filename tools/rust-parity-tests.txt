@@ -1,0 +1,12 @@
+# Integration tests of apps/server that run against the Rust server in CI (FORGA_TEST_BACKEND=rust), one file per line,
+# relative to apps/server. Add a file when it passes against Rust; remove none without a reason.
+src/access-report.integration.ts
+src/anonymization.integration.ts
+src/backup.integration.ts
+src/catalog.integration.ts
+src/erasure.integration.ts
+src/history.integration.ts
+src/import-mappings.integration.ts
+src/other-course.integration.ts
+src/setup.integration.ts
+src/vehicle-equipment.integration.ts

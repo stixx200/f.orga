@@ -162,3 +162,118 @@ jobs:
       - name: Nx Cloud fix-ci
         if: ${{ always() && env.FORGA_CI_MODE == 'cloud' }}
         run: pnpm exec nx-cloud fix-ci
+
+  # The Rust backend (rust/): builds, its unit tests, and the proof that it behaves like the Nest server: the integration
+  # tests listed in tools/rust-parity-tests.txt and all Playwright e2e tests run against the Rust binary. Independent of
+  # the job above (no Nx Cloud, own Postgres).
+  rust:
+    name: Rust backend (build, tests, parity with Nest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: forga
+          POSTGRES_PASSWORD: forga
+          POSTGRES_DB: forga
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U forga -d forga"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: true
+      TZ: Europe/Berlin
+      NX_NO_CLOUD: 'true'
+      TEST_DATABASE_URL: postgresql://forga:forga@127.0.0.1:5432/forga
+      FORGA_E2E_DATABASE_URL: postgresql://forga:forga@127.0.0.1:5432/forga_e2e
+      FORGA_E2E_URL: http://127.0.0.1:3100
+      FORGA_E2E_PORT: '3100'
+      FORGA_TOTP_FILE: dist/e2e/totp.json
+      FORGA_TOTP_USED_FILE: dist/e2e/totp-used.json
+      FORGA_PG_BIN: /usr/lib/postgresql/17/bin
+      PGPASSWORD: forga
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same version as rust/Dockerfile (ARG RUST_VERSION).
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.91 --profile minimal
+          rustup default 1.91
+          rustc --version
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-${{ runner.os }}-1.91-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            rust-${{ runner.os }}-1.91-
+
+      # The code is not formatted with rustfmt and clippy still warns: both are not enforced yet.
+      - name: Build (release)
+        working-directory: rust
+        run: cargo build --release --locked --workspace
+      - name: Unit tests
+        working-directory: rust
+        run: cargo test --locked --workspace
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install PostgreSQL 17 client tools
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          until pg_isready -h 127.0.0.1 -U forga -d forga; do sleep 1; done
+          if ! psql -h 127.0.0.1 -U forga -d forga -tc "SELECT 1 FROM pg_database WHERE datname = 'forga_e2e'" | grep -q 1; then
+            psql -h 127.0.0.1 -U forga -d forga -v ON_ERROR_STOP=1 -c "CREATE DATABASE forga_e2e OWNER forga"
+          fi
+
+      - name: Integration tests against the Rust server
+        working-directory: apps/server
+        env:
+          FORGA_TEST_BACKEND: rust
+          FORGA_RUST_BIN: ${{ github.workspace }}/rust/target/release/forga-server
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(grep -v '^[[:space:]]*#' ../../tools/rust-parity-tests.txt | grep -v '^[[:space:]]*$')
+          pnpm exec vitest run --config vitest.integration.mts "${files[@]}"
+
+      # The e2e servers need the builds of all frontends and the Nest server (it creates the schema once, then the Rust
+      # server takes over, see tools/e2e-serve.mts).
+      - name: Build frontends and Nest server
+        run: pnpm exec nx run-many -t build --parallel=3
+      - name: Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: E2E tests against the Rust server
+        env:
+          FORGA_E2E_RUST_BIN: ${{ github.workspace }}/rust/target/release/forga-server
+        run: pnpm exec nx run-many -t e2e --parallel=1 --skip-nx-cache
+
+      - name: E2E report and traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-e2e-report
+          path: |
+            dist/e2e-report
+            dist/e2e-results
+            dist/e2e/server.log
+          retention-days: 14
+          if-no-files-found: ignore

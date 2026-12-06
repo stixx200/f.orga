@@ -84,3 +84,6 @@ docker/certs/
 
 # Rust build outputs (also the shared target directory next to the worktree)
 /f.orga-rust-shared-target/
+
+# Form template of the state statistics (no personal data), compiled into the Rust server (include_bytes!)
+!rust/crates/forga-module-incidents/src/state-template.xlsx
