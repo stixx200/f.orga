@@ -9,7 +9,8 @@ use forga_core::import_run::ImportRunError;
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool, Row};
 
-pub fn internal<E>(_: E) -> ImportRunError {
+pub fn internal<E: std::fmt::Debug>(error: E) -> ImportRunError {
+    tracing::error!(?error, "import step failed");
     (StatusCode::INTERNAL_SERVER_ERROR, "internal")
 }
 
@@ -47,7 +48,7 @@ pub async fn members_today(pool: &PgPool, today: &str) -> Result<Vec<Member>, Im
            join masterdata.membership m on m.person_id = p.id
            where true {not_restricted}
              and m."from"::text <= $1 and (m."to" is null or m."to"::text >= $1)
-           order by p.id"#,
+           order by 1"#,
     ))
     .bind(today)
     .fetch_all(pool)

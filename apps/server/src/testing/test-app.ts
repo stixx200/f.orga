@@ -43,7 +43,6 @@ function spawnRust(databaseUrl: string): RustBackend {
       ...process.env,
       DATABASE_URL: databaseUrl,
       FORGA_LISTEN: `127.0.0.1:${port}`,
-      FORGA_STAGE: process.env.FORGA_STAGE ?? 'test',
       FORGA_SECURE_COOKIES: 'false',
       FORGA_BACKUP_SCHEDULER: process.env.FORGA_BACKUP_SCHEDULER ?? 'off',
       RUST_LOG: process.env.RUST_LOG ?? 'warn',

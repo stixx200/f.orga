@@ -39,7 +39,8 @@ impl ImportProfileRunner for InventoryRunner {
     }
 }
 
-fn internal<E>(_: E) -> ImportRunError {
+fn internal<E: std::fmt::Debug>(error: E) -> ImportRunError {
+    tracing::error!(?error, "import step failed");
     (StatusCode::INTERNAL_SERVER_ERROR, "internal")
 }
 
