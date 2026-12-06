@@ -427,7 +427,7 @@ export class IncidentsController {
    */
   @Get('incidents/:id/export')
   @RequirePermissions(READ)
-  async exportIncident(@Param('id') id: string, @Query(new ZodPipe(ReportExportQuery)) query: ReportExportQuery, @CurrentUser() user: AuthenticatedUser, @Res() res: Response): Promise<void> {
+  async exportIncident(@Param('id') id: string, @Query(new ZodPipe(ReportExportQuery)) query: ReturnType<typeof ReportExportQuery.parse>, @CurrentUser() user: AuthenticatedUser, @Res() res: Response): Promise<void> {
     const em = this.em.fork();
     const incident = await em.findOne(IncidentEntity, id, { populate: ['reports'] });
     if (!incident || !this.visible(user, incident)) throw new NotFoundException();
