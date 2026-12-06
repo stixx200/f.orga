@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { MikroORM } from '@mikro-orm/core';
+import { spawn, type ChildProcess } from 'node:child_process';
 import request from 'supertest';
 import { EntityManager } from '@mikro-orm/core';
 import { hashSecret, Session, SettingsService } from '@forga/core-api';
@@ -11,6 +12,40 @@ export const UI = { 'x-forga': '1' };
 export const ADMIN = { username: 'admin', password: 'sehr-geheim-123' };
 /** Setup token of the test server (`FORGA_SETUP_TOKEN`). */
 export const SETUP_TOKEN = 'test-setup-token';
+
+/**
+ * `FORGA_TEST_BACKEND=rust` with `FORGA_RUST_BIN=<path to forga-server>`: the HTTP requests of the tests go to the Rust
+ * server, started on the freshly reset test database. The Nest application still runs in the process for what tests
+ * do directly (database access, helpers); checks that read in-process state (e.g. the memory mailbox) cannot pass.
+ */
+async function startRustBackend(databaseUrl: string): Promise<{ url: string; child: ChildProcess }> {
+  const bin = process.env.FORGA_RUST_BIN;
+  if (!bin) throw new Error('FORGA_RUST_BIN is not set');
+  const port = 3400 + Math.floor(Math.random() * 500);
+  const child = spawn(bin, [], {
+    env: {
+      ...process.env,
+      DATABASE_URL: databaseUrl,
+      FORGA_LISTEN: `127.0.0.1:${port}`,
+      FORGA_STAGE: 'test',
+      FORGA_SECURE_COOKIES: 'false',
+      FORGA_BACKUP_SCHEDULER: 'off',
+      RUST_LOG: process.env.RUST_LOG ?? 'warn',
+    },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  const url = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${url}/api/core/health`)).ok) return { url, child };
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  child.kill();
+  throw new Error('the Rust server did not start');
+}
 
 export interface TestApp {
   app: INestApplication;
@@ -54,7 +89,15 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
   await app.init();
   // The second factor is off by default; the tests of step-up and of sensitive data run with it switched on.
   if (!start.keepDatabase) await app.get(SettingsService).set('security', { mfaEnabled: true });
-  const http = request(app.getHttpServer());
+  const rust = process.env.FORGA_TEST_BACKEND === 'rust' ? await startRustBackend(TEST_DATABASE_URL) : null;
+  if (rust) {
+    const close = app.close.bind(app);
+    app.close = async () => {
+      rust.child.kill();
+      await close();
+    };
+  }
+  const http = request(rust ? rust.url : app.getHttpServer());
   return {
     app,
     http,

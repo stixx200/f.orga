@@ -273,6 +273,13 @@ impl AuthState {
         )?;
         let password_hash = hash_password(&input.password)
             .map_err(|_| ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal.error"))?;
+        // Simultaneous requests: one runs, the others see the finished setup (409) instead of colliding on the
+        // role templates.
+        static SETUP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _setup_guard = SETUP_LOCK.lock().await;
+        if !self.setup_required().await? {
+            return Err(ForgaError::new(StatusCode::CONFLICT, "setup.done"));
+        }
         let user_id = Uuid::now_v7();
         // Nest `RoleTemplates.createMissing` (historized `core.role`); idempotent before the user lock.
         let _ = role_templates::create_missing(&self.db.pool, &HistoryActor::system()).await?;
