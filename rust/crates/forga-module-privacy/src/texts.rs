@@ -60,7 +60,7 @@ async fn change(
 ) -> ApiResult<Json<Value>> {
     let user = authorize(&auth, &jar, &headers, PRIVACY_MANAGE).await?;
     if !is_text_key(&key) {
-        return Err(not_found("not_found"));
+        return Err(invalid("key", "Invalid option"));
     }
     let input: TextBody = parse_body(body)?;
     let de = text(
@@ -122,7 +122,7 @@ async fn review(
 ) -> ApiResult<Json<Value>> {
     let user = authorize(&auth, &jar, &headers, PRIVACY_MANAGE).await?;
     if !is_text_key(&key) {
-        return Err(not_found("not_found"));
+        return Err(invalid("key", "Invalid option"));
     }
     let input: VersionBody = parse_body(body).unwrap_or(VersionBody { version: None });
     let texts = privacy_texts(&auth.db.pool).await?;

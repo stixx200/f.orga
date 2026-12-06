@@ -2009,6 +2009,17 @@ fn validate_privacy_contacts(raw: &Value, issues: &mut Vec<Value>) {
     for key in ["controller", "dpo", "authority"] {
         expect_object(raw, key, issues);
     }
+    // Nest: `dpo.email` is empty or an e-mail address.
+    if let Some(email) = raw.get("dpo").and_then(|d| d.get("email")).and_then(Value::as_str) {
+        let email = email.trim();
+        let valid = email.is_empty()
+            || email.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty() && !email.contains(' ') && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+            });
+        if !valid {
+            issues.push(issue("dpo.email", "invalid_format", "Invalid email address"));
+        }
+    }
 }
 
 /// Apply schema defaults like Nest `safeParse` on the stored value (or `{}`). `None` = incomplete section.
