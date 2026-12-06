@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { MikroORM } from '@mikro-orm/core';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import request from 'supertest';
 import { EntityManager } from '@mikro-orm/core';
 import { hashSecret, Session, SettingsService } from '@forga/core-api';
@@ -18,7 +18,23 @@ export const SETUP_TOKEN = 'test-setup-token';
  * server, started on the freshly reset test database. The Nest application still runs in the process for what tests
  * do directly (database access, helpers); checks that read in-process state (e.g. the memory mailbox) cannot pass.
  */
-async function startRustBackend(databaseUrl: string): Promise<{ url: string; child: ChildProcess }> {
+/** Environment the Rust server reads once at start; Nest reads it per request, so a change restarts the server. */
+const WATCHED_ENV = [
+  'FORGA_SECRET_KEY', 'FORGA_BACKUP_ROOT', 'FORGA_STAGE', 'FORGA_PG_BIN', 'FORGA_MAINTENANCE_FILE', 'FORGA_BACKUP_SCHEDULER',
+  'FORGA_RESTORE_EXIT', 'FORGA_INSTANCE', 'FORGA_IMAGE_SEARCH', 'FORGA_TRUST_PROXY', 'FORGA_PUBLIC_URL', 'FORGA_PLUGINS_DIR',
+];
+
+interface RustBackend {
+  url: string;
+  child: ChildProcess;
+  signature: string;
+}
+
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const envSignature = () => JSON.stringify(WATCHED_ENV.map((name) => process.env[name] ?? null));
+
+/** Starts the server and waits (synchronously, so a request helper can restart it between two calls). */
+function spawnRust(databaseUrl: string): RustBackend {
   const bin = process.env.FORGA_RUST_BIN;
   if (!bin) throw new Error('FORGA_RUST_BIN is not set');
   const port = 3400 + Math.floor(Math.random() * 500);
@@ -27,21 +43,17 @@ async function startRustBackend(databaseUrl: string): Promise<{ url: string; chi
       ...process.env,
       DATABASE_URL: databaseUrl,
       FORGA_LISTEN: `127.0.0.1:${port}`,
-      FORGA_STAGE: 'test',
+      FORGA_STAGE: process.env.FORGA_STAGE ?? 'test',
       FORGA_SECURE_COOKIES: 'false',
-      FORGA_BACKUP_SCHEDULER: 'off',
+      FORGA_BACKUP_SCHEDULER: process.env.FORGA_BACKUP_SCHEDULER ?? 'off',
       RUST_LOG: process.env.RUST_LOG ?? 'warn',
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
   const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) {
-    try {
-      if ((await fetch(`${url}/api/core/health`)).ok) return { url, child };
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let i = 0; i < 150; i++) {
+    if (spawnSync('curl', ['-fs', '-o', '/dev/null', `${url}/api/core/health`]).status === 0) return { url, child, signature: envSignature() };
+    sleepSync(100);
   }
   child.kill();
   throw new Error('the Rust server did not start');
@@ -89,15 +101,25 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
   await app.init();
   // The second factor is off by default; the tests of step-up and of sensitive data run with it switched on.
   if (!start.keepDatabase) await app.get(SettingsService).set('security', { mfaEnabled: true });
-  const rust = process.env.FORGA_TEST_BACKEND === 'rust' ? await startRustBackend(TEST_DATABASE_URL) : null;
+  let rust: RustBackend | null = process.env.FORGA_TEST_BACKEND === 'rust' ? spawnRust(TEST_DATABASE_URL) : null;
   if (rust) {
     const close = app.close.bind(app);
     app.close = async () => {
-      rust.child.kill();
+      rust?.child.kill();
       await close();
     };
   }
-  const http = request(rust ? rust.url : app.getHttpServer());
+  const current = (): string => {
+    if (rust && rust.signature !== envSignature()) {
+      rust.child.kill();
+      sleepSync(200);
+      rust = spawnRust(TEST_DATABASE_URL);
+    }
+    return rust!.url;
+  };
+  const http = (rust
+    ? new Proxy({}, { get: (_target, method: string) => (...args: unknown[]) => (request(current()) as unknown as Record<string, (...a: unknown[]) => unknown>)[method](...args) })
+    : request(app.getHttpServer())) as ReturnType<typeof request>;
   return {
     app,
     http,
