@@ -93,7 +93,7 @@ pub fn register_core() {
     });
     register("core.setting", |auth, user, section| async move {
         // Nest: manager of the section or core.settings.manage / module settings.
-        if AuthState::can(&user, "core.settings.manage") {
+        if crate::core_reads::may_manage_section(&user, &section) {
             return Ok(HistoryAccess {
                 allowed: true,
                 hidden_fields: vec![],

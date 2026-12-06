@@ -482,6 +482,11 @@ fn secret_fields(section: &str) -> &'static [&'static str] {
     }
 }
 
+/// May the user manage the settings section (history of the section follows the same rule, Nest `managerPermissions`).
+pub fn may_manage_section(user: &AuthedUser, section: &str) -> bool {
+    AuthState::can(user, SETTINGS_MANAGE) || is_manager(user, section, &access_of(section))
+}
+
 fn is_manager(user: &AuthedUser, section: &str, access: &Access) -> bool {
     let module = section.split_once('.').map(|(m, _)| m).filter(|m| *m != "core");
     access.managers.iter().any(|p| AuthState::can(user, p))

@@ -461,7 +461,7 @@ async fn to_dtos(pool: &PgPool, rows: &[sqlx::postgres::PgRow]) -> ApiResult<Vec
                 "content": r.get::<String, _>("content"),
                 "language": r.get::<String, _>("language"),
                 "activityKey": r.get::<Option<String>, _>("activity_key"),
-                "activityName": Value::Null,
+                "activityName": activity_name_json(r.get::<Option<String>, _>("activity_key").as_deref()),
                 "activity": r.get::<String, _>("activity"),
                 "dueOn": due_on,
                 "extendedUntil": extended_until,
@@ -2173,5 +2173,13 @@ mod tests {
         assert_eq!(add_months("2026-01-31", 1).as_deref(), Some("2026-02-28"));
         assert_eq!(add_months("2024-01-31", 1).as_deref(), Some("2024-02-29"));
         assert_eq!(add_months("2026-11-15", 1).as_deref(), Some("2026-12-15"));
+    }
+}
+
+/// Nest `activityName`: the localized name of the register entry, or `null`.
+fn activity_name_json(key: Option<&str>) -> Value {
+    match (activity_name_for(key, "de"), activity_name_for(key, "en")) {
+        (Some(de), Some(en)) => json!({ "de": de, "en": en }),
+        _ => Value::Null,
     }
 }
