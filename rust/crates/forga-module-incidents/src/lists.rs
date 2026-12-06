@@ -42,7 +42,7 @@ const PERSONNEL_RULES: &[&str] = &[
 ];
 
 #[derive(Debug, Clone)]
-struct AssignmentLine {
+pub(crate) struct AssignmentLine {
     report_id: String,
     incident_id: String,
     dispatch_number: String,
@@ -58,6 +58,7 @@ struct AssignmentLine {
     standby: bool,
     compensation_hours: f64,
     compensation_amount: f64,
+    breathing_minutes: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -271,14 +272,16 @@ async fn person_names(auth: &AuthState, person_ids: &[String]) -> ApiResult<Hash
         .collect())
 }
 
-struct LoadOptions<'a> {
+pub(crate) struct LoadOptions<'a> {
     released_only: bool,
     person_id: Option<&'a str>,
     language: &'a str,
+    department_id: Option<&'a str>,
+    without_restricted: bool,
 }
 
 /// Nest `AssignmentLines.load`.
-async fn load_assignment_lines(
+pub(crate) async fn load_assignment_lines(
     auth: &AuthState,
     user: &AuthedUser,
     from: &str,
@@ -317,6 +320,9 @@ async fn load_assignment_lines(
         let department_id: Option<String> = r.get("department_id");
         let unit: Option<String> = r.get("unit");
         if options.person_id.is_none() && !readable_report(user, department_id.as_deref(), unit.as_deref()) {
+            continue;
+        }
+        if options.department_id.is_some_and(|d| department_id.as_deref() != Some(d)) {
             continue;
         }
         let status: String = r.get("status");
@@ -362,6 +368,11 @@ async fn load_assignment_lines(
         .collect();
     person_ids.sort();
     person_ids.dedup();
+    let restricted: HashSet<String> = if options.without_restricted {
+        forga_core::privacy::restricted_ids(&auth.db.pool, Some(&person_ids)).await?.into_iter().collect()
+    } else {
+        HashSet::new()
+    };
     let names = person_names(auth, &person_ids).await?;
     let primaries = primary_departments_on(auth, &person_ids, to).await?;
 
@@ -396,6 +407,9 @@ async fn load_assignment_lines(
                 if person_id.as_deref() != Some(wanted) {
                     continue;
                 }
+            }
+            if person_id.as_ref().is_some_and(|id| restricted.contains(id)) {
+                continue;
             }
             let vehicle_id: Option<String> = p.get("vehicle_id");
             let standby: Option<String> = p.get("standby_station_id");
@@ -467,6 +481,7 @@ async fn load_assignment_lines(
                 standby: standby.is_some(),
                 compensation_hours: comp.hours,
                 compensation_amount: comp.amount,
+                breathing_minutes: p.get::<Option<i32>, _>("breathing_minutes").unwrap_or(0) as i64,
             });
         }
     }
@@ -516,6 +531,8 @@ async fn my_incidents(
             released_only: false,
             person_id: Some(&person_id),
             language: language(&user, None),
+            department_id: None,
+            without_restricted: false,
         },
     )
     .await?;
@@ -556,6 +573,8 @@ async fn person_assignments(
             released_only: false,
             person_id: None,
             language: language(&user, None),
+            department_id: None,
+            without_restricted: false,
         },
     )
     .await?;
@@ -753,6 +772,8 @@ async fn compensation_export(
             released_only: !include_unreleased,
             person_id: None,
             language: lang,
+        department_id: None,
+        without_restricted: false,
         },
     )
     .await?;
@@ -1381,4 +1402,120 @@ fn build_workbook(
         tracing::error!(?err, "compensation workbook failed");
         ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal.error")
     })
+}
+
+fn round1(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+fn line_hours(line: &AssignmentLine) -> f64 {
+    let ms = |t: &str| DateTime::parse_from_rfc3339(t).map(|d| d.timestamp_millis()).unwrap_or(0);
+    (ms(&line.to) - ms(&line.from)) as f64 / 3_600_000.0
+}
+
+/// Nest `incidents.per-department` rows.
+pub(crate) async fn per_department_rows(
+    auth: &AuthState,
+    user: &AuthedUser,
+    from: &str,
+    to: &str,
+    language: &str,
+) -> ApiResult<Vec<Value>> {
+    let lines = load_assignment_lines(
+        auth,
+        user,
+        from,
+        to,
+        LoadOptions { released_only: false, person_id: None, language, department_id: None, without_restricted: false },
+    )
+    .await?;
+    let primary: HashMap<String, bool> = sqlx::query("select id::text as id, \"primary\" from incidents.report where id::text = any($1)")
+        .bind(lines.iter().map(|l| l.report_id.clone()).collect::<HashSet<_>>().into_iter().collect::<Vec<_>>())
+        .fetch_all(&auth.db.pool)
+        .await?
+        .into_iter()
+        .map(|r| (r.get("id"), r.get("primary")))
+        .collect();
+    // Insertion order of departments like the Nest Map; sorted afterwards.
+    let mut order: Vec<String> = Vec::new();
+    let mut by_department: HashMap<String, Vec<&AssignmentLine>> = HashMap::new();
+    for line in &lines {
+        if !by_department.contains_key(&line.report_department) {
+            order.push(line.report_department.clone());
+        }
+        by_department.entry(line.report_department.clone()).or_default().push(line);
+    }
+    let mut rows: Vec<Value> = order
+        .into_iter()
+        .map(|department| {
+            let list = &by_department[&department];
+            let reports: HashSet<&String> = list.iter().map(|l| &l.report_id).collect();
+            json!({
+                "department": department,
+                "reports": reports.len(),
+                "primary": reports.iter().filter(|id| primary.get(**id).copied().unwrap_or(false)).count(),
+                "persons": list.len(),
+                "hours": round1(list.iter().map(|l| line_hours(l)).sum()),
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        forga_core::collation::locale_compare(
+            a["department"].as_str().unwrap_or(""),
+            b["department"].as_str().unwrap_or(""),
+        )
+    });
+    Ok(rows)
+}
+
+/// Nest `incidents.hours-per-person` rows and the person IDs for the read log.
+pub(crate) async fn hours_per_person_rows(
+    auth: &AuthState,
+    user: &AuthedUser,
+    from: &str,
+    to: &str,
+    department_id: Option<&str>,
+    language: &str,
+) -> ApiResult<(Vec<Value>, Vec<String>)> {
+    let lines = load_assignment_lines(
+        auth,
+        user,
+        from,
+        to,
+        LoadOptions { released_only: false, person_id: None, language, department_id, without_restricted: true },
+    )
+    .await?;
+    let mut order: Vec<String> = Vec::new();
+    let mut by_person: HashMap<String, Vec<&AssignmentLine>> = HashMap::new();
+    for line in lines.iter().filter(|l| l.person_id.is_some()) {
+        let id = line.person_id.clone().unwrap_or_default();
+        if !by_person.contains_key(&id) {
+            order.push(id.clone());
+        }
+        by_person.entry(id).or_default().push(line);
+    }
+    let mut rows: Vec<(f64, String, Value)> = order
+        .iter()
+        .map(|id| {
+            let list = &by_person[id];
+            let hours = round1(list.iter().map(|l| line_hours(l)).sum());
+            let incidents: HashSet<&String> = list.iter().map(|l| &l.incident_id).collect();
+            (
+                hours,
+                list[0].name.clone(),
+                json!({
+                    "name": list[0].name,
+                    "department": list[0].person_department,
+                    "incidents": incidents.len(),
+                    "hours": hours,
+                    "standby": list.iter().filter(|l| l.standby).count(),
+                    "breathing": list.iter().map(|l| l.breathing_minutes).sum::<i64>(),
+                }),
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| forga_core::collation::locale_compare(&a.1, &b.1))
+    });
+    Ok((rows.into_iter().map(|r| r.2).collect(), order))
 }

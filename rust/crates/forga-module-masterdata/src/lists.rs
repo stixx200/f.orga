@@ -1362,7 +1362,7 @@ fn register_vehicles() {
                    left join masterdata.station s on s.id = v.station_id
                    where v.status <> 'retired'
                      and ($1::text is null or v.department_id::text = $1)
-                   order by v.designation"#,
+                   order by v.designation, v.ctid"#,
             )
             .bind(department_id)
             .fetch_all(&auth.db.pool)
