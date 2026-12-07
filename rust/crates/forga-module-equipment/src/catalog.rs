@@ -401,7 +401,7 @@ fn parse_inspection_type(body: &InspectionTypeBody) -> ApiResult<(String, Value,
         body.trigger.clone(),
         body.inspector.clone(),
         json!(checklist),
-        body.form.clone(),
+        validate_form(&body.form)?,
     ))
 }
 
@@ -1105,4 +1105,78 @@ fn dguv_types() -> Vec<(&'static str, &'static str, &'static str, &'static str, 
             .map(|(key, de, en, keys)| (key, de, en, "vehicles", keys, vec![])),
     )
     .collect()
+}
+
+/// Nest `InspectionForm`: `none`, `document`, `fillable` (1–30 fields with unique IDs, choice fields with options) or
+/// `approval` (a text in both languages). Defaults are filled in like the schema does.
+fn validate_form(form: &Value) -> ApiResult<Value> {
+    let kind = form.get("kind").and_then(Value::as_str).unwrap_or("none");
+    match kind {
+        "none" | "document" => Ok(json!({ "kind": kind })),
+        "approval" => {
+            let text = form.get("text").cloned().unwrap_or(json!({}));
+            let de = text.get("de").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let en = text.get("en").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if de.is_empty() {
+                return Err(invalid("form.text.de", "Too small: expected string to have >=1 characters"));
+            }
+            if en.is_empty() {
+                return Err(invalid("form.text.en", "Too small: expected string to have >=1 characters"));
+            }
+            Ok(json!({ "kind": "approval", "text": { "de": de, "en": en } }))
+        }
+        "fillable" => {
+            let fields = form.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
+            if fields.is_empty() || fields.len() > 30 {
+                return Err(invalid("form.fields", "Expected between 1 and 30 fields"));
+            }
+            let mut ids = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            for (i, f) in fields.iter().enumerate() {
+                let path = format!("form.fields.{i}");
+                let id = f.get("id").and_then(Value::as_str).unwrap_or("");
+                let id_ok = !id.is_empty()
+                    && id.len() <= 60
+                    && id.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                    && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+                if !id_ok {
+                    return Err(invalid(&format!("{path}.id"), "Invalid string: must match pattern"));
+                }
+                if !ids.insert(id.to_string()) {
+                    return Err(invalid("form.fields", "Field IDs must be unique"));
+                }
+                let label = f.get("label").cloned().unwrap_or(json!({}));
+                for lang in ["de", "en"] {
+                    if label.get(lang).and_then(Value::as_str).is_none_or(|t| t.trim().is_empty()) {
+                        return Err(invalid(&format!("{path}.label.{lang}"), "Too small: expected string to have >=1 characters"));
+                    }
+                }
+                let field_type = f.get("type").and_then(Value::as_str).unwrap_or("text");
+                if !["text", "number", "checkbox", "choice"].contains(&field_type) {
+                    return Err(invalid(&format!("{path}.type"), "Invalid option"));
+                }
+                let choices: Vec<String> = f
+                    .get("choices")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|c| c.as_str().map(|t| t.trim().to_string())).collect())
+                    .unwrap_or_default();
+                if choices.len() > 50 || choices.iter().any(|c| c.is_empty() || c.chars().count() > 120) {
+                    return Err(invalid(&format!("{path}.choices"), "Invalid choices"));
+                }
+                if field_type == "choice" && choices.is_empty() {
+                    return Err(invalid(&format!("{path}.choices"), "Choices required"));
+                }
+                out.push(json!({
+                    "id": id,
+                    "label": { "de": label["de"].as_str().unwrap_or("").trim(), "en": label["en"].as_str().unwrap_or("").trim() },
+                    "type": field_type,
+                    "unit": f.get("unit").and_then(Value::as_str).unwrap_or("").trim(),
+                    "choices": choices,
+                    "required": f.get("required").and_then(Value::as_bool).unwrap_or(false),
+                }));
+            }
+            Ok(json!({ "kind": "fillable", "fields": out }))
+        }
+        _ => Err(invalid("form.kind", "Invalid option")),
+    }
 }

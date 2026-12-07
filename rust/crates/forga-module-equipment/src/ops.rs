@@ -428,6 +428,7 @@ async fn list_inspections(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InspectionBody {
+    #[serde(default)]
     inspection_key: String,
     date: String,
     #[serde(default)]
