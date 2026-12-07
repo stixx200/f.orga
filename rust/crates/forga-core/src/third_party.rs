@@ -176,7 +176,17 @@ pub async fn describe(
 
 /// Erase at the chosen places; returns Nest-shaped result rows.
 pub async fn erase(pool: &PgPool, refs: &[(String, String)]) -> ApiResult<Vec<Value>> {
-    let groups = by_source(refs)?;
+    let mut groups: Vec<_> = by_source(refs)?.into_iter().collect();
+    // Nest asks the sources in the load order of the modules, not alphabetically.
+    const ORDER: [&str; 16] = [
+        "core", "masterdata", "incidents", "training", "respiratory-protection", "compensation", "equipment",
+        "cost-recovery", "promotions", "clothing", "duty-officer", "info-terminal", "mp-feuer", "backup", "privacy",
+        "personal",
+    ];
+    groups.sort_by_key(|(key, _)| {
+        let module = key.split('.').next().unwrap_or("");
+        ORDER.iter().position(|m| *m == module).unwrap_or(ORDER.len())
+    });
     let mut results = Vec::new();
     for (key, ids) in groups {
         let erase = {

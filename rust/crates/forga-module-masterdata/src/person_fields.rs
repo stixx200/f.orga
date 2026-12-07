@@ -140,7 +140,7 @@ async fn clear(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let fields_list: Vec<String> = counts.keys().cloned().collect();
+    let fields_list: Vec<String> = fields.iter().filter(|f| counts.contains_key(f.as_str())).cloned().collect::<Vec<_>>();
     audit(
         &auth.db.pool,
         &user,
