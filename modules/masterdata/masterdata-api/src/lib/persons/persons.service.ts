@@ -128,7 +128,7 @@ export class PersonsService {
     if (!visible) return [];
     return this.em
       .fork()
-      .find(Person, { $and: [visible, where] }, { populate: POPULATE, orderBy: { lastName: 'asc', firstName: 'asc' } });
+      .find(Person, { $and: [visible, where] }, { populate: POPULATE, orderBy: { lastName: 'asc', firstName: 'asc', id: 'asc' } });
   }
 
   can(user: AuthenticatedUser, permission: string, person: Person): boolean {

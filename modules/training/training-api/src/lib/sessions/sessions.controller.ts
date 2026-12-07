@@ -287,7 +287,7 @@ export class SessionsController {
     const sessions = await this.em.fork().find(
       SessionEntity,
       { startsAt: { $gte: since }, ...(departmentId ? { departmentIds: { $overlap: [departmentId] } } : {}) },
-      { orderBy: { startsAt: 'asc' }, limit: 2000 },
+      { orderBy: { startsAt: 'asc', id: 'asc' }, limit: 2000 },
     );
     const names = await this.sessions.departmentNames();
     const events = sessions.map((s) =>

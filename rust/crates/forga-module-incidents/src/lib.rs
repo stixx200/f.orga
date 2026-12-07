@@ -542,7 +542,7 @@ async fn incidents(
         );
     }
 
-    sql.push_str(&format!(" order by i.alarmed_at desc limit ${next}"));
+    sql.push_str(&format!(" order by i.alarmed_at desc, i.id asc limit ${next}"));
     binds.push(BindValue::I64(cap));
 
     let mut q = sqlx::query(&sql);

@@ -666,8 +666,7 @@ async fn persons(
              {not_restricted}
              {visibility_sql}
              {words_sql}
-           order by p.last_name, p.first_name
-           limit 2000"#
+           order by p.last_name, p.first_name, p.id"#
     );
 
     let mut query = sqlx::query(&sql)

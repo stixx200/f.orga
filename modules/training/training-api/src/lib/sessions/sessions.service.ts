@@ -122,7 +122,7 @@ export class SessionsService implements TrainingCasualties, TrainingSessions {
     if (filter.type) where.push({ type: filter.type });
     const em = this.em.fork();
     if (filter.category) where.push({ type: { $in: (await em.find(SessionTypeEntity, { category: filter.category })).map((t) => t.key) } });
-    const sessions = await em.find(SessionEntity, { $and: where }, { populate: ['attendance'], orderBy: { startsAt: 'asc' }, limit: 1000 });
+    const sessions = await em.find(SessionEntity, { $and: where }, { populate: ['attendance'], orderBy: { startsAt: 'asc', id: 'asc' }, limit: 1000 });
     return sessions.map((s) => this.toDtoFor(user, s, []));
   }
 

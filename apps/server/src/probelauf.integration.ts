@@ -24,6 +24,7 @@ beforeAll(async () => {
   admin = await setUp(test);
   await post('/masterdata/catalog/templates/bw', {}).expect(201);
   await post('/incidents/keywords/templates/bw', {}).expect(201);
+  await post('/training/types/templates/bw', {}).expect(201);
   ids.musterstadt = (await post('/masterdata/departments', { name: 'Abteilung Musterstadt', shortName: 'Musterstadt', type: 'operational' }).expect(201)).body.id;
   ids.ahornfeld = (await post('/masterdata/departments', { name: 'Abteilung Ahornfeld', shortName: 'Ahornfeld', type: 'operational' }).expect(201)).body.id;
 });
@@ -153,5 +154,23 @@ describe('compensation', () => {
     }
     const names = ((await get('/compensation/year-totals').expect(200)).body as { name: string }[]).map((t) => t.name);
     expect(names).toEqual(['Adler, Paul', 'Ärmel, Paul', 'Zander, Paul']);
+  });
+});
+
+describe('training sessions', () => {
+  it('cuts the list at 1000 sessions in the same order on both servers (ties on the start broken by id)', async () => {
+    const em = test.app.get(EntityManager).fork();
+    const start = new Date(Date.UTC(2031, 0, 1, 8, 0, 0)).toISOString();
+    const first = (await post('/training/sessions', { type: 'exercise', title: 'Übung', startsAt: start, endsAt: new Date(Date.parse(start) + 7_200_000).toISOString(), departmentIds: [ids.musterstadt] }).expect(201)).body as { id: string };
+    const columns = (await em.getConnection().execute(`select column_name from information_schema.columns where table_schema = 'training' and table_name = 'session'`)) as { column_name: string }[];
+    const names = columns.map((c) => c.column_name);
+    const list = names.map((n) => `"${n}"`).join(', ');
+    const values = names.map((n) => (n === 'id' ? 'gen_random_uuid()' : n === 'starts_at' ? `s."starts_at" + (g / 3) * interval '1 hour'` : n === 'ends_at' ? `s."ends_at" + (g / 3) * interval '1 hour'` : `s."${n}"`)).join(', ');
+    // 1100 more sessions, three on each start: the cut at 1000 falls inside a group of equal starts.
+    await em.getConnection().execute(`insert into "training"."session" (${list}) select ${values} from "training"."session" s, generate_series(1, 1100) g where s."id" = '${first.id}'`);
+    const expected = ((await em.getConnection().execute(`select "id" from "training"."session" order by "starts_at" asc, "id" asc limit 1000`)) as { id: string }[]).map((r) => r.id);
+    const listed = ((await get('/training/sessions').expect(200)).body as { id: string }[]).map((s) => s.id);
+    expect(listed).toHaveLength(1000);
+    expect(listed).toEqual(expected);
   });
 });
