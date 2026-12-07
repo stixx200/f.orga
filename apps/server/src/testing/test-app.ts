@@ -152,10 +152,16 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
   };
   if (rust) {
     const bus = app.get(DomainEvents) as unknown as { subscribe: (event: string, handler: Handler) => () => void };
+    const subscribe = bus.subscribe.bind(bus);
     bus.subscribe = (event, handler) => {
       const entry = { event, handler, from: eventLog().length };
       testHandlers.push(entry);
-      return () => void testHandlers.splice(testHandlers.indexOf(entry), 1);
+      // Also in the Nest process: events published there (tests of the event bus itself) reach the handler as well.
+      const unsubscribe = subscribe(event, handler);
+      return () => {
+        unsubscribe();
+        testHandlers.splice(testHandlers.indexOf(entry), 1);
+      };
     };
   }
   const http = (rust

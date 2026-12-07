@@ -36,4 +36,5 @@ src/security.integration.ts
 src/setup.integration.ts
 src/step-up.integration.ts
 src/training.integration.ts
+src/trust-proxy.integration.ts
 src/vehicle-equipment.integration.ts
