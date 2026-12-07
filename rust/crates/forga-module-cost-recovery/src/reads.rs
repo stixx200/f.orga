@@ -637,9 +637,9 @@ pub(crate) async fn load_candidates(pool: &PgPool, from: &str, to: &str) -> ApiR
             .and_then(Value::as_str)
             .map(str::to_string)
             .or_else(|| r.get::<Option<String>, _>("false_alarm_type"));
-        let compensation_kind = r
-            .get::<Option<String>, _>("compensation_kind")
-            .unwrap_or_else(|| "incident".into());
+        // Nest `NoticesService.candidates` suggests from a `ChargeableIncident`, which has no compensation kind: a
+        // fire watch is therefore not suggested as "voluntary" in this list (only when the notice is created).
+        let compensation_kind = String::new();
         let suggested = chosen
             .get(&id)
             .cloned()

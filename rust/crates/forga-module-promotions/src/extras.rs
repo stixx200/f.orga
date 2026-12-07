@@ -102,7 +102,8 @@ async fn career_row(auth: &AuthState, person_id: &str, on: &str) -> ApiResult<(C
             row.get::<Option<String>, _>("joined_on"),
         )
     } else {
-        (None, None)
+        // Nest `careerFacts`: `rankSince` falls back to `joinedOn` for a person without rank.
+        (None, row.get::<Option<String>, _>("joined_on"))
     };
 
     let mut qualifications = std::collections::HashMap::new();

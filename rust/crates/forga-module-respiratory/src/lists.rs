@@ -302,6 +302,7 @@ fn color_param() -> forga_core::lists::ListParamDef {
 fn register_fitness() {
     let meta = meta_from_catalog("respiratory-protection.fitness", READ, true)
         .expect("catalog")
+        .with_orientation("landscape")
         .with_parameters(vec![department_param(), color_param()]);
     let name = meta.name.clone();
     let columns = json!([
@@ -718,6 +719,7 @@ fn register_track_planning() {
 fn register_missing_this_year() {
     let meta = meta_from_catalog("respiratory-protection.missing-this-year", READ, true)
         .expect("catalog")
+        .with_orientation("landscape")
         .with_parameters(vec![department_param()]);
     let name = meta.name.clone();
     let columns = json!([

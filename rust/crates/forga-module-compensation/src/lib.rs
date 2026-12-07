@@ -436,10 +436,9 @@ async fn year_totals(
         r#"select i.person_id, i.kind, i.date, coalesce(i.amount, 0)::float8 as amount,
                   p.last_name, p.first_name
            from compensation.item i
-           join masterdata.person p on p.id::text = i.person_id
+           left join masterdata.person p on p.id::text = i.person_id
            where i.date >= $1 and i.date <= $2
-             {not_restricted}
-           order by p.last_name, p.first_name"#
+             {not_restricted}"#
     );
     let rows = sqlx::query(&rows_sql)
         .bind(&from)
@@ -456,13 +455,17 @@ async fn year_totals(
     let mut by_person: HashMap<String, Acc> = HashMap::new();
     for r in rows {
         let person_id: String = r.get("person_id");
-        let last: String = r.get("last_name");
-        let first: String = r.get("first_name");
+        let last: Option<String> = r.get("last_name");
+        let first: Option<String> = r.get("first_name");
         let kind: String = r.get("kind");
         let date: String = r.get("date");
         let amount: f64 = r.get("amount");
         let entry = by_person.entry(person_id).or_insert_with(|| Acc {
-            name: format!("{last}, {first}"),
+            // Nest: a person without record in the directory shows as "–".
+            name: match (last, first) {
+                (Some(last), Some(first)) => format!("{last}, {first}"),
+                _ => "–".to_string(),
+            },
             by_kind: HashMap::new(),
             months: [0.0; 12],
         });
@@ -502,11 +505,12 @@ async fn year_totals(
             })
         })
         .collect();
+    // Nest `localeCompare` (ICU) on the name.
     out.sort_by(|a, b| {
-        a.get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .cmp(b.get("name").and_then(|v| v.as_str()).unwrap_or(""))
+        forga_core::collation::locale_compare(
+            a.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+            b.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+        )
     });
     Ok(Json(json!(out)))
 }

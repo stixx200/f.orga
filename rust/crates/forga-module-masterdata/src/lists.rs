@@ -656,6 +656,7 @@ fn register_phones() {
 fn register_complete() {
     let meta = meta_from_catalog("masterdata.complete", SENSITIVE, true)
         .expect("catalog")
+        .with_orientation("landscape")
         .with_personal_data_kind("sensitive")
         .with_parameters(vec![department_param(), status_param()])
         .with_purposes(vec![

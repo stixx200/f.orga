@@ -157,7 +157,7 @@ export class IncidentsController {
       where.push({ statistics: null, alarmKeyword: { $in: counted } });
     }
     const cap = Math.min(500, Math.max(1, Number(limit) || 500));
-    const incidents = await em.find(IncidentEntity, where.length ? { $and: where } : {}, { populate: ['reports'], orderBy: { alarmedAt: 'desc' }, limit: cap });
+    const incidents = await em.find(IncidentEntity, where.length ? { $and: where } : {}, { populate: ['reports'], orderBy: { alarmedAt: 'desc', id: 'asc' }, limit: cap });
     return this.reports.incidentDtos(em, incidents, user);
   }
 

@@ -172,20 +172,18 @@ pub(crate) fn is_text_key(key: &str) -> bool {
     TEXT_KEYS.contains(&key)
 }
 
+/// Nest `PrivacyContacts.parse`: only the known fields of the block (zod drops the others, e.g. old keys of the
+/// controller), strings trimmed, missing ones filled from the defaults.
 fn contact_person(raw: Option<&Value>, defaults: Value) -> Value {
-    let mut map: Map<String, Value> = raw.and_then(Value::as_object).cloned().unwrap_or_default();
-    if let Some(Value::Object(defs)) = Some(defaults).filter(|v| v.is_object()) {
-        for (k, v) in defs {
-            map.entry(k).or_insert(v);
-        }
-    }
-    for (k, max) in [("name", 500usize), ("address", 2000), ("representedBy", 500), ("email", 500), ("phone", 500), ("website", 500)] {
-        if let Some(Value::String(s)) = map.get(k) {
-            let trimmed: String = s.trim().chars().take(max).collect();
-            map.insert(k.into(), json!(trimmed));
-        } else if !map.contains_key(k) {
-            map.insert(k.into(), json!(""));
-        }
+    let stored = raw.and_then(Value::as_object);
+    let mut map = Map::new();
+    for (key, default) in defaults.as_object().into_iter().flatten() {
+        let max = if key == "address" { 2000usize } else { 500 };
+        let value = match stored.and_then(|o| o.get(key)) {
+            Some(Value::String(s)) => json!(s.trim().chars().take(max).collect::<String>()),
+            _ => default.clone(),
+        };
+        map.insert(key.clone(), value);
     }
     Value::Object(map)
 }

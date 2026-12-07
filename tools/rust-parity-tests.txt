@@ -34,6 +34,7 @@ src/personal.integration.ts
 src/privacy-module.integration.ts
 src/privacy-register.integration.ts
 src/privacy.integration.ts
+src/probelauf.integration.ts
 src/promotions.integration.ts
 src/respiratory-protection.integration.ts
 src/retention.integration.ts

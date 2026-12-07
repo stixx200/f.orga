@@ -302,7 +302,7 @@ async fn sessions(
         category_keys = Some(keys);
     }
     let _ = i;
-    sql.push_str(" order by starts_at asc limit 1000");
+    sql.push_str(" order by starts_at asc, id asc limit 1000");
 
     let mut q = sqlx::query(&sql);
     if let Some(depts) = &depts_bind {

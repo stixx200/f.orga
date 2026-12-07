@@ -231,6 +231,7 @@ fn register_session_choices() {
 fn register_schedule() {
     let meta = meta_from_catalog("training.schedule", READ, true)
         .expect("catalog")
+        .with_orientation("landscape")
         .with_parameters(vec![
             list_param("year", "Jahr", "Year", "year"),
             list_param("departmentId", "Abteilung", "Department", "department"),

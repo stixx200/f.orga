@@ -213,23 +213,16 @@ async fn migrate_legacy(pool: &PgPool) -> ApiResult<u64> {
     Ok(added)
 }
 
-fn measure_context(auth: &AuthState, headers: &HeaderMap) -> MeasureContext {
-    let forwarded = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let https = forwarded.eq_ignore_ascii_case("https")
-        || auth.config.public_url.as_deref().is_some_and(|u| u.starts_with("https://"));
-    let public_url_https = auth
-        .config
-        .public_url
-        .as_deref()
-        .is_some_and(|u| u.starts_with("https://"));
+async fn measure_context(auth: &AuthState, headers: &HeaderMap) -> MeasureContext {
+    // Nest `RegisterController.context`: `req.secure`, the address from the setting `brigade.publicUrl` (otherwise
+    // FORGA_PUBLIC_URL) and the cookie policy.
+    let https = forga_core::onboarding::request_secure(auth, headers);
+    let public_url_https = forga_core::onboarding::public_url(auth).await.to_ascii_lowercase().starts_with("https://");
     MeasureContext {
         stage: auth.config.stage.clone(),
         https,
         public_url_https,
-        secure_cookies: auth.config.secure_cookies,
+        secure_cookies: auth.config.secure_cookies || https || public_url_https,
     }
 }
 
@@ -323,7 +316,7 @@ pub(crate) fn activity_name_for(key: Option<&str>, language: &str) -> Option<Str
 async fn get_register(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_permission(&auth, &user, PRIVACY_MANAGE).await?;
-    let context = measure_context(&auth, &headers);
+    let context = measure_context(&auth, &headers).await;
     Ok(Json(build_register(&auth.db.pool, context).await?))
 }
 
@@ -347,7 +340,7 @@ async fn activity_options(State(auth): State<AuthState>, jar: CookieJar, headers
 async fn recipient_options(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_permission(&auth, &user, PRIVACY_MANAGE).await?;
-    let register = build_register(&auth.db.pool, measure_context(&auth, &headers)).await?;
+    let register = build_register(&auth.db.pool, measure_context(&auth, &headers).await).await?;
     let mut options: Map<String, Value> = Map::new();
     if let Some(general) = register.get("general").and_then(Value::as_array) {
         for r in general {
@@ -471,7 +464,7 @@ async fn change_activity(
         )
         .await?;
     }
-    Ok(Json(build_register(&auth.db.pool, measure_context(&auth, &headers)).await?))
+    Ok(Json(build_register(&auth.db.pool, measure_context(&auth, &headers).await).await?))
 }
 
 #[derive(Deserialize)]
@@ -513,7 +506,7 @@ async fn review_activity(
         json!({ "activity": key, "version": current_version }),
     )
     .await?;
-    Ok(Json(build_register(&auth.db.pool, measure_context(&auth, &headers)).await?))
+    Ok(Json(build_register(&auth.db.pool, measure_context(&auth, &headers).await).await?))
 }
 
 #[derive(Deserialize)]
@@ -557,7 +550,7 @@ async fn change_general(
         json!({ "recipients": names }),
     )
     .await?;
-    Ok(Json(build_register(&auth.db.pool, measure_context(&auth, &headers)).await?))
+    Ok(Json(build_register(&auth.db.pool, measure_context(&auth, &headers).await).await?))
 }
 
 #[derive(Deserialize)]
@@ -584,7 +577,7 @@ async fn export(
         "de"
     };
     let dpia = q.scope.as_deref() == Some("dpia");
-    let mut register = build_register(&auth.db.pool, measure_context(&auth, &headers)).await?;
+    let mut register = build_register(&auth.db.pool, measure_context(&auth, &headers).await).await?;
     if dpia {
         if let Some(activities) = register.get_mut("activities").and_then(Value::as_array_mut) {
             activities.retain(|a| a.get("health").and_then(Value::as_bool).unwrap_or(false));

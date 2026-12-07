@@ -726,7 +726,7 @@ async fn feed(
            from training.session
            where starts_at >= $1
              and ($2::text is null or $2 = any(department_ids))
-           order by starts_at asc
+           order by starts_at asc, id asc
            limit 2000"#,
     )
     .bind(since)

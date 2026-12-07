@@ -455,14 +455,23 @@ async fn vehicles(
     State(auth): State<AuthState>,
     jar: CookieJar,
     headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
     let _user = require_user(&auth, &jar, &headers).await?;
+    // Nest `OrganizationController.vehicles`: optional department; retired vehicles only with `includeRetired=true`.
+    let department = q.get("departmentId").filter(|d| !d.is_empty()).cloned();
+    let include_retired = q.get("includeRetired").is_some_and(|v| v == "true");
     let rows = sqlx::query(
         r#"select id, designation, radio_call_sign, license_plate, vehicle_type, department_id, station_id,
                   seats, year_built, commissioned_on, decommissioned_on, cost_recovery_category,
                   statistics_category, status, notes, version
-           from masterdata.vehicle order by designation"#,
+           from masterdata.vehicle
+           where ($1::text is null or department_id::text = $1)
+             and ($2 or status <> 'retired')
+           order by designation"#,
     )
+    .bind(department)
+    .bind(include_retired)
     .fetch_all(&auth.db.pool)
     .await?;
     let items: Vec<Value> = rows.iter().map(vehicle_json).collect();
@@ -627,20 +636,29 @@ async fn persons(
 
     // Nest `notRestricted` / ProcessingRestrictions.active — skip Art. 18 while privacy inactive.
     let not_restricted = forga_core::privacy::not_restricted_sql(&auth.db.pool, "p.id::text").await;
+    // Berlin day, as Nest `today()` (the date of the server database may differ).
+    let today = forga_core::validate::berlin_today();
     let sql = format!(
         r#"select p.id, p.personnel_number, p.first_name, p.last_name, p.status, p.phone_mobile, p.email,
                   (select m.department_id from masterdata.membership m
-                     where m.person_id = p.id and (m."to" is null or m."to" >= current_date)
+                     where m.person_id = p.id and m."from" <= '{today}'::date and (m."to" is null or m."to" >= '{today}'::date)
                      order by m."primary" desc, m."from" limit 1) as primary_department_id,
-                  coalesce((select jsonb_agg(m.department_id::text order by m."from")
-                     from masterdata.membership m
-                     where m.person_id = p.id and (m."to" is null or m."to" >= current_date)), '[]'::jsonb) as department_ids,
+                  coalesce((select jsonb_agg(d.department_id::text order by d.first_from)
+                     from (select m.department_id, min(m."from") as first_from
+                             from masterdata.membership m
+                            where m.person_id = p.id
+                              and ((m."from" <= '{today}'::date and (m."to" is null or m."to" >= '{today}'::date))
+                                   or (p.status = 'left' and not exists (
+                                        select 1 from masterdata.membership a where a.person_id = p.id
+                                           and a."from" <= '{today}'::date and (a."to" is null or a."to" >= '{today}'::date))))
+                            group by m.department_id) d), '[]'::jsonb) as department_ids,
                   (select r.rank from masterdata.rank_assignment r
-                     where r.person_id = p.id
+                     where r.person_id = p.id and r.since <= '{today}'::date
                      order by r.since desc limit 1) as rank,
                   coalesce((select jsonb_agg(q.qualification order by q.qualification)
-                     from masterdata.person_qualification q
-                     where q.person_id = p.id and (q.valid_until is null or q.valid_until >= current_date)), '[]'::jsonb) as qualifications
+                     from (select distinct q0.qualification from masterdata.person_qualification q0
+                            where q0.person_id = p.id and q0.acquired_on <= '{today}'::date
+                              and (q0.valid_until is null or q0.valid_until >= '{today}'::date)) q), '[]'::jsonb) as qualifications
            from masterdata.person p
            where (($2::text is not null and p.status = $2) or ($2::text is null and ($3::bool or p.status <> 'left')))
              and ($4::uuid is null or exists (select 1 from masterdata.membership m_d where m_d.person_id = p.id and m_d.department_id = $4))
@@ -648,8 +666,7 @@ async fn persons(
              {not_restricted}
              {visibility_sql}
              {words_sql}
-           order by p.last_name, p.first_name
-           limit 2000"#
+           order by p.last_name, p.first_name, p.id"#
     );
 
     let mut query = sqlx::query(&sql)
