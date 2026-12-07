@@ -21,7 +21,8 @@ const noBadges = (): Record<string, number | undefined> => ({});
 function ModuleSection({ module, session, onNavigate }: { module: LoadedModule; session: Session; onNavigate?: () => void }) {
   const localized = useLocalized();
   const useBadges = module.web?.useNavigationBadges ?? noBadges;
-  // The module list is fixed for the lifetime of the frame, so the hook never changes.
+  // The hook is fixed per mounted section: the parent re-keys the section when the frontend finishes loading,
+  // otherwise the hook count would change between renders (React error #310).
   // oxlint-disable-next-line react/rules-of-hooks
   const badges = useBadges();
   const entries: Entry[] = module.info.navigation
@@ -91,7 +92,7 @@ export function Sidebar({ modules, session, onNavigate }: { modules: LoadedModul
     <nav aria-label={t('nav.menu')}>
       <Section title={t('nav.overview')} entries={overview} onNavigate={onNavigate} />
       {modules.map((m) => (
-        <Fragment key={m.info.id}>
+        <Fragment key={`${m.info.id}:${m.web?.useNavigationBadges ? 'badges' : 'plain'}`}>
           <ModuleSection module={m} session={session} onNavigate={onNavigate} />
         </Fragment>
       ))}
