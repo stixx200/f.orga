@@ -215,6 +215,13 @@ pub fn progress(token: &str) -> Option<Value> {
 /// After restart: finish a restore that reached `restarting`, or mark interrupted ones failed.
 pub async fn bootstrap(auth: &AuthState) -> ApiResult<()> {
     load_maintenance();
+    // A backup that was running when the process ended (or whose row is inside a restored dump) cannot continue: its
+    // row would block every further backup and restore.
+    let _ = sqlx::query(
+        "update backup.run set status = 'failed', error_code = 'backup.interrupted', finished_at = now() where status = 'running'",
+    )
+    .execute(&auth.db.pool)
+    .await;
     let Some(state) = current() else {
         return Ok(());
     };
@@ -485,6 +492,7 @@ async fn run_restore(
             step(&mut state, "safetyBackup", "done", Some(file_name));
         }
         Err(error) => {
+            tracing::warn!(code = %error.code, detail = ?error.detail, "safety backup before restore failed");
             fail(
                 &mut state,
                 "safetyBackup",
@@ -503,6 +511,22 @@ async fn run_restore(
             finish(state);
             return Ok(());
         }
+    }
+
+    // The table of contents is read before anything is restored: an unreadable dump stops here (Nest `RestoreService`).
+    if let Err(error) = ops::read_list(&path, passphrase.as_deref(), &auth).await {
+        fail(&mut state, "restore", error, false);
+        let _ = insert_restore_record(&pool, &state).await;
+        let _ = audit(
+            &pool,
+            state.user_id.as_deref(),
+            None,
+            "backup.restore-failed",
+            json!({ "fileName": state.file_name, "step": "restore", "code": state.error }),
+        )
+        .await;
+        finish(state);
+        return Ok(());
     }
 
     let env = PgEnv::from_url(&auth.config.database_url)?;
@@ -662,34 +686,9 @@ async fn run_restore(
     save(state.clone());
 
     if !exit_after_restore() {
-        // Development / tests: finish in-process (Nest would keep waiting for a restart).
-        let finished = with_step(
-            RestoreState {
-                phase: "done".into(),
-                ..state.clone()
-            },
-            "restart",
-            "done",
-            None,
-        );
-        let _ = sqlx::query("delete from core.session").execute(&pool).await;
-        let _ = take_marker(&pool, &database).await;
-        let _ = insert_restore_record(&pool, &finished).await;
-        let _ = audit(
-            &pool,
-            finished.user_id.as_deref(),
-            None,
-            "backup.restored",
-            json!({
-                "fileName": finished.file_name,
-                "backupCreatedAt": finished.backup_created_at,
-                "safetyFileName": finished.safety_file_name,
-                "previousDatabase": finished.previous_database,
-                "method": finished.method,
-            }),
-        )
-        .await;
-        finish(finished);
+        // Development / tests (`FORGA_RESTORE_EXIT=off`): like Nest, the process stays in "restarting" until it is
+        // restarted by hand; the next start finishes the restore (`bootstrap`).
+        tracing::info!("restore done; waiting for the restart (FORGA_RESTORE_EXIT=off)");
         return Ok(());
     }
 

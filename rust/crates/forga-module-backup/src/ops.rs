@@ -303,8 +303,10 @@ async fn create_inner(
         }
     }
 
+    // The advisory lock belongs to a session: lock and unlock on the same (held) connection, not on any pooled one.
+    let mut lock_conn = pool.acquire().await.map_err(|e| BackupError::new("backup.failed", Some(e.to_string())))?;
     let locked: bool = sqlx::query_scalar("select pg_try_advisory_lock(hashtext('forga.backup'))")
-        .fetch_one(pool)
+        .fetch_one(&mut *lock_conn)
         .await
         .map_err(|e| BackupError::new("backup.failed", Some(e.to_string())))?;
     if !locked {
@@ -420,7 +422,7 @@ async fn create_inner(
     .await;
 
     let _ = sqlx::query_scalar::<_, bool>("select pg_advisory_unlock(hashtext('forga.backup'))")
-        .fetch_one(pool)
+        .fetch_one(&mut *lock_conn)
         .await;
     outcome
 }
@@ -625,6 +627,7 @@ pub async fn restore_into(
     if !dump_seen {
         let _ = stdin.shutdown().await;
     }
+    drop(stdin);
     pg::wait_tool(restore.child, "backup.restoreFailed").await?;
     if !dump_seen {
         return Err(BackupError::corrupt("no database dump"));
@@ -730,6 +733,8 @@ pub async fn read_list(path: &Path, passphrase: Option<&str>, auth: &AuthState) 
     if !dump_seen {
         let _ = stdin.shutdown().await;
     }
+    // Closing the pipe is what ends pg_restore's input (shutdown alone does not close a child's stdin).
+    drop(stdin);
     let list_bytes = pg::wait_tool(listing.child, "backup.dumpUnreadable").await?;
     if !dump_seen {
         return Err(BackupError::corrupt("no database dump"));

@@ -80,7 +80,83 @@ pub(crate) fn to_entry(r: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
+/// Name rule of `isBackupFileName` (Nest `rules.ts`).
+fn is_backup_file_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 201
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && name.ends_with(".forgabackup")
+}
+
+/// Compares the target folder with the records (Nest `BackupsService.list`): files without a record get one (as
+/// "foreign" when they come from another installation), records whose file is gone show "missing" (a foreign one
+/// disappears), a returned file is "ok" again. Without a usable folder the records stay as they are.
+async fn sync_folder(auth: &AuthState) {
+    let pool = &auth.db.pool;
+    let Ok(loaded) = write::load_settings(pool).await else { return };
+    let Ok(target) = write::target_dir(&loaded).await else { return };
+    let Ok(mut dir) = tokio::fs::read_dir(&target).await else { return };
+    let mut files = std::collections::HashSet::new();
+    while let Ok(Some(entry)) = dir.next_entry().await {
+        if let Some(name) = entry.file_name().to_str().filter(|n| is_backup_file_name(n)) {
+            files.insert(name.to_string());
+        }
+    }
+    let Ok(rows) = sqlx::query("select id, file_name, trigger, status from backup.run where deleted_at is null").fetch_all(pool).await else { return };
+    let known: std::collections::HashSet<String> = rows.iter().filter_map(|r| r.get::<Option<String>, _>("file_name")).collect();
+    let instance_id = loaded.stored.get("instanceId").and_then(Value::as_str).map(str::to_string);
+    for name in files.iter().filter(|f| !known.contains(*f)) {
+        let path = target.join(name);
+        let Some(header) = format::read_file_header(&path).await else { continue };
+        let trigger_in_file = header.get("trigger").and_then(Value::as_str).unwrap_or("manual");
+        let own = instance_id.is_some() && header.get("instanceId").and_then(Value::as_str) == instance_id.as_deref() && trigger_in_file != "foreign";
+        let trigger = if own { trigger_in_file } else { "foreign" };
+        let created: DateTime<Utc> = header
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.with_timezone(&Utc))
+            .unwrap_or_else(Utc::now);
+        let size = tokio::fs::metadata(&path).await.map(|m| m.len() as i64).unwrap_or(0);
+        let keep_until = (trigger == "safety").then(|| created + chrono::Duration::days(30));
+        let _ = sqlx::query(
+            r#"insert into backup.run (id, file_name, target_path, trigger, started_at, size, status, encrypted, passphrase_id, instance, app_version, keep_until)
+               values ($1, $2, $3, $4, $5, $6, 'ok', $7, $8, $9, $10, $11)"#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(name)
+        .bind(loaded.target_path())
+        .bind(trigger)
+        .bind(created)
+        .bind(size)
+        .bind(header.get("encryption").is_some_and(|e| !e.is_null()))
+        .bind(header.get("passphraseId").and_then(Value::as_str))
+        .bind(header.get("instance").and_then(Value::as_str))
+        .bind(header.get("appVersion").and_then(Value::as_str))
+        .bind(keep_until)
+        .execute(pool)
+        .await;
+    }
+    for row in &rows {
+        let Some(name) = row.get::<Option<String>, _>("file_name") else { continue };
+        let status: String = row.get("status");
+        let id: Uuid = row.get("id");
+        if status == "ok" && !files.contains(&name) {
+            if row.get::<String, _>("trigger") == "foreign" {
+                let _ = sqlx::query("delete from backup.run where id = $1").bind(id).execute(pool).await;
+            } else {
+                let _ = sqlx::query("update backup.run set status = 'missing' where id = $1").bind(id).execute(pool).await;
+            }
+        } else if status == "missing" && files.contains(&name) {
+            let _ = sqlx::query("update backup.run set status = 'ok' where id = $1").bind(id).execute(pool).await;
+        }
+    }
+}
+
 async fn load_entries(auth: &AuthState) -> ApiResult<Vec<Value>> {
+    sync_folder(auth).await;
     let rows = sqlx::query(
         r#"select id, file_name, trigger, user_name, started_at, finished_at, size, status,
                   error_code, encrypted, passphrase_id, instance, app_version, keep_until, verification

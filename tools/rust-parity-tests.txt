@@ -1,15 +1,16 @@
 # Integration tests of apps/server that run against the Rust server in CI (FORGA_TEST_BACKEND=rust), one file per line,
 # relative to apps/server. Add a file when it passes against Rust; remove none without a reason.
-# backup.integration.ts is not in the list: it calls the Nest scheduler and restore in process, which cannot test the Rust server (see local report).
+# backup.integration.ts is in the list; its two tests of the scheduler (BackupScheduler.runIfDue in process) are skipped against Rust.
 # Not in the list because they read or change state inside the Nest process (not transferable to a test of the Rust server):
-#  plugins (plugin loading in process), backup (Nest scheduler/restore in process),
-#  mp-feuer / mp-feuer-parallel (part size, hooks, domain events in process), audit and assignment-times (spies and event capture),
+#  plugins (plugin loading in process),
+#  mp-feuer / mp-feuer-parallel (part size, hooks, domain events in process), audit (spies and event capture),
 #  data-protection (Express trust proxy toggled in process; digest sent by the Nest service), equipment (events, digest),
 #  hardening (attachment type registered in process), image-search (in-process image fetcher).
 src/access-report.integration.ts
 src/administration.integration.ts
 src/anonymization.integration.ts
 src/assignment-times.integration.ts
+src/backup.integration.ts
 src/catalog.integration.ts
 src/clothing.integration.ts
 src/compensation.integration.ts

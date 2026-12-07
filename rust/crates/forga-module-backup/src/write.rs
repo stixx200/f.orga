@@ -1090,7 +1090,8 @@ async fn restore_start(
         .map_err(backup_err)?;
     let (compatible, missing) = crate::ops::compatibility(&manifest);
     if !compatible && missing.is_empty() {
-        return Err(ForgaError::new(StatusCode::BAD_REQUEST, "backup.newerVersion"));
+        return Err(ForgaError::new(StatusCode::BAD_REQUEST, "backup.newerVersion")
+            .with_params(json!({ "version": manifest.get("appVersion").cloned().unwrap_or(Value::Null) })));
     }
     if !missing.is_empty() {
         return Err(ForgaError::new(StatusCode::BAD_REQUEST, "backup.missingModules"));
