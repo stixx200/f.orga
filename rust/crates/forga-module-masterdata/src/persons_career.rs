@@ -399,6 +399,11 @@ pub async fn update_office(
     let from = f.date("from");
     let to = f.opt_date("to");
     let notes = f.text("notes", "");
+    if let (Some(f_), Some(t_)) = (from.as_deref(), to.as_deref()) {
+        if t_ < f_ {
+            f.fail("to", "custom", "End before start");
+        }
+    }
     f.done()?;
     let from = from.expect("validated");
     let scope = Scope::load(&auth.db.pool, &user).await?;
@@ -1374,6 +1379,11 @@ pub async fn transfer_to_operational(
     let decided_on = f.opt_date("decidedOn");
     if !has_probation_key {
         f.fail("probationEndsOn", "invalid_type", "Invalid input: expected string, received undefined");
+    }
+    if let (Some(on_), Some(p_)) = (on.as_deref(), probation_ends_on.as_deref()) {
+        if p_ < on_ {
+            f.fail("probationEndsOn", "custom", "Probation ends before the transfer");
+        }
     }
     f.done()?;
     let department_id = department_id.expect("validated");

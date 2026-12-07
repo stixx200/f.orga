@@ -537,6 +537,17 @@ pub async fn add_attendance(State(auth): State<AuthState>, jar: CookieJar, heade
     let notes = f.text("notes", "");
     let description = f.string("description", Some(""), false);
     let confirm_held = f.boolean("confirmHeld", false);
+    if starts_on.as_deref().is_some_and(|d| d < "1900-01-01") {
+        f.fail("startsOn", "custom", "Before 1900");
+    }
+    if ends_on.as_deref().is_some_and(|d| d < "1900-01-01") {
+        f.fail("endsOn", "custom", "Before 1900");
+    }
+    if let (Some(a), Some(b)) = (starts_on.as_deref(), ends_on.as_deref()) {
+        if b < a {
+            f.fail("endsOn", "custom", "End before start");
+        }
+    }
     f.done()?;
     let starts_on = starts_on.expect("validated");
     let scope = Scope::load(&auth.db.pool, &user).await?;
@@ -813,6 +824,14 @@ pub async fn create_run(State(auth): State<AuthState>, jar: CookieJar, headers: 
     let ends_on = f.opt_date("endsOn");
     let location = f.string("location", Some(""), false);
     let notes = f.text("notes", "");
+    if starts_on.as_deref().is_some_and(|d| d < "1900-01-01") {
+        f.fail("startsOn", "custom", "Before 1900");
+    }
+    if let (Some(a), Some(b)) = (starts_on.as_deref(), ends_on.as_deref()) {
+        if b < a {
+            f.fail("endsOn", "custom", "End before start");
+        }
+    }
     f.done()?;
     let starts_on = starts_on.expect("validated");
     let mut tx = auth.db.pool.begin().await?;
@@ -1003,10 +1022,10 @@ pub async fn nominate(State(auth): State<AuthState>, jar: CookieJar, headers: He
     let open: bool = sqlx::query_scalar(
         r#"select exists(select 1 from masterdata.course_nomination where person_id=$1 and course_id=$2 and status = any($3))"#,
     ).bind(person_id).bind(course.get::<Uuid, _>("id")).bind(OPEN_NOMINATION).fetch_one(&mut *tx).await?;
-    if open { return Err(conflict("masterdata.alreadyNominated", json!({}))); }
     if let Some(code) = eligibility(&mut tx, &course, person_id, &person.status, person.birth_date.as_deref()).await? {
         return Err(bad_request(code, json!({})));
     }
+    if open { return Err(conflict("masterdata.alreadyNominated", json!({}))); }
     let run = resolve_run(&mut tx, course.get("id"), run_id).await?;
     let id = Uuid::now_v7();
     sqlx::query(
