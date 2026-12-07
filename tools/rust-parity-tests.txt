@@ -18,6 +18,7 @@ src/duty-officer.integration.ts
 src/erasure.integration.ts
 src/history.integration.ts
 src/import-mappings.integration.ts
+src/import-url.integration.ts
 src/info-terminal.integration.ts
 src/other-course.integration.ts
 src/person-devices.integration.ts
@@ -25,6 +26,8 @@ src/personal.integration.ts
 src/privacy-module.integration.ts
 src/privacy-register.integration.ts
 src/privacy.integration.ts
+src/retention.integration.ts
+src/rights.integration.ts
 src/security.integration.ts
 src/setup.integration.ts
 src/step-up.integration.ts
