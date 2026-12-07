@@ -249,7 +249,7 @@ struct Access {
 
 fn access_of(section: &str) -> Access {
     match section {
-        "smtp" | "oidc" | "retention" | "reminders" | "security" => Access {
+        "smtp" | "oidc" | "directory" | "retention" | "reminders" | "security" => Access {
             managers_only: true,
             managers: &[SETTINGS_MANAGE],
             manager_fields: &[],
@@ -290,6 +290,7 @@ fn secret_fields(section: &str) -> &'static [&'static str] {
     match section {
         "smtp" => &["password"],
         "oidc" => &["clientSecret"],
+        "directory" => &["bindPassword"],
         "backup.general" => &["passphraseEncrypted"],
         _ => &[],
     }

@@ -46,6 +46,7 @@ pub fn is_known_section(section: &str) -> bool {
             | "reminders"
             | "retention"
             | "oidc"
+            | "directory"
             | "security"
             | "masterdata.membership"
             | "masterdata.certificates"
@@ -124,6 +125,7 @@ fn secret_fields_of(section: &str) -> &'static [&'static str] {
     match section {
         "smtp" => &["password"],
         "oidc" => &["clientSecret"],
+        "directory" => &["bindPassword"],
         _ => &[],
     }
 }
@@ -154,6 +156,7 @@ fn validate_write(section: &str, raw: &Value, issues: &mut Vec<Value>) {
         }
         "retention" => validate_retention(raw, issues),
         "oidc" => validate_oidc(raw, issues),
+        "directory" => validate_directory(raw, issues),
         "security" => validate_security(raw, issues),
         "masterdata.membership" => validate_membership(raw, issues),
         "masterdata.certificates" => {
@@ -1555,6 +1558,48 @@ fn validate_oidc(raw: &Value, issues: &mut Vec<Value>) {
     expect_bool(raw, "stepUpViaProvider", issues);
 }
 
+fn validate_directory(raw: &Value, issues: &mut Vec<Value>) {
+    expect_bool(raw, "enabled", issues);
+    expect_string_array(raw, "urls", issues);
+    expect_bool(raw, "startTls", issues);
+    expect_bool(raw, "allowInsecure", issues);
+    expect_string(raw, "caPem", issues);
+    expect_string(raw, "baseDn", issues);
+    expect_string(raw, "bindDn", issues);
+    expect_string(raw, "bindPassword", issues);
+    expect_string(raw, "userFilter", issues);
+    expect_string(raw, "domain", issues);
+    expect_string(raw, "upnSuffix", issues);
+    expect_string(raw, "groupDn", issues);
+    expect_bool(raw, "nestedGroups", issues);
+    expect_i64(raw, "timeoutSeconds", 2, 60, issues);
+    expect_enum(raw, "mode", &["listed", "all"], issues);
+    expect_string_array(raw, "users", issues);
+    // The filter needs the place for the logon name, otherwise it would match whatever it matches.
+    if let Some(filter) = raw.get("userFilter").and_then(Value::as_str).filter(|f| !f.trim().is_empty()) {
+        if !filter.contains("{username}") {
+            issues.push(issue("userFilter", "custom", "The filter needs the placeholder {username}"));
+        }
+    }
+    // Plain LDAP without StartTLS only with the explicit switch.
+    let insecure = raw.get("urls").and_then(Value::as_array).is_some_and(|urls| {
+        urls.iter().filter_map(Value::as_str).any(|u| u.trim().to_ascii_lowercase().starts_with("ldap://"))
+    });
+    let start_tls = raw.get("startTls").and_then(Value::as_bool).unwrap_or(true);
+    let allow = raw.get("allowInsecure").and_then(Value::as_bool).unwrap_or(false);
+    if insecure && !start_tls && !allow {
+        issues.push(issue("allowInsecure", "custom", "Plain ldap:// needs StartTLS or the switch allowInsecure"));
+    }
+    if let Some(urls) = raw.get("urls").and_then(Value::as_array) {
+        for (i, url) in urls.iter().filter_map(Value::as_str).enumerate() {
+            let lower = url.trim().to_ascii_lowercase();
+            if !(lower.starts_with("ldaps://") || lower.starts_with("ldap://")) {
+                issues.push(issue(&format!("urls.{i}"), "invalid_format", "Expected ldaps:// or ldap://"));
+            }
+        }
+    }
+}
+
 fn validate_security(raw: &Value, issues: &mut Vec<Value>) {
     expect_bool(raw, "mfaEnabled", issues);
     expect_bool(raw, "mailHealthWithoutNames", issues);
@@ -2032,6 +2077,7 @@ pub fn apply(section: &str, stored: Option<&Value>) -> Option<Value> {
         "reminders" => Some(reminders(raw)),
         "retention" => Some(json!({ "retention": obj_or(raw, "retention", json!({})) })),
         "oidc" => Some(oidc(raw)),
+        "directory" => Some(directory(raw)),
         "security" => Some(security(raw)),
         "masterdata.membership" => Some(membership(raw)),
         "masterdata.certificates" => Some(certificates(raw)),
@@ -2126,6 +2172,27 @@ fn oidc(raw: &Value) -> Value {
             "en": button.get("en").and_then(Value::as_str).unwrap_or("Sign in with the municipal account"),
         },
         "stepUpViaProvider": bool_or(raw, "stepUpViaProvider", false),
+    })
+}
+
+fn directory(raw: &Value) -> Value {
+    let filter = str_or(raw, "userFilter", "");
+    json!({
+        "enabled": bool_or(raw, "enabled", false),
+        "urls": arr_or(raw, "urls", json!([])),
+        "startTls": bool_or(raw, "startTls", true),
+        "allowInsecure": bool_or(raw, "allowInsecure", false),
+        "caPem": str_or(raw, "caPem", ""),
+        "baseDn": str_or(raw, "baseDn", ""),
+        "bindDn": str_or(raw, "bindDn", ""),
+        "userFilter": if filter.trim().is_empty() { crate::directory::DEFAULT_USER_FILTER.to_string() } else { filter },
+        "domain": str_or(raw, "domain", ""),
+        "upnSuffix": str_or(raw, "upnSuffix", ""),
+        "groupDn": str_or(raw, "groupDn", ""),
+        "nestedGroups": bool_or(raw, "nestedGroups", false),
+        "timeoutSeconds": i64_in(raw, "timeoutSeconds", 10, 2, 60),
+        "mode": enum_or(raw, "mode", &["listed", "all"], "listed"),
+        "users": arr_or(raw, "users", json!([])),
     })
 }
 

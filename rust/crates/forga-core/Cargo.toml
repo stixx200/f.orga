@@ -19,7 +19,10 @@ cookie = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 http = { workspace = true }
+ldap3 = { workspace = true }
 lettre = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
 openidconnect = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
@@ -37,3 +40,10 @@ tower-http = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 zip = { workspace = true }
+
+[dev-dependencies]
+futuresx = { package = "futures", version = "0.3" }
+ldap3_proto = "0.9"
+rcgen = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-util = { version = "0.7", features = ["codec"] }

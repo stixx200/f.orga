@@ -23,6 +23,7 @@ pub fn encrypted_fields(section: &str) -> &'static [&'static str] {
     match section {
         "smtp" => &["password"],
         "oidc" => &["clientSecret"],
+        "directory" => &["bindPassword"],
         _ => &[],
     }
 }
@@ -71,7 +72,7 @@ pub async fn encrypt_plain_secrets_on_bootstrap(pool: &PgPool, secret_key: Optio
     let Some(key) = server_key(secret_key) else {
         return Ok(());
     };
-    for (section, fields) in [("smtp", encrypted_fields("smtp")), ("oidc", encrypted_fields("oidc"))] {
+    for (section, fields) in [("smtp", encrypted_fields("smtp")), ("oidc", encrypted_fields("oidc")), ("directory", encrypted_fields("directory"))] {
         let stored: Option<Value> = sqlx::query_scalar("select value from core.setting where section = $1")
             .bind(section)
             .fetch_optional(pool)

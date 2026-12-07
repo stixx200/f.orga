@@ -255,6 +255,19 @@ jobs:
           mapfile -t files < <(grep -v '^[[:space:]]*#' ../../tools/rust-parity-tests.txt | grep -v '^[[:space:]]*$')
           pnpm exec vitest run --config vitest.integration.mts "${files[@]}"
 
+      # Functions only the Rust server has (sign-in with Active Directory against a fake domain controller).
+      - name: Integration tests of the functions only Rust has
+        working-directory: apps/server
+        env:
+          FORGA_TEST_BACKEND: rust
+          FORGA_RUST_BIN: ${{ github.workspace }}/rust/target/release/forga-server
+          FORGA_FAKE_DIRECTORY_BIN: ${{ github.workspace }}/rust/target/release/examples/fake_directory
+        run: |
+          set -euo pipefail
+          (cd ../../rust && cargo build --release --locked -p forga-core --example fake_directory)
+          mapfile -t files < <(grep -v '^[[:space:]]*#' ../../tools/rust-only-tests.txt | grep -v '^[[:space:]]*$')
+          pnpm exec vitest run --config vitest.integration.mts "${files[@]}"
+
       # The e2e servers need the builds of all frontends and the Nest server (it creates the schema once, then the Rust
       # server takes over, see tools/e2e-serve.mts).
       - name: Build frontends and Nest server

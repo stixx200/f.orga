@@ -178,7 +178,7 @@ pub fn provider_elevation(claims: &Value, now: DateTime<Utc>) -> Option<DateTime
 
 /// Accounts that are only linked manually: administration of f.orga (`core.*`) and brigade-wide management of a
 /// module (`….manage`) (Nest `isPrivileged`).
-fn is_privileged(grants: &HashMap<String, Value>) -> bool {
+pub(crate) fn is_privileged(grants: &HashMap<String, Value>) -> bool {
     grants
         .iter()
         .any(|(id, grant)| id.starts_with("core.") || (id.ends_with(".manage") && grant == "brigade"))

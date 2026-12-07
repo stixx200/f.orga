@@ -366,11 +366,18 @@ impl AuthState {
         input: LoginRequest,
         origin: SessionOrigin<'_>,
     ) -> ApiResult<(String, OkResponse)> {
-        let lock_key = format!(
-            "{}|{}",
-            input.username.to_lowercase(),
-            origin.ip.unwrap_or("")
-        );
+        // The directory (Active Directory) is off by default; everything below is then the local sign-in.
+        let directory = self.directory_settings().await?;
+        let typed = directory
+            .usable()
+            .then(|| crate::directory::parse_login_name(&input.username))
+            .flatten();
+        // One counter for all spellings of the same logon name (`name`, `DOMAIN\name`, `name@domain`).
+        let lock_name = typed
+            .as_ref()
+            .map(|t| t.sam.to_lowercase())
+            .unwrap_or_else(|| input.username.to_lowercase());
+        let lock_key = format!("{}|{}", lock_name, origin.ip.unwrap_or(""));
         if self.config.login_lock && rate_limits::blocked(&self.db, "login", &lock_key).await? {
             return Err(ForgaError::new(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -385,34 +392,54 @@ impl AuthState {
         .bind(&input.username)
         .fetch_optional(&self.db.pool)
         .await?;
+        let mut found: Option<(Uuid, Option<String>)> = row
+            .as_ref()
+            .map(|r| (r.get::<Uuid, _>("id"), r.get::<Option<String>, _>("password_hash")));
+        if found.is_none() {
+            if let Some(login) = &typed {
+                found = self.find_account_for_directory_name(login).await?;
+            }
+        }
 
         let dummy = hash_password(&generate_secret()).unwrap_or_default();
-        let (user_id, hash) = match &row {
-            Some(r) => (
-                Some(r.get::<Uuid, _>("id")),
-                r.get::<Option<String>, _>("password_hash")
-                    .unwrap_or_else(|| dummy.clone()),
-            ),
+        let (user_id, hash) = match &found {
+            Some((id, hash)) => (Some(*id), hash.clone().unwrap_or_else(|| dummy.clone())),
             None => (None, dummy),
         };
-        let valid = verify_password(&input.password, &hash);
-        let has_hash = row
-            .as_ref()
-            .and_then(|r| r.get::<Option<String>, _>("password_hash"))
-            .is_some();
+        let has_hash = found.as_ref().is_some_and(|(_, h)| h.is_some());
+        // The directory verifies the password of its accounts, the local hash is not consulted for them.
+        let mut via_directory = false;
+        let mut directory_reason: Option<&'static str> = None;
+        let (valid, has_hash) = match user_id {
+            Some(id) => match self
+                .check_directory_password(&directory, id, &input.username, &input.password)
+                .await?
+            {
+                crate::auth_directory::DirectoryCheck::NotBound => {
+                    (verify_password(&input.password, &hash), has_hash)
+                }
+                crate::auth_directory::DirectoryCheck::Accepted => {
+                    via_directory = true;
+                    (true, true)
+                }
+                crate::auth_directory::DirectoryCheck::Refused(reason) => {
+                    via_directory = true;
+                    directory_reason = Some(reason);
+                    (false, true)
+                }
+            },
+            None => (verify_password(&input.password, &hash), has_hash),
+        };
         if user_id.is_none() || !valid || !has_hash {
             if self.config.login_lock {
                 let _ = rate_limits::hit(&self.db, "login", &lock_key, &LOGIN_RULE).await?;
             }
             // Nest `AuthService.login`: audit failed attempts with the attempted username.
-            let _ = self
-                .audit(
-                    "auth.login-failed",
-                    json!({ "username": input.username }),
-                    None,
-                    None,
-                )
-                .await;
+            let details = match directory_reason {
+                Some(reason) => json!({ "username": input.username, "via": "directory", "reason": reason }),
+                None => json!({ "username": input.username }),
+            };
+            let _ = self.audit("auth.login-failed", details, None, None).await;
             return Err(ForgaError::new(
                 StatusCode::UNAUTHORIZED,
                 "auth.invalidCredentials",
@@ -427,11 +454,14 @@ impl AuthState {
             && self.security_allow_remember().await?
             && !is_privileged_account(self.load_permissions(user_id).await?.keys());
         let token = self.open_session(user_id, remember, None, origin).await?;
-        let details = if remember {
+        let mut details = if remember {
             json!({ "remember": true })
         } else {
             json!({})
         };
+        if via_directory {
+            details["via"] = json!("directory");
+        }
         self.audit("auth.login", details, Some(user_id), None).await?;
         Ok((
             token,

@@ -1879,9 +1879,11 @@ async fn update_profile(
             return Err(ForgaError::new(StatusCode::FORBIDDEN, "auth.impersonationNotAllowed"));
         }
         let current_password = body.get("currentPassword").and_then(Value::as_str).unwrap_or("");
-        if current_password.is_empty()
-            || password_hash.as_ref().map_or(true, |h| !verify_password(current_password, h))
-        {
+        let proven = match auth.directory_password_matches(actor.id, &actor.username, current_password).await? {
+            Some(matches) => matches,
+            None => password_hash.as_ref().is_some_and(|h| verify_password(current_password, h)),
+        };
+        if current_password.is_empty() || !proven {
             return Err(ForgaError::new(StatusCode::UNAUTHORIZED, "auth.passwordRequired"));
         }
         if let Some(Some(ref new_email)) = email_change {
@@ -2008,6 +2010,10 @@ async fn change_password(
     }
     let current = body.get("current").and_then(Value::as_str).unwrap_or("");
     let new = body.get("new").and_then(Value::as_str).unwrap_or("");
+    // The password of a directory account is changed in the directory, not here.
+    if auth.directory_binds(&auth.directory_settings().await?, actor.id).await? {
+        return Err(ForgaError::new(StatusCode::FORBIDDEN, "auth.directoryManagedPassword"));
+    }
     if new.chars().count() < 10 || new.chars().count() > 200 {
         return Err(crate::validate::invalid("new", "Invalid password length"));
     }
