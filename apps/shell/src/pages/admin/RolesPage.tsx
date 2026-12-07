@@ -128,7 +128,7 @@ function RoleEditor({ role, permissions, modules, onDone }: { role: Role | null;
                                 {p.stepUp && <span title={t('roles.stepUpHint')}><StatusBadge tone="highlight">{t('roles.stepUp')}</StatusBadge></span>}
                                 {p.explicit && <span title={t('roles.explicitHint')}><StatusBadge tone="neutral">{t('roles.explicit')}</StatusBadge></span>}
                               </Group>
-                              <Text size="xs" c="dimmed"><code>{p.id}</code> · {t(p.scope === 'brigade' ? 'roles.scopeBrigade' : 'roles.scopeDepartment')}</Text>
+                              <Text size="xs" c="dimmed" title={p.id}>{t(p.scope === 'brigade' ? 'roles.scopeBrigade' : 'roles.scopeDepartment')}</Text>
                             </Table.Td>
                             <Table.Td align="right">{areaControl(p.id, wholeModule && !p.explicit)}</Table.Td>
                           </Table.Tr>
@@ -138,6 +138,7 @@ function RoleEditor({ role, permissions, modules, onDone }: { role: Role | null;
                 </div>
               );
             })}
+          <Text size="xs" c="dimmed" ta="right">{t('roles.saveHint')}</Text>
           <Group justify="flex-end">
             {role?.templateKey && (
               <Button variant="subtle" loading={applyTemplate.isPending} onClick={() => applyTemplate.mutate(undefined)}>{t('roles.applyTemplate')}</Button>

@@ -157,7 +157,8 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
             {t('users.assignRole')}
           </Button>
 
-          <Group justify="flex-end" mt="md">
+          <Text size="xs" c="dimmed" ta="right" mt="md">{t('users.saveHint')}</Text>
+          <Group justify="flex-end" mt={4}>
             {user && !isSelf && user.active && !user.technical && can(session, 'core.users.impersonate') && !session?.impersonator && (
               <Button variant="subtle" onClick={() => setImpersonating(true)}>{t('users.impersonate')}</Button>
             )}

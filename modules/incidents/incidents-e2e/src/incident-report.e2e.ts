@@ -118,7 +118,7 @@ test('group leader writes a report, commander reviews and releases it', async ({
   await kdt.getByRole('dialog').getByRole('button', { name: 'Jetzt freigeben' }).click();
   await expect(kdt.getByText('Bericht freigegeben.')).toBeVisible();
 
-  await kdt.getByText('Freigegeben zur Entschädigung', { exact: true }).click();
+  await kdt.getByText(/^Freigegeben zur Entschädigung/).first().click();
   await row(kdt, dispatchNumber).click();
   await kdt.getByRole('button', { name: 'Freigeben zur Abrechnung' }).click();
   await kdt.getByRole('dialog').getByRole('button', { name: 'Jetzt freigeben' }).click();

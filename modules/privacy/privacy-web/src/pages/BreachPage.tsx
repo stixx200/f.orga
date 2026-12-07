@@ -97,7 +97,32 @@ function BreachView({ breach }: { breach: PrivacyBreach }) {
         <LockdownPanel breachId={breach.id} />
       </SimpleGrid>
       <Panel title={t('breaches.history')}>
-        <HistoryTimeline entity="privacy.breach" id={breach.id} />
+        <HistoryTimeline
+          entity="privacy.breach"
+          id={breach.id}
+          fieldLabels={{
+            title: t('breaches.fields.title'),
+            discoveredAt: t('breaches.fields.discoveredAt'),
+            occurredFrom: t('breaches.fields.occurredFrom'),
+            occurredUntil: t('breaches.fields.occurredUntil'),
+            description: t('breaches.fields.description'),
+            activityKeys: t('breaches.fields.activities'),
+            dataCategories: t('breaches.fields.dataCategories'),
+            health: t('breaches.fields.health'),
+            affectedCount: t('breaches.fields.affectedCount'),
+            consequences: t('breaches.fields.consequences'),
+            measures: t('breaches.fields.measures'),
+            risk: t('breaches.fields.risk'),
+            authorityNotifiedOn: t('breaches.authorityNotifiedOn'),
+            authorityReference: t('breaches.authorityReference'),
+            authorityNotRequired: t('breaches.authorityNotRequired'),
+            authorityNote: t('breaches.authorityNote'),
+            subjectsNotifiedOn: t('breaches.subjectsNotifiedOn'),
+            subjectsNotifiedVia: t('breaches.subjectsNotifiedVia'),
+            subjectsNote: t('breaches.subjectsNote'),
+            closedOn: t('breaches.closedOn'),
+          }}
+        />
       </Panel>
       {closing && <CloseDialog breach={breach} onClose={() => setClosing(false)} />}
     </Stack>
