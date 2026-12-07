@@ -7,6 +7,7 @@ import { api, can, send, upload as uploadFile, useLocalized, useSession, useTran
 import { Notice, notifySuccess, PageHeader, Panel, useAction } from '@forga/web-ui';
 import type { LoadedModule } from '../../modules';
 import { RetentionSettings } from './RetentionSettings';
+import { DirectorySettings } from './DirectorySettings';
 import { SecuritySettings } from './SecuritySettings';
 
 const key = (section: string) => ['core', 'settings', section] as const;
@@ -45,7 +46,7 @@ function SectionFormLoaded<T extends object>({ section, initial, children }: { s
 }
 
 const BRIGADE_DEFAULTS: BrigadeSettings = { name: '', street: '', postalCode: '', city: '', phone: '', fax: '', website: '', email: '', municipality: '', population: null, publicUrl: '' };
-const TABS = ['brigade', 'smtp', 'reminders', 'security', 'retention', 'oidc', 'export'];
+const TABS = ['brigade', 'smtp', 'reminders', 'security', 'retention', 'oidc', 'directory', 'export'];
 
 /** Warnings and the connection test of the OIDC settings. */
 function OidcChecks({ matchBy }: { matchBy: OidcSettings['matchBy'] }) {
@@ -93,6 +94,7 @@ export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
           <Tabs.Tab value="security">{t('settings.tabs.security')}</Tabs.Tab>
           <Tabs.Tab value="retention">{t('settings.tabs.retention')}</Tabs.Tab>
           <Tabs.Tab value="oidc">{t('settings.tabs.oidc')}</Tabs.Tab>
+          <Tabs.Tab value="directory">{t('settings.tabs.directory')}</Tabs.Tab>
           {can(session, 'core.data.export') && <Tabs.Tab value="export">{t('settings.tabs.export')}</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="security">
@@ -188,6 +190,9 @@ export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
               )}
             </SectionForm>
           </Panel>
+        </Tabs.Panel>
+        <Tabs.Panel value="directory">
+          <DirectorySettings />
         </Tabs.Panel>
         <Tabs.Panel value="export">
           <Panel title={t('settings.export.title')} maw={880}>
