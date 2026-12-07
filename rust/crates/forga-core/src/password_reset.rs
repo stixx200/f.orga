@@ -307,10 +307,8 @@ pub async fn request_reset(db: &Db, config: &Config, login: &str, address: &str)
             "auth.resetRateLimited",
         ));
     }
-    let base = match base_url(&db.pool, config).await {
-        Ok(b) => b,
-        Err(_) => return Ok(()),
-    };
+    // Without a configured public address no link is sent, whatever the Origin header says (503).
+    let base = base_url(&db.pool, config).await?;
     let pool = &db.pool;
     let by_name: Option<(Uuid, String, Option<String>, String)> = sqlx::query_as(
         r#"select id, display_name, email, language from core."user"

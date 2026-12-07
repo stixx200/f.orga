@@ -258,6 +258,62 @@ pub async fn report_pdf(
         blocks.push(statistics_block(statistics.as_ref(), &t));
     }
 
+    // Vehicles, involved parties and other agencies like the report PDF of Nest.
+    let ex = crate::incident_export::pdf_labels(language);
+    let vehicles = dto.get("vehicles").and_then(Value::as_array).cloned().unwrap_or_default();
+    if !vehicles.is_empty() {
+        let mut rows = Vec::new();
+        for v in &vehicles {
+            let designation = match v.get("vehicleId").and_then(Value::as_str) {
+                Some(vid) => sqlx::query_scalar::<_, String>("select designation from masterdata.vehicle where id::text = $1")
+                    .bind(vid)
+                    .fetch_optional(&auth.db.pool)
+                    .await?
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
+            rows.push(vec![
+                designation,
+                fmt_dt(v.get("departedAt").and_then(Value::as_str), language, ""),
+                fmt_dt(v.get("returnedAt").and_then(Value::as_str), language, ""),
+                v.get("kilometres").and_then(Value::as_i64).map(|k| k.to_string()).unwrap_or_default(),
+            ]);
+        }
+        blocks.push(Block::Heading(ex.vehicles.to_string()));
+        blocks.push(Block::Table {
+            headers: vec![ex.vehicle.to_string(), t.departed_at.to_string(), t.returned_at.to_string(), ex.kilometres.to_string()],
+            rows,
+        });
+    }
+    let parties = dto.get("involvedParties").and_then(Value::as_array).cloned().unwrap_or_default();
+    if !parties.is_empty() {
+        let text = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        blocks.push(Block::Heading(ex.parties.to_string()));
+        blocks.push(Block::Table {
+            headers: vec![ex.role.to_string(), t.name.to_string(), ex.address.to_string()],
+            rows: parties
+                .iter()
+                .map(|p| {
+                    let city = [text(p, "postalCode"), text(p, "city")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
+                    let address = [text(p, "street"), city].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
+                    vec![(ex.role_label)(&text(p, "role")), text(p, "name"), address]
+                })
+                .collect(),
+        });
+    }
+    let agencies = dto.get("otherAgencies").and_then(Value::as_array).cloned().unwrap_or_default();
+    if !agencies.is_empty() {
+        let number = |a: &Value, k: &str| a.get(k).and_then(Value::as_i64).map(|n| n.to_string()).unwrap_or_default();
+        blocks.push(Block::Heading(ex.agencies.to_string()));
+        blocks.push(Block::Table {
+            headers: vec![ex.organization.to_string(), ex.forces.to_string(), ex.vehicles.to_string(), String::new()],
+            rows: agencies
+                .iter()
+                .map(|a| vec![a.get("organization").and_then(Value::as_str).unwrap_or("").to_string(), number(a, "forces"), number(a, "vehicles"), a.get("notes").and_then(Value::as_str).unwrap_or("").to_string()])
+                .collect(),
+        });
+    }
+
     let dispatch = incident.get::<String, _>("dispatch_number");
     let title = format!("{} · {dispatch}", (t.title)(&report.number));
     let today = Utc::now().with_timezone(&Berlin).format("%d.%m.%Y").to_string();

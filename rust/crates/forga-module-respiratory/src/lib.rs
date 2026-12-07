@@ -67,7 +67,7 @@ pub fn register_history() {
         let row = sqlx::query(
             r#"select e.kind, e.person_id::text as person_id
                from respiratory_protection.evidence e
-               join masterdata.person p on p.id = e.person_id
+               join masterdata.person p on p.id::text = e.person_id
                where e.id = $1"#,
         )
         .bind(uuid)

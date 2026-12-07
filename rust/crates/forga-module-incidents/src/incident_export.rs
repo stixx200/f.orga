@@ -190,6 +190,37 @@ fn extra(language: &str) -> Extra {
     }
 }
 
+/// Labels of the sections of the single report PDF that the export shares.
+pub(crate) struct PdfLabels {
+    pub vehicles: &'static str,
+    pub vehicle: &'static str,
+    pub kilometres: &'static str,
+    pub parties: &'static str,
+    pub role: &'static str,
+    pub address: &'static str,
+    pub agencies: &'static str,
+    pub organization: &'static str,
+    pub forces: &'static str,
+    pub role_label: fn(&str) -> String,
+}
+
+pub(crate) fn pdf_labels(language: &str) -> PdfLabels {
+    let x = extra(language);
+    let en = language == "en";
+    PdfLabels {
+        vehicles: x.vehicles,
+        vehicle: x.vehicle,
+        kilometres: x.kilometres,
+        parties: x.parties,
+        role: x.role,
+        address: x.address,
+        agencies: x.agencies,
+        organization: x.organization,
+        forces: x.forces,
+        role_label: if en { |r| role_label(&extra("en"), r).to_string() } else { |r| role_label(&extra("de"), r).to_string() },
+    }
+}
+
 fn role_label<'a>(x: &'a Extra, role: &'a str) -> &'a str {
     x.roles.iter().find(|(k, _)| *k == role).map(|(_, v)| *v).unwrap_or(role)
 }

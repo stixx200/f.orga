@@ -84,4 +84,14 @@ describe('deactivated modules', () => {
   });
 });
 
+describe('API tokens and the own consent', () => {
+  it('cannot change the own consent', async () => {
+    const created = await post('/core/tokens', { name: 'Datenschutz', scopes: ['privacy.consents'], recipient: 'Test', purpose: 'Test', expiresOn: new Date(Date.now() + 86_400_000 * 30).toISOString().slice(0, 10) });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const response = await test.http.put('/api/privacy/me/consents/birthday-posting').set({ Authorization: `Bearer ${created.body.token}` }).send({ given: true });
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('privacy.ownConsentOnly');
+  });
+});
+
 void ADMIN;
