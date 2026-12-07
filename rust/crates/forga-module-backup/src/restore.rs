@@ -829,7 +829,9 @@ mod tests {
         let file = dir.path().join("forga-maintenance");
         std::env::set_var("FORGA_MAINTENANCE_FILE", &file);
         clear_state();
-        save(sample_state("running", "done"));
+        let mut state = sample_state("running", "done");
+        state.token_hash = hash_token("x");
+        save(state);
         assert!(maintenance_active());
 
         let app = Router::new()
@@ -858,19 +860,18 @@ mod tests {
         assert_eq!(json["code"], "maintenance");
         assert_eq!(json["retryAfter"], 15);
 
-        let allowed = app
-            .oneshot(
-                Request::builder()
-                    .method("GET")
-                    .uri("/api/backup/restore/status?token=x")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+        // The status is answered by the middleware itself (the routes behind it need the database, which is renamed
+        // during the swap): the handler "status-ok" is never reached.
+        let status = |token: &'static str| Request::builder().method("GET").uri(format!("/api/backup/restore/status?token={token}")).body(Body::empty()).unwrap();
+        let allowed = app.clone().oneshot(status("x")).await.unwrap();
         assert_eq!(allowed.status(), StatusCode::OK);
         let body = to_bytes(allowed.into_body(), usize::MAX).await.unwrap();
-        assert_eq!(&body[..], b"status-ok");
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["phase"], "running");
+        let unknown = app.oneshot(status("other")).await.unwrap();
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        let body = to_bytes(unknown.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["code"], "backup.restoreNotFound");
 
         clear_state();
         let _ = std::fs::remove_file(&file);
