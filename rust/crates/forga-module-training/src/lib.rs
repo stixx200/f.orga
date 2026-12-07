@@ -334,7 +334,7 @@ async fn sessions(
                       excuse_reason, note
                from training.attendance
                where session_id = any($1)
-               order by person_id"#,
+               order by id"#,
         )
         .bind(&ids)
         .fetch_all(&auth.db.pool)

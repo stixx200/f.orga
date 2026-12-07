@@ -563,7 +563,7 @@ async fn load_attendance(conn: &mut PgConnection, session_id: Uuid) -> ApiResult
     let rows = sqlx::query(
         r#"select id, person_id, status, "from", "to", role, breathing_apparatus, kilojoules, passed, injured,
                   checked_in_at, checked_in_via, confirmed, excuse_reason, note
-           from training.attendance where session_id = $1 order by person_id"#,
+           from training.attendance where session_id = $1 order by id"#,
     )
     .bind(session_id)
     .fetch_all(conn)

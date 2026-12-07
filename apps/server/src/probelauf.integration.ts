@@ -174,3 +174,37 @@ describe('training sessions', () => {
     expect(listed).toEqual(expected);
   });
 });
+
+type Explained = { condition: { type: string; keys?: string[] }; met: boolean; metOn: string | null; children?: Explained[] };
+const leavesOf = (e: Explained): Explained[] => (e.children ? e.children.flatMap(leavesOf) : [e]);
+
+describe('promotions: facts of the career', () => {
+  it('counts every qualification entry, also expired ones, from its earliest date', async () => {
+    await put('/core/settings/promotions.general', { rules: VWV_2022_RULES, previewMonths: 3, certificatePlace: 'Musterstadt', certificateSigner: 'Der Kommandant' }).expect(200);
+    const id = await person('Lisa', [{ departmentId: ids.musterstadt, from: '2015-01-01', primary: true }]);
+    await post(`/masterdata/persons/${id}/ranks`, { rank: 'fm', since: '2020-01-01', notes: '' }).expect(201);
+    // The later entry comes first; the earlier one expired: the earliest date counts, expired or not.
+    await post(`/masterdata/persons/${id}/qualifications`, { qualification: 'truppmann-2', acquiredOn: '2023-05-01' }).expect(201);
+    await post(`/masterdata/persons/${id}/qualifications`, { qualification: 'truppmann-2', acquiredOn: '2021-01-01', validUntil: '2022-01-01' }).expect(201);
+    const candidate = ((await get('/promotions/candidates?on=2026-10-24').expect(200)).body as { personId: string; explanation: Explained; missing: Explained[] }[]).find((c) => c.personId === id)!;
+    const leaf = leavesOf(candidate.explanation).find((l) => l.condition.type === 'qualification' && l.condition.keys?.includes('truppmann-2'));
+    expect(leaf).toMatchObject({ met: true, metOn: '2021-01-01' });
+    for (const missing of candidate.missing) expect(missing.met).toBe(false);
+  });
+});
+
+describe('training attendance', () => {
+  it('lists the attendance of a session in the order of the entries (id), not by person', async () => {
+    const em = test.app.get(EntityManager).fork();
+    const start = new Date(Date.UTC(2025, 0, 7, 8, 0, 0)).toISOString();
+    const session = (await post('/training/sessions', { type: 'exercise', title: 'Reihenfolge', startsAt: start, endsAt: new Date(Date.parse(start) + 7_200_000).toISOString(), departmentIds: [ids.musterstadt] }).expect(201)).body as { id: string };
+    const people = [await paulPerson('Zeta'), await paulPerson('Alpha'), await paulPerson('Mitte')];
+    await put(`/training/sessions/${session.id}/attendance`, people.map((personId) => ({ personId, status: 'present' }))).expect(200);
+    const expected = ((await em.getConnection().execute(`select "person_id" from "training"."attendance" where "session_id" = '${session.id}' order by "id" asc`)) as { person_id: string }[]).map((r) => r.person_id);
+    expect(expected).toHaveLength(3);
+    const detail = (await get(`/training/sessions/${session.id}`).expect(200)).body as { attendance: { personId: string }[] };
+    expect(detail.attendance.map((a) => a.personId)).toEqual(expected);
+    const listed = ((await get(`/training/sessions?from=2025-01-07&to=2025-01-08`).expect(200)).body as { id: string; attendance: { personId: string }[] }[]).find((x) => x.id === session.id)!;
+    expect(listed.attendance.map((a) => a.personId)).toEqual(expected);
+  });
+});

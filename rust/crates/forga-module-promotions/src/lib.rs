@@ -77,19 +77,62 @@ pub(crate) fn berlin_today() -> String {
         .to_string()
 }
 
+/// Nest parses the section with `PromotionSettings` (zod): only the known fields of a condition stay, `active`
+/// defaults to true. The rules are normalised the same way so the explanations have the same shape.
+fn normalize_condition(condition: &Value) -> Value {
+    let kind = condition.get("type").and_then(Value::as_str).unwrap_or("");
+    let keep: &[&str] = match kind {
+        "and" | "or" => &["type", "children"],
+        "rank" => &["type", "ranks"],
+        "years-in-rank" | "years-since-joining" | "min-interval" => &["type", "years"],
+        "qualification" => &["type", "keys"],
+        "probation-ended" => &["type"],
+        "musician" => &["type", "value"],
+        "population" => &["type", "min", "max", "scope"],
+        "office" => &["type", "keys", "current", "years"],
+        _ => return condition.clone(),
+    };
+    let mut out = serde_json::Map::new();
+    for key in keep {
+        match (*key, condition.get(*key)) {
+            ("children", Some(Value::Array(children))) => {
+                out.insert("children".into(), Value::Array(children.iter().map(normalize_condition).collect()));
+            }
+            (_, Some(value)) => {
+                out.insert((*key).into(), value.clone());
+            }
+            _ => {}
+        }
+    }
+    Value::Object(out)
+}
+
+fn normalize_rules(settings: &mut Value) {
+    let Some(rules) = settings.get_mut("rules").and_then(Value::as_array_mut) else { return };
+    for rule in rules {
+        let Some(object) = rule.as_object_mut() else { continue };
+        if let Some(condition) = object.get("condition").map(normalize_condition) {
+            object.insert("condition".into(), condition);
+        }
+        object.entry("active").or_insert(json!(true));
+    }
+}
+
 pub(crate) async fn load_settings(auth: &AuthState) -> ApiResult<Value> {
     let value: Option<Value> = sqlx::query_scalar(
         r#"select value from core.setting where section = 'promotions.general'"#,
     )
     .fetch_optional(&auth.db.pool)
     .await?;
-    Ok(value.unwrap_or_else(|| {
+    let mut settings = value.unwrap_or_else(|| {
         json!({
             "rules": [],
             "previewMonths": 3,
             "eligibleStatuses": ["active", "probation"],
         })
-    }))
+    });
+    normalize_rules(&mut settings);
+    Ok(settings)
 }
 
 async fn rank_order(auth: &AuthState) -> ApiResult<Vec<String>> {
@@ -331,17 +374,20 @@ pub(crate) async fn candidates_inner(auth: &AuthState, on: &str) -> ApiResult<Ve
         for r in sqlx::query(
             r#"select person_id, qualification, acquired_on::text as acquired_on
                from masterdata.person_qualification
-               where person_id = any($1) and (valid_until is null or valid_until >= $2::date)"#,
+               where person_id = any($1)"#,
         )
         .bind(&ids)
-        .bind(on)
         .fetch_all(&auth.db.pool)
         .await?
         {
             let pid: Uuid = r.get("person_id");
             let q: String = r.get("qualification");
             let acquired: String = r.get("acquired_on");
-            quals.entry(pid).or_default().insert(q, acquired);
+            // Nest `careerFacts`: all entries count (also expired ones); the earliest date per key.
+            let known = quals.entry(pid).or_default().entry(q).or_insert_with(|| acquired.clone());
+            if acquired < *known {
+                *known = acquired;
+            }
         }
         for r in sqlx::query(
             r#"select person_id, office, "from"::text as "from", "to"::text as "to"
