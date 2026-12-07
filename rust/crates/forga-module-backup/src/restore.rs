@@ -141,6 +141,19 @@ pub async fn maintenance_middleware(req: Request, next: Next) -> Response {
     if !path.starts_with("/api/") {
         return next.run(req).await;
     }
+    if maintenance_active() && restore_status_allowed(&method, &path) {
+        // Answered here, without the inner layers: they read the database, which is renamed during the swap
+        // (`database "x" does not exist`), and the status must keep working then.
+        let token = req
+            .uri()
+            .query()
+            .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("token=")))
+            .unwrap_or("");
+        return match progress(token) {
+            Some(value) => Json(value).into_response(),
+            None => (StatusCode::NOT_FOUND, Json(json!({ "code": "backup.restoreNotFound" }))).into_response(),
+        };
+    }
     if maintenance_active() && !restore_status_allowed(&method, &path) {
         return (
             StatusCode::SERVICE_UNAVAILABLE,

@@ -342,6 +342,7 @@ pub async fn wait_tool(mut child: Child, code: &str) -> Result<Vec<u8>, BackupEr
         } else {
             detail.to_string()
         };
+        tracing::warn!(code, detail = %detail, "PostgreSQL tool failed");
         Err(BackupError::new(code, Some(detail)))
     }
 }
