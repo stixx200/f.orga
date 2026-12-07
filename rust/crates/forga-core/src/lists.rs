@@ -925,6 +925,14 @@ async fn build(
             obj.insert(k.clone(), json!(v));
         }
     }
+    // Nest: the parameter schema (zod) rejects dates that are no calendar day.
+    for p in &meta.parameters {
+        if p.param_type == "date" {
+            if let Some(v) = params.get(&p.key).and_then(Value::as_str) {
+                crate::validate::check_date(&p.key, v)?;
+            }
+        }
+    }
     // Nest: the parameter schema (zod) rejects a missing required parameter.
     let missing: Vec<Value> = meta
         .parameters

@@ -152,7 +152,7 @@ fn validate_write(section: &str, raw: &Value, issues: &mut Vec<Value>) {
             expect_i64(raw, "weekday", 1, 7, issues);
             expect_i64(raw, "hour", 0, 23, issues);
         }
-        "retention" => expect_object(raw, "retention", issues),
+        "retention" => validate_retention(raw, issues),
         "oidc" => validate_oidc(raw, issues),
         "security" => validate_security(raw, issues),
         "masterdata.membership" => validate_membership(raw, issues),
@@ -2774,5 +2774,37 @@ mod tests {
         let paths: Vec<_> = err.iter().filter_map(|i| i["path"].as_str()).collect();
         assert!(paths.iter().any(|p| *p == "offenses.0.legalBasis"));
         assert!(paths.iter().any(|p| p.starts_with("vehicleRates.0.")));
+    }
+}
+
+/// Nest `RetentionRule`: years 1–100 or null, a known action, `offer-archive` needs `afterDecision`.
+fn validate_retention(raw: &Value, issues: &mut Vec<Value>) {
+    expect_object(raw, "retention", issues);
+    let Some(rules) = raw.get("retention").and_then(Value::as_object) else { return };
+    for (key, rule) in rules {
+        let path = format!("retention.{key}");
+        let Some(rule) = rule.as_object() else {
+            issues.push(issue(&path, "invalid_type", "Invalid input: expected object"));
+            continue;
+        };
+        if let Some(years) = rule.get("years").filter(|v| !v.is_null()) {
+            match years.as_i64() {
+                Some(y) if (1..=100).contains(&y) => {}
+                _ => issues.push(issue(&format!("{path}.years"), "invalid_value", "Expected a whole number between 1 and 100")),
+            }
+        }
+        let action = rule.get("action").and_then(Value::as_str).unwrap_or("none");
+        if !["offer-archive", "anonymize", "delete", "none"].contains(&action) {
+            issues.push(issue(&format!("{path}.action"), "invalid_value", "Invalid option"));
+        }
+        let after = rule.get("afterDecision").filter(|v| !v.is_null());
+        if let Some(after) = after {
+            if !after.as_str().is_some_and(|a| ["anonymize", "delete"].contains(&a)) {
+                issues.push(issue(&format!("{path}.afterDecision"), "invalid_value", "Invalid option"));
+            }
+        }
+        if action == "offer-archive" && after.is_none() {
+            issues.push(issue(&format!("{path}.afterDecision"), "custom", "After the decision required"));
+        }
     }
 }
