@@ -1,0 +1,90 @@
+//! The directory (Active Directory) in the sign-in of f.orga: which accounts it verifies and how the typed
+//! name finds the f.orga account. The LDAP part is in `directory`.
+
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::auth::AuthState;
+use crate::directory::{self, DirectoryError, DirectorySettings, LoginName};
+use crate::error::ApiResult;
+use crate::oidc::is_privileged;
+
+/// An f.orga account the directory verifies, with the outcome of the check.
+pub enum DirectoryCheck {
+    /// The directory does not verify this account: the local password counts.
+    NotBound,
+    /// The directory verified the typed password.
+    Accepted,
+    /// The directory refused; the key is for the audit log.
+    Refused(&'static str),
+}
+
+impl AuthState {
+    /// Settings of the directory (the service account password decrypted).
+    pub async fn directory_settings(&self) -> ApiResult<DirectorySettings> {
+        Ok(DirectorySettings::load(&self.db.pool, self.config.secret_key.as_deref()).await?)
+    }
+
+    /// Whether the directory verifies the account: listed (or all, in the mode `all`) and without administrative
+    /// rights (those stay local).
+    pub async fn directory_binds(&self, settings: &DirectorySettings, user_id: Uuid) -> ApiResult<bool> {
+        if !settings.usable() {
+            return Ok(false);
+        }
+        if settings.binds_account(user_id, false) {
+            let privileged = is_privileged(&crate::auth::load_held_permissions(&self.db.pool, user_id).await?);
+            return Ok(settings.binds_account(user_id, privileged));
+        }
+        Ok(false)
+    }
+
+    /// The f.orga account for a typed name that is not a user name as it is (`DOMAIN\name`, `name@domain`, other
+    /// spelling of the logon name): by user name, and for `name@domain` also by e-mail address. Exactly one
+    /// active, non-technical account must match.
+    pub async fn find_account_for_directory_name(&self, login: &LoginName) -> ApiResult<Option<(Uuid, Option<String>)>> {
+        let upn = login.upn.clone().unwrap_or_else(|| login.sam.clone());
+        let rows = sqlx::query(
+            r#"select id, password_hash from core."user"
+               where active = true and technical = false
+                 and (lower(username) = lower($1) or lower(username) = lower($2)
+                      or ($3 and lower(email) = lower($2)))"#,
+        )
+        .bind(&login.sam)
+        .bind(&upn)
+        .bind(login.upn.is_some())
+        .fetch_all(&self.db.pool)
+        .await?;
+        if rows.len() != 1 {
+            return Ok(None);
+        }
+        Ok(Some((rows[0].get::<Uuid, _>("id"), rows[0].get::<Option<String>, _>("password_hash"))))
+    }
+
+    /// Verifies the password of an account the directory is responsible for.
+    pub async fn check_directory_password(&self, settings: &DirectorySettings, user_id: Uuid, typed_name: &str, password: &str) -> ApiResult<DirectoryCheck> {
+        if !self.directory_binds(settings, user_id).await? {
+            return Ok(DirectoryCheck::NotBound);
+        }
+        let Some(login) = directory::parse_login_name(typed_name) else {
+            return Ok(DirectoryCheck::Refused(DirectoryError::InvalidCredentials.key()));
+        };
+        match directory::authenticate(settings, &login, password).await {
+            Ok(_) => Ok(DirectoryCheck::Accepted),
+            Err(e) => {
+                directory::log_failure(&login, &e);
+                Ok(DirectoryCheck::Refused(e.key()))
+            }
+        }
+    }
+
+    /// For places that ask for the current password (e-mail address, second factor): `Some(true/false)` if the
+    /// directory is responsible for the account, `None` if the local password counts.
+    pub async fn directory_password_matches(&self, user_id: Uuid, username: &str, password: &str) -> ApiResult<Option<bool>> {
+        let settings = self.directory_settings().await?;
+        Ok(match self.check_directory_password(&settings, user_id, username, password).await? {
+            DirectoryCheck::NotBound => None,
+            DirectoryCheck::Accepted => Some(true),
+            DirectoryCheck::Refused(_) => Some(false),
+        })
+    }
+}

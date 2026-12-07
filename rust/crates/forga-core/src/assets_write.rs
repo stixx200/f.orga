@@ -21,6 +21,7 @@ pub fn routes(auth: AuthState) -> Router {
     Router::new()
         .route("/api/core/assets/{key}", put(upload).delete(remove))
         .route("/api/core/settings/smtp/test", post(smtp_test))
+        .route("/api/core/settings/directory/test", post(directory_test))
         .with_state(auth)
 }
 
@@ -159,4 +160,37 @@ async fn smtp_test(
     )
     .await?;
     Ok(Json(json!({ "to": email })))
+}
+
+/// Test of the directory (Active Directory) settings as they are saved: connect, bind the service account and
+/// search the base. Only in the Rust backend. The answer names the server and whether the connection is
+/// encrypted; the failures are codes the page translates.
+async fn directory_test(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    use crate::directory::{test_connection, DirectoryError};
+    let user = require_user(&auth, &jar, &headers).await?;
+    require_csrf_for(&user, &headers)?;
+    require_permission(&auth, &user, SETTINGS_MANAGE).await?;
+    let settings = auth.directory_settings().await?;
+    match test_connection(&settings).await {
+        Ok(report) => Ok(Json(json!({
+            "server": report.server,
+            "secure": report.secure,
+            "serviceAccount": report.service_account,
+            "usersFound": report.users_found,
+        }))),
+        Err(DirectoryError::Misconfigured(code)) => {
+            // `directory.…` codes of the settings; other details stay in the server log.
+            let code = if code.starts_with("directory.") { code } else { "directory.misconfigured".to_string() };
+            Err(ForgaError::bad_request(code))
+        }
+        Err(DirectoryError::Unreachable(detail)) => {
+            tracing::warn!("Directory test: {detail}");
+            Err(ForgaError::new(StatusCode::BAD_GATEWAY, "directory.unreachable").with_params(json!({ "detail": detail })))
+        }
+        Err(other) => Err(ForgaError::bad_request(format!("directory.{}", other.key()))),
+    }
 }

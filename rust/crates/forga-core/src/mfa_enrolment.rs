@@ -71,10 +71,18 @@ async fn start_enrolment(
         .fetch_one(&auth.db.pool)
         .await?;
     let password_hash: Option<String> = row.get("password_hash");
-    if let Some(hash) = password_hash.filter(|h| !h.is_empty()) {
-        let password = body.password.as_deref().unwrap_or("");
-        if password.is_empty() || !verify_password(password, &hash) {
-            return Err(ForgaError::new(StatusCode::UNAUTHORIZED, "auth.passwordRequired"));
+    let username: String = row.get("username");
+    let typed_password = body.password.as_deref().unwrap_or("");
+    // An account the directory (Active Directory) is responsible for proves itself with the directory password.
+    match auth.directory_password_matches(user.id, &username, typed_password).await? {
+        Some(true) => {}
+        Some(false) => return Err(ForgaError::new(StatusCode::UNAUTHORIZED, "auth.passwordRequired")),
+        None => {
+            if let Some(hash) = password_hash.filter(|h| !h.is_empty()) {
+                if typed_password.is_empty() || !verify_password(typed_password, &hash) {
+                    return Err(ForgaError::new(StatusCode::UNAUTHORIZED, "auth.passwordRequired"));
+                }
+            }
         }
     }
 
