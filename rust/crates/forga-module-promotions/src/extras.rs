@@ -110,14 +110,19 @@ async fn career_row(auth: &AuthState, person_id: &str, on: &str) -> ApiResult<(C
     for r in sqlx::query(
         r#"select qualification, acquired_on::text as acquired_on
            from masterdata.person_qualification
-           where person_id = $1 and (valid_until is null or valid_until >= $2::date)"#,
+           where person_id = $1"#,
     )
     .bind(id)
-    .bind(on)
     .fetch_all(&auth.db.pool)
     .await?
     {
-        qualifications.insert(r.get("qualification"), r.get("acquired_on"));
+        // Nest `careerFacts`: all entries count (also expired ones); the earliest date per key.
+        let key: String = r.get("qualification");
+        let acquired: String = r.get("acquired_on");
+        let known = qualifications.entry(key).or_insert_with(|| acquired.clone());
+        if acquired < *known {
+            *known = acquired;
+        }
     }
 
     let mut offices = Vec::new();

@@ -46,7 +46,7 @@ export const SessionSchema = defineEntity({
     closedBy: p.string().nullable(),
     /** Random secret for the rotating QR check-in codes of the session; created on first request, never shown. */
     checkInSecret: p.string().nullable(),
-    attendance: () => p.oneToMany(AttendanceEntity).mappedBy('session').orphanRemoval(),
+    attendance: () => p.oneToMany(AttendanceEntity).mappedBy('session').orphanRemoval().orderBy({ id: 'asc' }),
     version: p.integer().version(),
   },
 });
