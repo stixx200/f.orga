@@ -25,12 +25,12 @@ fn can_see_department(user: &AuthedUser, department_id: Option<&str>) -> bool {
 
 fn decision_label(decision: &str, language: &str) -> &'static str {
     match (decision, language == "en") {
-        ("promote", true) => "Promote",
-        ("promote", false) => "Befördern",
-        ("defer", true) => "Defer",
-        ("defer", false) => "Zurückstellen",
-        ("reject", true) => "Reject",
-        ("reject", false) => "Ablehnen",
+        ("promote", true) => "promote",
+        ("promote", false) => "befördern",
+        ("defer", true) => "deferred",
+        ("defer", false) => "zurückgestellt",
+        ("reject", true) => "not promoted",
+        ("reject", false) => "nicht befördern",
         ("open", true) => "Open",
         _ => "Offen",
     }

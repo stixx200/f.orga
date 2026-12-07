@@ -77,7 +77,7 @@ async fn deadlines(db: Db, as_of: String) -> anyhow::Result<Vec<DeadlineInput>> 
                 let started: chrono::DateTime<Utc> = row.get("started_at");
                 (
                     Utc::now() - started > chrono::TimeDelta::hours(stale_hours),
-                    started.to_rfc3339(),
+                    started.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 )
             }
         };

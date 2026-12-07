@@ -259,7 +259,7 @@ async fn renew_recovery_codes(
     .await?;
     Ok(Json(json!({
         "recoveryCodes": recovery_codes,
-        "elevatedUntil": elevated_until.to_rfc3339(),
+        "elevatedUntil": crate::auth::iso_ms(elevated_until),
     })))
 }
 
@@ -267,7 +267,7 @@ fn assert_not_locked(locked_until: Option<chrono::DateTime<Utc>>) -> ApiResult<(
     if locked_until.map(|t| t > Utc::now()).unwrap_or(false) {
         let mut err = ForgaError::new(StatusCode::TOO_MANY_REQUESTS, "auth.stepUpLocked");
         if let Some(until) = locked_until {
-            err = err.with_params(json!({ "until": until.to_rfc3339() }));
+            err = err.with_params(json!({ "until": until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }));
         }
         return Err(err);
     }
@@ -336,11 +336,11 @@ async fn refuse(auth: &AuthState, user: &AuthedUser, locked: bool, during: &str)
 }
 
 async fn elevate(auth: &AuthState, session_token: &str) -> ApiResult<String> {
-    let until = Utc::now() + Duration::minutes(STEP_UP_MINUTES);
+    let until = crate::auth::trunc_ms(Utc::now() + Duration::minutes(STEP_UP_MINUTES));
     sqlx::query(r#"update core.session set elevated_until = $1 where id = $2"#)
         .bind(until)
         .bind(hash_secret(session_token))
         .execute(&auth.db.pool)
         .await?;
-    Ok(until.to_rfc3339())
+    Ok(crate::auth::iso_ms(until))
 }

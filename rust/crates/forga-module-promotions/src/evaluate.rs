@@ -421,7 +421,7 @@ pub fn evaluate_person(
     let mut candidates: Vec<Evaluation> = rules
         .iter()
         .filter(|r| {
-            r.get("active").and_then(|v| v.as_bool()).unwrap_or(false)
+            r.get("active").and_then(|v| v.as_bool()).unwrap_or(true)
                 && r.get("rank")
                     .and_then(|v| v.as_str())
                     .and_then(|rank| rank_order.iter().position(|x| x == rank))

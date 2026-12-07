@@ -30,6 +30,7 @@ src/personal.integration.ts
 src/privacy-module.integration.ts
 src/privacy-register.integration.ts
 src/privacy.integration.ts
+src/promotions.integration.ts
 src/retention.integration.ts
 src/rights.integration.ts
 src/security.integration.ts

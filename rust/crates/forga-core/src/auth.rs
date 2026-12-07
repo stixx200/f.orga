@@ -1078,7 +1078,7 @@ impl AuthState {
                 })
             }),
             step_up_permissions: step_up,
-            elevated_until: user.elevated_until.map(|t| t.to_rfc3339()),
+            elevated_until: user.elevated_until.map(iso_ms),
             mfa: MfaStatus {
                 enrolled: user.mfa_enrolled,
                 available: self.config.secret_key.is_some(),
@@ -1194,7 +1194,7 @@ impl AuthState {
             };
         };
 
-        let elevated = Utc::now() + Duration::minutes(STEP_UP_MINUTES);
+        let elevated = trunc_ms(Utc::now() + Duration::minutes(STEP_UP_MINUTES));
         sqlx::query(r#"update core.session set elevated_until = $1 where id = $2"#)
             .bind(elevated)
             .bind(hash_secret(token))
@@ -1212,7 +1212,7 @@ impl AuthState {
         )
         .await?;
         Ok(ElevatedResponse {
-            elevated_until: elevated.to_rfc3339(),
+            elevated_until: iso_ms(elevated),
         })
     }
 
@@ -1817,4 +1817,15 @@ mod tests {
         assert_eq!(short_user_agent(Some("curl/8.4.0")).as_deref(), Some("curl/8.4.0"));
         assert_eq!(short_user_agent(None), None);
     }
+}
+
+/// Nest stores and shows instants in milliseconds (`2026-12-07T06:19:59.418Z`); the same here, so a value read back
+/// from the database equals the one that was returned when it was written.
+pub fn trunc_ms(t: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
+    use chrono::Timelike;
+    t.with_nanosecond(t.nanosecond() / 1_000_000 * 1_000_000).unwrap_or(t)
+}
+
+pub fn iso_ms(t: chrono::DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
