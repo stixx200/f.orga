@@ -268,7 +268,9 @@ const SORTS: [(&str, &str, &str); 6] = [
 
 /// Compares texts like `localeCompare` with `numeric: true` (digit runs by value, otherwise case-insensitive).
 fn natural_cmp(a: &str, b: &str, numeric: bool) -> std::cmp::Ordering {
-    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    // `localeCompare`: umlauts sort with their base letter.
+    let fold = |t: &str| t.to_lowercase().replace('ä', "a").replace('ö', "o").replace('ü', "u");
+    let (a, b) = (fold(a), fold(b));
     if !numeric {
         return a.cmp(&b);
     }
