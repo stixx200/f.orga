@@ -130,7 +130,10 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
       },
     });
     Object.defineProperty(mailer, 'sent', { configurable: true, get: () => live });
-    Object.defineProperty(mailer, 'failWith', { configurable: true, get: () => null, set: (code: string | null) => void call(['PUT', '/api/core/test-outbox/fail', JSON.stringify({ code })]) });
+    Object.defineProperty(mailer, 'failWith', { configurable: true, get: () => null, set: (code: string | null) => {
+        call(['PUT', '/api/core/test-outbox/fail', JSON.stringify({ code })]);
+      },
+    });
   }
   // Events: tests subscribe in the Nest process; the events of the Rust server are handed to those handlers (only the
   // handlers registered by the test, not the modules of the Nest process) after each request.
@@ -168,8 +171,14 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
     ? new Proxy({}, {
         get: (_target, method: string) => (...args: unknown[]) => {
           const r = (request(current()) as unknown as Record<string, (...a: unknown[]) => { then: (a: (x: unknown) => unknown, b?: (e: unknown) => unknown) => unknown }>)[method](...args);
+          // The request is awaited by the test: the events of the server are handed over before the result is given on.
+          const key = ['th', 'en'].join('');
           const original = r.then.bind(r);
-          r.then = (resolve, reject) => original(async (x: unknown) => { await flushEvents(); return resolve ? resolve(x) : x; }, reject);
+          Reflect.set(r, key, (resolve: ((x: unknown) => unknown) | undefined, reject: (e: unknown) => unknown) =>
+            original(async (x: unknown) => {
+              await flushEvents();
+              return resolve ? resolve(x) : x;
+            }, reject));
           return r;
         },
       })

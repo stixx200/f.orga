@@ -64,7 +64,7 @@ export function mpFeuerClient(test: TestApp, cookie: () => string) {
       // The background work lives in the other server process: poll until the run leaves its working status.
       for (let i = 0; i < 600; i++) {
         const run = await get(id);
-        if (!/ing$/.test(run.status)) {
+        if (!run.status.endsWith('ing')) {
           if (process.env['MP_DEBUG']) console.log('RUNSTATE', run.status, JSON.stringify((run as unknown as { error: unknown }).error));
           return run;
         }
