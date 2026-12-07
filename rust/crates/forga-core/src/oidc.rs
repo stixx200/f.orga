@@ -312,7 +312,9 @@ impl OidcState {
             tracing::warn!("OIDC discovery failed: insecure issuer {}", settings.issuer);
             return Err(OidcDiscoveryError);
         }
-        let issuer = IssuerUrl::from_url(url);
+        // Keep the issuer as configured: `Url` would add a trailing slash to a host-only issuer and the exact comparison
+        // with the discovery document (as in openid-client) would fail.
+        let issuer = IssuerUrl::new(settings.issuer.clone()).map_err(|_| OidcDiscoveryError)?;
         let http = http_client()?;
         let metadata = CoreProviderMetadata::discover_async(issuer, &http)
             .await

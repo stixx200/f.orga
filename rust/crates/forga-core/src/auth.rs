@@ -220,9 +220,11 @@ impl AuthState {
                 Some(forga_contracts::OidcButton {
                     label: o
                         .get("buttonLabel")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Gemeinde-Konto")
-                        .to_string(),
+                        .filter(|v| v.get("de").is_some_and(Value::is_string) && v.get("en").is_some_and(Value::is_string))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            json!({ "de": "Mit Konto der Gemeinde anmelden", "en": "Sign in with the municipal account" })
+                        }),
                 })
             } else {
                 None

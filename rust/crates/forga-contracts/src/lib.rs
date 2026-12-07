@@ -57,7 +57,8 @@ pub struct SetupState {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OidcButton {
-    pub label: String,
+    /// `LocalizedText` `{ de, en }`.
+    pub label: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize)]
