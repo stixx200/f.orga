@@ -161,9 +161,17 @@ pub async fn client_ip_middleware(
 /// The `cookie` package of Express writes the attributes as `Max-Age; Domain; Path; Expires; HttpOnly; Secure;
 /// SameSite`; the cookie crate of Rust writes another order. Clients and tests that match the text see the same.
 pub async fn express_cookie_order(
+    axum::extract::State(auth): axum::extract::State<crate::auth::AuthState>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    // Behind a trusted TLS proxy cookies are `Secure` when the proxy says the request came over HTTPS.
+    let proxied_https = auth.config.trust_proxy.is_some()
+        && request
+            .headers()
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"));
     let mut response = next.run(request).await;
     let cookies: Vec<axum::http::HeaderValue> = response
         .headers()
@@ -187,6 +195,9 @@ pub async fn express_cookie_order(
         let mut parts = text.split("; ").map(str::to_string);
         let head = parts.next().unwrap_or_default();
         let mut attributes: Vec<String> = parts.collect();
+        if proxied_https && !attributes.iter().any(|a| a.eq_ignore_ascii_case("secure")) {
+            attributes.push("Secure".to_string());
+        }
         attributes.sort_by_key(|a| rank(a));
         let rebuilt = std::iter::once(head).chain(attributes).collect::<Vec<_>>().join("; ");
         if let Ok(header) = axum::http::HeaderValue::from_str(&rebuilt) {

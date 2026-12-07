@@ -276,8 +276,8 @@ async fn main() -> anyhow::Result<()> {
         .method_not_allowed_fallback(forga_core::web_serving::method_not_allowed)
         .layer(axum::middleware::from_fn(forga_core::error::map_json_rejections))
         .layer(axum::middleware::from_fn(forga_core::web_serving::run_changes_to_completion))
-        .layer(axum::middleware::from_fn_with_state(auth_for_ip, forga_core::web_serving::client_ip_middleware))
-        .layer(axum::middleware::from_fn(forga_core::web_serving::express_cookie_order))
+        .layer(axum::middleware::from_fn_with_state(auth_for_ip.clone(), forga_core::web_serving::client_ip_middleware))
+        .layer(axum::middleware::from_fn_with_state(auth_for_ip.clone(), forga_core::web_serving::express_cookie_order))
         .layer(axum::middleware::from_fn(forga_core::web_serving::security_headers));
 
     tracing::info!("f.orga (Rust) listening on http://{listen}");
