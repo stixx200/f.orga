@@ -1,6 +1,7 @@
 //! Core runtime: config, database, auth, errors, HTTP routes (Phase 1).
 
 pub mod access;
+pub mod directory;
 pub mod access_log;
 pub mod attachments;
 pub mod image_search;

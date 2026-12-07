@@ -19,7 +19,10 @@ cookie = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 http = { workspace = true }
+ldap3 = { workspace = true }
 lettre = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
 openidconnect = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
