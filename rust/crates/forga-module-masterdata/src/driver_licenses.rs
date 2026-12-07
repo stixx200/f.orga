@@ -1235,3 +1235,27 @@ pub async fn revoke_token(
     }
     Ok(Json(file_dto(&auth, &user, id).await?))
 }
+
+/// The dues of one person for the info terminal (`forga_core::license_lookup`).
+pub(crate) async fn person_dues(pool: &PgPool, person_id: &str) -> ApiResult<Vec<Value>> {
+    let Ok(id) = Uuid::parse_str(person_id) else { return Ok(Vec::new()) };
+    let row = sqlx::query("select status, driver_license from masterdata.person where id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = row else { return Ok(Vec::new()) };
+    let status: String = row.get("status");
+    let license: Value = row.get::<Option<Value>, _>("driver_license").unwrap_or_else(|| json!({}));
+    let as_of = forga_core::validate::berlin_today();
+    let quals = valid_qualifications(pool, id, &as_of).await?;
+    let checks = load_checks(pool, id).await?;
+    let requests: Vec<String> = sqlx::query_scalar(
+        r#"select due_on::text from masterdata.driver_license_request
+           where person_id = $1 and completed_by_check_id is null and withdrawn_at is null order by due_on"#,
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    let settings = settings(pool).await?;
+    Ok(license_status(&status, &license, &quals, &check_tuple(&checks), &requests, &settings, &as_of).dues)
+}

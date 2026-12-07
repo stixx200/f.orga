@@ -11,7 +11,7 @@ use crate::fitness::{evaluate_fitness, FitnessEvidence};
 use crate::write::{self, load_persons, load_rule, Person};
 
 const EVIDENCE: &str = "respiratory-protection.evidence";
-const SELF: &str = "core.me";
+const SELF: &str = "respiratory-protection.self";
 
 const TITLES: &[(&str, &str, &str)] = &[
     ("examination", "Eignungsuntersuchung erforderlich", "Medical examination required"),

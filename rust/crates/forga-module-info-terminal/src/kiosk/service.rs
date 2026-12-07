@@ -2212,7 +2212,7 @@ pub async fn driver_license(auth: &AuthState, terminal: &Terminal, body: Value) 
         "lastCheck": last_check,
         "state": state,
         "inPersonDueOn": in_person_due_on,
-        "next": Value::Null,
+        "next": forga_core::license_lookup::dues(pool, &person_id.to_string()).await.into_iter().next().unwrap_or(Value::Null),
         "confirmed": Value::Null,
     });
 
@@ -2297,7 +2297,14 @@ pub async fn driver_license(auth: &AuthState, terminal: &Terminal, body: Value) 
         );
         obj.insert(
             "confirmed".into(),
-            json!({ "checkedAt": iso(checked_at), "nextDueOn": Value::Null }),
+            json!({
+                "checkedAt": iso(checked_at),
+                "nextDueOn": forga_core::license_lookup::dues(pool, &person_id.to_string())
+                    .await
+                    .first()
+                    .and_then(|d| d.get("dueOn").cloned())
+                    .unwrap_or(Value::Null),
+            }),
         );
     }
     Ok(out)

@@ -23,6 +23,7 @@ pub mod documents;
 pub mod error;
 pub mod events;
 pub mod fitness_lookup;
+pub mod license_lookup;
 pub mod guard;
 pub mod history;
 pub mod history_api;

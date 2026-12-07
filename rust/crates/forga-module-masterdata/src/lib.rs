@@ -81,6 +81,9 @@ pub fn register_export() {
 /// Registers masterdata ListRegistry templates.
 pub fn register_lists() {
     lists::register_lists();
+    forga_core::license_lookup::register_dues(|pool, id| async move {
+        driver_licenses::person_dues(&pool, &id).await.map_err(|e| anyhow::anyhow!("{e:?}"))
+    });
 }
 
 /// Registers masterdata audit reference resolvers.
