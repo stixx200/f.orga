@@ -459,6 +459,14 @@ pub fn test_outbox_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S>
             }),
         )
         .route(
+            "/api/core/test-events",
+            get(|| async {
+                Json(Value::Array(
+                    crate::events::test_events().into_iter().map(|(name, payload)| json!({ "name": name, "payload": payload })).collect(),
+                ))
+            }),
+        )
+        .route(
             "/api/core/test-outbox/fail",
             put(|Json(body): Json<Value>| async move {
                 memory_fail_with(body.get("code").and_then(Value::as_str));

@@ -143,6 +143,7 @@ impl EventBus {
     /// Nest `publish`: the handlers run one after the other; each failing handler gets one retry, then the failure is
     /// logged and audited (`events.handler-failed`). Never fails.
     pub async fn publish(&self, ctx: &EventContext, event: &str, payload: Value) -> Published {
+        record_for_tests(event, &payload);
         let registered: Vec<(String, Handler)> = self
             .handlers
             .read()
@@ -199,6 +200,22 @@ where
 }
 
 /// `bus().publish(…)`: call after the publisher's transaction has been committed.
+/// Events published since the start, kept only with the memory mail transport (integration tests read them through
+/// `GET /api/core/test-events`).
+static TEST_LOG: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
+
+fn record_for_tests(event: &str, payload: &Value) {
+    if std::env::var("FORGA_MAIL_TRANSPORT").is_ok_and(|v| v == "memory") {
+        if let Ok(mut log) = TEST_LOG.lock() {
+            log.push((event.to_string(), payload.clone()));
+        }
+    }
+}
+
+pub fn test_events() -> Vec<(String, Value)> {
+    TEST_LOG.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
 pub async fn publish(ctx: &EventContext, event: &str, payload: Value) -> Published {
     bus().publish(ctx, event, payload).await
 }
