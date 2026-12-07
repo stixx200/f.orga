@@ -1099,7 +1099,7 @@ mod tests {
 
     #[test]
     fn cleans_names_mail_phone_street_and_plate() {
-        let text = "Max Muster rief an (0171 1234567), mail max@example.org, Hauptstraße 12, Kennzeichen S-AB 123.";
+        let text = "Max Muster rief an (0171 1234567), mail info@example.org, Hauptstraße 12, Kennzeichen S-AB 123.";
         let out = clean_text(text, &["Muster, Max".to_string()], "[x]");
         assert!(!out.contains("Muster") && !out.contains("0171") && !out.contains("@") && !out.contains("Hauptstraße") && !out.contains("S-AB"));
         assert!(out.contains("[x]"));

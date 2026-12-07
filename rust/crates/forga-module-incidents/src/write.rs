@@ -178,7 +178,7 @@ pub(crate) async fn report_response(auth: &AuthState, user: &AuthedUser, id: Uui
 }
 
 /// The incident as the API returns it, with what the user may do with it.
-async fn incident_response(auth: &AuthState, user: &AuthedUser, id: Uuid) -> ApiResult<Value> {
+pub(crate) async fn incident_response(auth: &AuthState, user: &AuthedUser, id: Uuid) -> ApiResult<Value> {
     let mut dto = incident_value(auth, id).await?;
     let mut conn = auth.db.pool.acquire().await?;
     let reports = incident_reports(&mut conn, id).await?;

@@ -599,7 +599,7 @@ async fn incident_detail(
     if !access::incident_visible(&user, &reports) {
         return Err(ForgaError::new(StatusCode::NOT_FOUND, "incidents.unknownIncident"));
     }
-    Ok(Json(incident_value(&auth, id).await?))
+    Ok(Json(write::incident_response(&auth, &user, id).await?))
 }
 
 /// The incident as the API returns it (`statisticsEditable` and `retentionSpecialEditable` are refined per user by

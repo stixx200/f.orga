@@ -138,7 +138,8 @@ pub fn compute_compensation(
                 .unwrap_or(false)
         })
         .filter_map(|a| a.get("amount").and_then(|v| v.as_f64()))
-        .sum::<f64>();
+        .sum::<f64>()
+        + 0.0; // an empty sum is -0.0, which JSON would show as -0
     let computed = round2(hours * rate.unwrap_or(0.0) + allowances_sum);
     if let Some((amount, _)) = amount_override {
         return Compensation {
