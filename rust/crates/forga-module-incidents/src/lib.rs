@@ -131,6 +131,7 @@ pub fn register_attachments() {
 mod keywords;
 mod lists;
 mod person_data;
+mod incident_export;
 mod report_pdf;
 mod rules;
 mod search;
@@ -208,6 +209,7 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/incidents/keywords", get(keywords))
         .route("/api/incidents/incidents", get(incidents))
         .route("/api/incidents/incidents/{id}", get(incident_detail))
+        .route("/api/incidents/incidents/{id}/export", get(incident_export::export_incident))
         .route("/api/incidents/reports/{id}", get(report_detail))
         .with_state(auth.clone())
         .merge(units::routes(auth.clone()))

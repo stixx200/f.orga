@@ -17,6 +17,7 @@ sqlx = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 zip = { workspace = true }
+regex = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }

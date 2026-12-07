@@ -1163,6 +1163,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "forga-core",
+ "regex",
  "serde",
  "serde_json",
  "sqlx",
