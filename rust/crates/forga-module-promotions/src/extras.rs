@@ -88,7 +88,7 @@ async fn career_row(auth: &AuthState, person_id: &str, on: &str) -> ApiResult<(C
 
     let rank = sqlx::query(
         r#"select rank, since::text as since from masterdata.rank_assignment
-           where person_id = $1 order by since desc limit 1"#,
+           where person_id = $1 order by since desc, id desc limit 1"#,
     )
     .bind(id)
     .fetch_optional(&auth.db.pool)

@@ -654,7 +654,7 @@ async fn persons(
                             group by m.department_id) d), '[]'::jsonb) as department_ids,
                   (select r.rank from masterdata.rank_assignment r
                      where r.person_id = p.id and r.since <= '{today}'::date
-                     order by r.since desc limit 1) as rank,
+                     order by r.since desc, r.id asc limit 1) as rank,
                   coalesce((select jsonb_agg(q.qualification order by q.qualification)
                      from (select distinct q0.qualification from masterdata.person_qualification q0
                             where q0.person_id = p.id and q0.acquired_on <= '{today}'::date

@@ -141,6 +141,15 @@ describe('backup', { timeout: 120_000 }, () => {
     expect((await post('/backup/settings/test-target', { targetPath: '/etc' }).expect(200)).body.error).toBe('backup.pathOutsideRoot');
   });
 
+  it('names the backup target with the root folder in the processing register', async () => {
+    const register = (await get('/privacy/register').expect(200)).body as { processors: { id: string; name: { de: string; en: string } }[] };
+    const processor = register.processors.find((p) => p.id === 'processor:backup');
+    expect(processor?.name).toEqual({
+      de: `Sicherungsziel ${root}/forga (verschlüsselt; Datenträger bzw. NAS, ggf. Dienstleister)`,
+      en: `Backup target ${root}/forga (encrypted; disk or NAS, possibly a service provider)`,
+    });
+  });
+
   let first: Entry;
 
   it('backs up now, encrypted, and verifies the backup', async () => {

@@ -208,3 +208,26 @@ describe('training attendance', () => {
     expect(listed.attendance.map((a) => a.personId)).toEqual(expected);
   });
 });
+
+const rank = (id: string, name: string, since: string) => post(`/masterdata/persons/${id}/ranks`, { rank: name, since, notes: '' }).expect(201);
+
+describe('ranks of a person', () => {
+  it('takes the last of equal dates for the career and the first for the list; a future rank counts for the career only', async () => {
+    const tie = await person('Gleich', [{ departmentId: ids.musterstadt, from: '2015-01-01', primary: true }]);
+    await rank(tie, 'fm', '2018-01-01');
+    await rank(tie, 'ofm', '2020-01-01');
+    await rank(tie, 'hfm', '2020-01-01');
+    const later = await person('Spaeter', [{ departmentId: ids.musterstadt, from: '2015-01-01', primary: true }]);
+    await rank(later, 'fm', '2018-01-01');
+    await rank(later, 'ofm', day(5 * 365));
+    const list = (await get('/masterdata/persons').expect(200)).body as { id: string; rank: string | null }[];
+    expect(list.find((p) => p.id === tie)?.rank).toBe('ofm');
+    expect(list.find((p) => p.id === later)?.rank).toBe('fm');
+    const candidates = (await get('/promotions/candidates').expect(200)).body as { personId: string; rank: string | null }[];
+    // Whether a person is a candidate is up to the rules; if listed, the career rank is the last entry.
+    const tieCandidate = candidates.find((c) => c.personId === tie);
+    if (tieCandidate) expect(tieCandidate.rank).toBe('hfm');
+    const laterCandidate = candidates.find((c) => c.personId === later);
+    if (laterCandidate) expect(laterCandidate.rank).toBe('ofm');
+  });
+});

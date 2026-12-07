@@ -12,12 +12,14 @@ pub fn register() {
             return Ok(vec![]);
         }
         let loaded = load_settings(&pool).await.map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
-        let target = loaded.target_path();
+        // Nest: root (without a trailing slash) and target folder.
+        let root = backup_root().unwrap_or_default();
+        let target = format!("{}/{}", root.trim_end_matches('/'), loaded.target_path());
         let encrypted = loaded.encryption();
         Ok(vec![json!({
             "id": "processor:backup",
             "name": {
-                "de": format!("Sicherungsziel {target} ({} ; Datenträger bzw. NAS, ggf. Dienstleister)", if encrypted { "verschlüsselt" } else { "unverschlüsselt" }),
+                "de": format!("Sicherungsziel {target} ({}; Datenträger bzw. NAS, ggf. Dienstleister)", if encrypted { "verschlüsselt" } else { "unverschlüsselt" }),
                 "en": format!("Backup target {target} ({}; disk or NAS, possibly a service provider)", if encrypted { "encrypted" } else { "unencrypted" }),
             },
             "note": "",
