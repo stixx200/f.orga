@@ -37,7 +37,7 @@ describe('role templates', () => {
   it('equals the templates of the module manifests (the Rust copy is a snapshot)', async () => {
     const templates = (await get('/core/roles/templates').expect(200)).body as { key: string; permissions: string[]; permissionsAllDepartments: string[] }[];
     const snapshot = JSON.parse(readFileSync(resolve(__dirname, '../../../rust/crates/forga-core/src/role_templates.json'), 'utf8')) as typeof templates;
-    const shape = (list: typeof templates) => list.map((t) => ({ key: t.key, permissions: [...t.permissions].sort(), all: [...t.permissionsAllDepartments].sort() })).sort((a, b) => a.key.localeCompare(b.key));
+    const shape = (list: typeof templates) => list.map((t) => ({ key: t.key, permissions: t.permissions.toSorted(), all: t.permissionsAllDepartments.toSorted() })).toSorted((a, b) => a.key.localeCompare(b.key));
     expect(shape(snapshot)).toEqual(shape(templates));
   });
 });
@@ -56,18 +56,23 @@ describe('cookie policy', () => {
   });
 });
 
+const make = async (designation: string, departmentId: string) => (await post('/masterdata/vehicles', { designation, vehicleType: 'lf-20', departmentId }).expect(201)).body as { id: string };
+const vehicleNames = async (query: string) => ((await get(`/masterdata/vehicles${query}`).expect(200)).body as { designation: string }[]).map((v) => v.designation);
+const person = async (firstName: string, memberships: object[]) =>
+  (await post('/masterdata/persons', { firstName, lastName: 'Probe', status: 'active', joinedOn: '2015-01-01', memberships }).expect(201)).body.id as string;
+const paulPerson = async (lastName: string) =>
+  (await post('/masterdata/persons', { firstName: 'Paul', lastName, status: 'active', memberships: [{ departmentId: ids.musterstadt, from: '2015-01-01', primary: true }] }).expect(201)).body.id as string;
+
 describe('vehicles', () => {
   it('hides retired vehicles unless asked and filters by department', async () => {
-    const make = async (designation: string, departmentId: string) => (await post('/masterdata/vehicles', { designation, vehicleType: 'lf-20', departmentId }).expect(201)).body as { id: string };
     const lf = await make('LF 20', ids.musterstadt);
     const old = await make('LF 16 alt', ids.musterstadt);
     const other = await make('MTW', ids.ahornfeld);
     await put(`/masterdata/vehicles/${old.id}`, { designation: 'LF 16 alt', vehicleType: 'lf-20', departmentId: ids.musterstadt, status: 'retired', version: 1 }).expect(200);
-    const names = async (query: string) => ((await get(`/masterdata/vehicles${query}`).expect(200)).body as { designation: string }[]).map((v) => v.designation);
-    expect(await names('')).toEqual(['LF 20', 'MTW']);
-    expect(await names('?includeRetired=true')).toEqual(['LF 16 alt', 'LF 20', 'MTW']);
-    expect(await names(`?departmentId=${ids.ahornfeld}`)).toEqual(['MTW']);
-    expect(await names(`?departmentId=${ids.musterstadt}&includeRetired=true`)).toEqual(['LF 16 alt', 'LF 20']);
+    expect(await vehicleNames('')).toEqual(['LF 20', 'MTW']);
+    expect(await vehicleNames('?includeRetired=true')).toEqual(['LF 16 alt', 'LF 20', 'MTW']);
+    expect(await vehicleNames(`?departmentId=${ids.ahornfeld}`)).toEqual(['MTW']);
+    expect(await vehicleNames(`?departmentId=${ids.musterstadt}&includeRetired=true`)).toEqual(['LF 16 alt', 'LF 20']);
     ids.lf = lf.id;
     expect(other.id).toBeTruthy();
   });
@@ -75,8 +80,6 @@ describe('vehicles', () => {
 
 describe('persons', () => {
   it('lists each valid qualification once and ignores future ranks, qualifications and memberships', async () => {
-    const person = async (firstName: string, memberships: object[]) =>
-      (await post('/masterdata/persons', { firstName, lastName: 'Probe', status: 'active', joinedOn: '2015-01-01', memberships }).expect(201)).body.id as string;
     const a = await person('Anna', [{ departmentId: ids.musterstadt, from: '2015-01-01', primary: true }, { departmentId: ids.ahornfeld, from: day(30) }]);
     await post(`/masterdata/persons/${a}/qualifications`, { qualification: 'breathing-apparatus', acquiredOn: '2020-01-01' }).expect(201);
     await post(`/masterdata/persons/${a}/qualifications`, { qualification: 'breathing-apparatus', acquiredOn: '2022-01-01' }).expect(201);
@@ -144,10 +147,8 @@ describe('promotions', () => {
 
 describe('compensation', () => {
   it('sorts the annual totals by name like the Nest server (umlauts with their base letter)', async () => {
-    const person = async (lastName: string) =>
-      (await post('/masterdata/persons', { firstName: 'Paul', lastName, status: 'active', memberships: [{ departmentId: ids.musterstadt, from: '2015-01-01', primary: true }] }).expect(201)).body.id as string;
     for (const lastName of ['Zander', 'Ärmel', 'Adler']) {
-      const personId = await person(lastName);
+      const personId = await paulPerson(lastName);
       await post('/compensation/items', { personId, kind: 'expenses', date: `${new Date().getFullYear()}-02-01`, label: 'Fahrt', amount: 10, reason: 'Probe' }).expect(201);
     }
     const names = ((await get('/compensation/year-totals').expect(200)).body as { name: string }[]).map((t) => t.name);
