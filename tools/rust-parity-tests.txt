@@ -9,6 +9,7 @@
 src/access-report.integration.ts
 src/administration.integration.ts
 src/anonymization.integration.ts
+src/assignment-times.integration.ts
 src/catalog.integration.ts
 src/clothing.integration.ts
 src/compensation.integration.ts
@@ -19,7 +20,10 @@ src/erasure.integration.ts
 src/history.integration.ts
 src/import-mappings.integration.ts
 src/import-url.integration.ts
+src/incidents.integration.ts
 src/info-terminal.integration.ts
+src/masterdata.integration.ts
+src/mp-feuer-parallel.integration.ts
 src/other-course.integration.ts
 src/person-devices.integration.ts
 src/personal.integration.ts
@@ -31,4 +35,5 @@ src/rights.integration.ts
 src/security.integration.ts
 src/setup.integration.ts
 src/step-up.integration.ts
+src/training.integration.ts
 src/vehicle-equipment.integration.ts

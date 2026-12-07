@@ -288,6 +288,9 @@ async fn sessions(
         type_bind = Some(kind.to_string());
     }
     if let Some(category) = query.category.as_deref().filter(|s| !s.is_empty()) {
+        if !["training", "special-service", "other"].contains(&category) {
+            return Err(forga_core::validate::invalid("category", "Invalid option: expected one of \"training\"|\"special-service\"|\"other\""));
+        }
         let keys: Vec<String> = sqlx::query_scalar(
             r#"select key from training.session_type where category = $1"#,
         )
