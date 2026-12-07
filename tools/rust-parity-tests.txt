@@ -15,6 +15,7 @@ src/clothing.integration.ts
 src/compensation.integration.ts
 src/consents.integration.ts
 src/cost-recovery.integration.ts
+src/driver-licenses.integration.ts
 src/duty-officer.integration.ts
 src/erasure.integration.ts
 src/history.integration.ts
@@ -23,6 +24,7 @@ src/import-url.integration.ts
 src/incidents.integration.ts
 src/info-terminal.integration.ts
 src/masterdata.integration.ts
+src/minimisation.integration.ts
 src/mp-feuer-parallel.integration.ts
 src/oidc.integration.ts
 src/other-course.integration.ts
@@ -32,10 +34,13 @@ src/privacy-module.integration.ts
 src/privacy-register.integration.ts
 src/privacy.integration.ts
 src/promotions.integration.ts
+src/respiratory-protection.integration.ts
 src/retention.integration.ts
 src/rights.integration.ts
 src/security.integration.ts
+src/self-service.integration.ts
 src/setup.integration.ts
+src/shell-foundations.integration.ts
 src/step-up.integration.ts
 src/training.integration.ts
 src/trust-proxy.integration.ts
