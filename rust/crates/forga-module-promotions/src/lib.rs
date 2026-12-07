@@ -363,7 +363,7 @@ pub(crate) async fn candidates_inner(auth: &AuthState, on: &str) -> ApiResult<Ve
             r#"select distinct on (person_id) person_id, rank, since::text as since
                from masterdata.rank_assignment
                where person_id = any($1)
-               order by person_id, since desc"#,
+               order by person_id, since desc, id desc"#,
         )
         .bind(&ids)
         .fetch_all(&auth.db.pool)

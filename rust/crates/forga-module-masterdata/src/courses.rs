@@ -1229,7 +1229,7 @@ async fn summaries(pool: &PgPool, rows: &[&sqlx::postgres::PgRow]) -> ApiResult<
     .fetch_all(pool)
     .await?;
     let ranks = sqlx::query(
-        "select person_id, rank from masterdata.rank_assignment where person_id = any($1) and since::text <= $2 order by since desc",
+        "select person_id, rank from masterdata.rank_assignment where person_id = any($1) and since::text <= $2 order by since desc, id asc",
     )
     .bind(&ids)
     .bind(&today)
