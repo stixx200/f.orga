@@ -231,3 +231,14 @@ pub fn normalize_module_segment(mut request: axum::extract::Request) -> axum::ex
     }
     request
 }
+
+/// API documentation (OpenAPI) is shown to signed-in users only; this server has none: anonymous callers get `401`
+/// like from Nest, signed-in ones `404`.
+pub async fn docs_placeholder(
+    axum::extract::State(auth): axum::extract::State<crate::auth::AuthState>,
+    jar: axum_extra::extract::CookieJar,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::response::Response, crate::error::ForgaError> {
+    crate::guard::require_user(&auth, &jar, &headers).await?;
+    Err(crate::error::ForgaError::not_found())
+}

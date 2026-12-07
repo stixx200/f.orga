@@ -262,8 +262,18 @@ async fn excuse(
         .ok_or_else(|| ForgaError::new(StatusCode::NOT_FOUND, "training.noPerson"))?;
     let (person_id, department_ids) = own_person(&auth.db.pool, person_id).await?;
     let input: ExcuseBody = parse_body(body)?;
-    let reason = input.reason.filter(|s| !s.is_empty());
-    let note = input.note.unwrap_or_default();
+    // Nest `ExcuseInput`: the reason is a required choice, the note at most 500 characters.
+    let reason = match input.reason.filter(|s| !s.is_empty()) {
+        None => return Err(forga_core::validate::invalid("reason", "Invalid option: expected one of \"work\"|\"private\"|\"sick\"|\"vacation\"|\"other\"")),
+        Some(r) if !["work", "private", "sick", "vacation", "other"].contains(&r.as_str()) => {
+            return Err(forga_core::validate::invalid("reason", "Invalid option: expected one of \"work\"|\"private\"|\"sick\"|\"vacation\"|\"other\""))
+        }
+        Some(r) => Some(r),
+    };
+    let note = input.note.unwrap_or_default().trim().to_string();
+    if note.chars().count() > 500 {
+        return Err(forga_core::validate::invalid("note", "Too big: expected string to have <=500 characters"));
+    }
 
     let (session_id, _, _) = own_session(&auth.db.pool, &id, &department_ids).await?;
     let existing = sqlx::query(

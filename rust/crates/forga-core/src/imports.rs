@@ -705,18 +705,16 @@ async fn run_import(
 
     if !dry_run {
         import_lookups::remember_core_mappings(&state.auth.db.pool, &user, &body.profile, &result.used).await?;
-        audit(
-            &state.auth.db.pool,
-            &user,
-            "imports.applied",
-            json!({
-                "profile": body.profile,
-                "source": { "module": "core" },
-                "fileName": file_name,
-                "counts": result.to_json().get("counts").cloned().unwrap_or(json!({})),
-            }),
-        )
-        .await?;
+        let mut details = json!({
+            "profile": body.profile,
+            "source": { "module": "core" },
+            "fileName": file_name,
+            "counts": result.to_json().get("counts").cloned().unwrap_or(json!({})),
+        });
+        if body.demo_data.unwrap_or(false) {
+            details["demoData"] = json!(true);
+        }
+        audit(&state.auth.db.pool, &user, "imports.applied", details).await?;
         sqlx::query(r#"delete from core.import_upload where id = $1"#)
             .bind(upload_id)
             .execute(&state.auth.db.pool)
