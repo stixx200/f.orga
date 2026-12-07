@@ -53,16 +53,17 @@ pub fn routes(auth: AuthState) -> Router {
         .with_state(auth)
 }
 
-fn request_secure(headers: &HeaderMap) -> bool {
-    // Nest `req.secure` / Express behind `FORGA_TRUST_PROXY`.
-    headers
+pub fn request_secure(auth: &AuthState, headers: &HeaderMap) -> bool {
+    // Nest `req.secure` / Express: only behind a trusted proxy (`FORGA_TRUST_PROXY`) the header counts.
+    auth.config.trust_proxy.is_some()
+        && headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
         .map(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"))
         .unwrap_or(false)
 }
 
-async fn public_url(auth: &AuthState) -> String {
+pub async fn public_url(auth: &AuthState) -> String {
     let brigade: Option<Value> =
         sqlx::query_scalar("select value from core.setting where section = 'brigade'")
             .fetch_optional(&auth.db.pool)
@@ -118,7 +119,7 @@ async fn onboarding(
     if auth.config.stage != "development" {
         items.push(json!({
             "key": "https",
-            "done": request_secure(&headers),
+            "done": request_secure(&auth, &headers),
             "to": "/admin/settings?tab=security",
         }));
     }
@@ -225,7 +226,7 @@ async fn security_status(
 ) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_permission(&auth, &user, "core.settings.manage").await?;
-    let https = request_secure(&headers);
+    let https = request_secure(&auth, &headers);
     let public = public_url(&auth).await;
     let public_url_https = public.to_ascii_lowercase().starts_with("https://");
     let secure_cookies = auth.config.secure_cookies || https || public_url_https;

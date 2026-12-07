@@ -314,11 +314,13 @@
     },
     "permissions": [
       "equipment.read",
-      "equipment.inspect"
+      "equipment.inspect",
+      "masterdata.persons.directory"
     ],
     "permissionsAllDepartments": [
       "equipment.read",
-      "equipment.inspect"
+      "equipment.inspect",
+      "masterdata.persons.directory"
     ]
   },
   {

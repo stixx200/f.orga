@@ -189,6 +189,11 @@ pub async fn express_cookie_order(
             .position(|n| *n == name)
             .unwrap_or(99)
     };
+    // Nest `CookiePolicy.secure`: FORGA_SECURE_COOKIES, an HTTPS request behind a trusted proxy, or an https address
+    // (setting `brigade.publicUrl`, otherwise FORGA_PUBLIC_URL).
+    let proxied_https = proxied_https
+        || auth.config.secure_cookies
+        || crate::onboarding::public_url(&auth).await.to_ascii_lowercase().starts_with("https://");
     response.headers_mut().remove(axum::http::header::SET_COOKIE);
     for value in cookies {
         let text = value.to_str().unwrap_or("").to_string();

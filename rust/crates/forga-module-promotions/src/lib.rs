@@ -411,8 +411,9 @@ pub(crate) async fn candidates_inner(auth: &AuthState, on: &str) -> ApiResult<Ve
                     None
                 }
             }),
+            // Nest `careerFacts`: `last?.since ?? career.joinedOn` (also for a person without rank).
             rank_since: if rank_since.is_empty() {
-                None
+                r.get::<Option<String>, _>("joined_on")
             } else {
                 Some(rank_since.clone())
             },

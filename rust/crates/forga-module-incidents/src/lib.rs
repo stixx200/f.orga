@@ -205,6 +205,12 @@ use rules::{
 };
 
 pub fn routes(auth: AuthState) -> Router {
+    // Nest `IncidentsModule`: area of the read log for the full export.
+    forga_core::access_log::register_area(
+        "incidents.export",
+        "Vollständiger Export von Einsätzen (Personal, Zeiten, Beteiligte)",
+        "Full export of incidents (personnel, times, parties)",
+    );
     Router::new()
         .route("/api/incidents/keywords", get(keywords))
         .route("/api/incidents/incidents", get(incidents))
