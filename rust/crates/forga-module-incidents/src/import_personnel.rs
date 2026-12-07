@@ -1226,18 +1226,30 @@ async fn run_personnel(
                     .await
                     .map_err(internal)?;
             } else {
-                // After Nest's single flush: create entry includes chargeable/statistics set in this group.
-                history::record_created_skipping(
-                    &mut *tx,
-                    &actor,
-                    INCIDENT,
-                    incident_id,
-                    None,
-                    &[],
-                    INCIDENT_IMPORT_UNSET,
-                )
-                .await
-                .map_err(internal)?;
+                // Nest creates the incident (its first flush) before the statistics of the primary report are set:
+                // `created` without them, then `updated` with the statistics (old: null).
+                let has_statistics: bool = sqlx::query_scalar("select statistics is not null from incidents.incident where id = $1")
+                    .bind(incident_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(internal)?;
+                if has_statistics {
+                    history::record_created_skipping(&mut *tx, &actor, INCIDENT, incident_id, None, &[], &["statistics", "anonymizedAt"])
+                        .await
+                        .map_err(internal)?;
+                    let mut before = history::load_fields(&mut *tx, INCIDENT, incident_id, &[], &[])
+                        .await
+                        .map_err(internal)?
+                        .unwrap_or_default();
+                    before.insert("statistics".into(), Value::Null);
+                    let _ = history::record_updated(&mut *tx, &actor, INCIDENT, incident_id, None, &before, &[])
+                        .await
+                        .map_err(internal)?;
+                } else {
+                    history::record_created_skipping(&mut *tx, &actor, INCIDENT, incident_id, None, &[], INCIDENT_IMPORT_UNSET)
+                        .await
+                        .map_err(internal)?;
+                }
                 historized_incidents.insert(incident_id);
             }
 

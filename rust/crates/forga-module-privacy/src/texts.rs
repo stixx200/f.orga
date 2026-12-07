@@ -15,7 +15,7 @@ use forga_core::validate::{invalid, parse_body, text};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::notice::{is_text_key, privacy_texts, publish_if_changed};
+use crate::notice::{is_text_key, privacy_texts, publish_on_change};
 use crate::write::{audit, authorize, iso, not_found, save_setting, PRIVACY_MANAGE};
 
 const SECTION: &str = "privacy.texts";
@@ -109,7 +109,7 @@ async fn change(
         json!({ "key": key, "version": new_version }),
     )
     .await?;
-    let _ = publish_if_changed(&auth.db.pool, &HistoryActor::from(&user)).await?;
+    let _ = publish_on_change(&auth.db.pool, &HistoryActor::from(&user)).await?;
     Ok(Json(privacy_texts(&auth.db.pool).await?))
 }
 
@@ -145,6 +145,6 @@ async fn review(
         json!({ "key": key, "version": current_version }),
     )
     .await?;
-    let _ = publish_if_changed(&auth.db.pool, &HistoryActor::from(&user)).await?;
+    let _ = publish_on_change(&auth.db.pool, &HistoryActor::from(&user)).await?;
     Ok(Json(privacy_texts(&auth.db.pool).await?))
 }

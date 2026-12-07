@@ -30,7 +30,7 @@ const NOTICE_SOURCES: &[&str] = &["brigade", "privacy.contacts", "privacy.texts"
 /// Nest `settings.onChange(NOTICE_SOURCES, …)`.
 pub(crate) fn register_settings_hooks() {
     settings_change::on_change(NOTICE_SOURCES, |pool, _section| async move {
-        if let Err(error) = publish_if_changed(&pool, &HistoryActor::system()).await {
+        if let Err(error) = publish_on_change(&pool, &HistoryActor::system()).await {
             tracing::error!(?error, "Publishing the privacy notice failed");
         }
     });
@@ -411,6 +411,17 @@ async fn versions_list(pool: &PgPool) -> ApiResult<Vec<Value>> {
 
 /// Publishes a new version when the composed notice differs from the latest one (Nest `publishIfChanged`).
 pub(crate) async fn publish_if_changed(pool: &PgPool, actor: &HistoryActor) -> ApiResult<sqlx::postgres::PgRow> {
+    publish_notice(pool, actor, false).await
+}
+
+/// The change of a source setting (brigade, contacts, texts) publishes a version. Nest compares the composed sections
+/// with the stored ones as JSON text, where the key order of the database never equals that of the composition, so
+/// every change publishes (`force`); reading the notice only publishes when nothing is stored yet.
+pub(crate) async fn publish_on_change(pool: &PgPool, actor: &HistoryActor) -> ApiResult<sqlx::postgres::PgRow> {
+    publish_notice(pool, actor, true).await
+}
+
+async fn publish_notice(pool: &PgPool, actor: &HistoryActor, force: bool) -> ApiResult<sqlx::postgres::PgRow> {
     let brigade = brigade_name(pool).await?;
     let contacts = privacy_contacts(pool).await?;
     let texts = privacy_texts(pool).await?;
@@ -420,7 +431,7 @@ pub(crate) async fn publish_if_changed(pool: &PgPool, actor: &HistoryActor) -> A
         if let Some(row) = &latest {
             let same_template = row.get::<bool, _>("template") == template;
             let same_sections = row.get::<Value, _>("sections") == sections;
-            if same_template && same_sections {
+            if same_template && same_sections && !force {
                 return Ok(sqlx::query(
                     "select version, published_at, sections, template from privacy.notice where version = $1",
                 )
