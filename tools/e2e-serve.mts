@@ -61,6 +61,9 @@ async function stopExisting(): Promise<void> {
   if (await alreadyUp()) throw new Error(`e2e-serve: could not free port ${PORT} (${URL} still answers)`);
 }
 
+/** `FORGA_E2E_TEMPLATE_DB=<name>`: start from a copy of a database that is seeded already (skips the migration and the seed). */
+const TEMPLATE_DB = process.env['FORGA_E2E_TEMPLATE_DB'];
+
 async function recreateDatabase(): Promise<void> {
   const url = new globalThis.URL(DATABASE_URL);
   const name = decodeURIComponent(url.pathname.slice(1));
@@ -70,7 +73,13 @@ async function recreateDatabase(): Promise<void> {
   await client.connect();
   try {
     await client.query(`drop database if exists ${name} with (force)`);
-    await client.query(`create database ${name}`);
+    if (TEMPLATE_DB) {
+      if (!/^[a-z0-9_]+$/.test(TEMPLATE_DB)) throw new Error(`Invalid template database "${TEMPLATE_DB}".`);
+      await client.query(`select pg_terminate_backend(pid) from pg_stat_activity where datname = '${TEMPLATE_DB}' and pid <> pg_backend_pid()`);
+      await client.query(`create database ${name} template ${TEMPLATE_DB}`);
+    } else {
+      await client.query(`create database ${name}`);
+    }
   } finally {
     await client.end();
   }
@@ -87,9 +96,12 @@ function webDirectory(): string {
   return web;
 }
 
-function startServer(env: NodeJS.ProcessEnv): ChildProcess {
-  const log = createWriteStream(join(OUT, 'server.log'));
-  const server = spawn(process.execPath, ['apps/server/dist/main.js'], {
+/** `FORGA_E2E_RUST_BIN=<path of forga-server>`: run the e2e tests against the Rust backend instead of the Node one. */
+const RUST_BIN = process.env['FORGA_E2E_RUST_BIN'];
+
+function startServer(env: NodeJS.ProcessEnv, rust = false): ChildProcess {
+  const log = createWriteStream(join(OUT, rust ? 'server-rust.log' : 'server.log'));
+  const server = spawn(rust ? (RUST_BIN as string) : process.execPath, rust ? [] : ['apps/server/dist/main.js'], {
     cwd: ROOT,
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -137,13 +149,14 @@ async function main(): Promise<void> {
   rmSync(TOTP_USED_FILE, { force: true });
   rmSync(BACKUP_ROOT, { recursive: true, force: true });
   rmSync(READY_FILE, { force: true });
-  writeFileSync(KEY_FILE, randomBytes(32).toString('base64'), { mode: 0o600 });
+  // A template database holds secrets encrypted with the key it was seeded with (`FORGA_E2E_TEMPLATE_KEY`: that key file).
+  writeFileSync(KEY_FILE, process.env['FORGA_E2E_TEMPLATE_KEY'] && TEMPLATE_DB ? readFileSync(process.env['FORGA_E2E_TEMPLATE_KEY'], 'utf8') : randomBytes(32).toString('base64'), { mode: 0o600 });
   await recreateDatabase();
   mkdirSync(BACKUP_ROOT, { recursive: true });
 
   const setupToken = randomBytes(16).toString('hex');
   const web = webDirectory();
-  const server = startServer({
+  const serverEnv = {
     NODE_ENV: 'production',
     PORT: String(PORT),
     DATABASE_URL,
@@ -163,7 +176,17 @@ async function main(): Promise<void> {
     FORGA_MAINTENANCE_FILE: join(OUT, 'maintenance'),
     FORGA_BACKUP_ROOT: BACKUP_ROOT,
     FORGA_IMPORT_URL_ALLOW_PRIVATE: 'true',
-  });
+  };
+  if (RUST_BIN && !TEMPLATE_DB) {
+    // The Rust server does not migrate: the Node server creates the schema once, then the Rust server takes over.
+    const migrator = startServer(serverEnv);
+    await waitForServer(migrator);
+    await new Promise<void>((done) => {
+      migrator.on('exit', () => done());
+      migrator.kill('SIGTERM');
+    });
+  }
+  const server = startServer(serverEnv, Boolean(RUST_BIN));
 
   const stop = () => {
     if (server.exitCode === null) {
@@ -192,7 +215,13 @@ async function main(): Promise<void> {
     FORGA_TOTP_USED_FILE: TOTP_USED_FILE,
     TZ: 'Europe/Berlin',
   };
-  await run('pnpm', ['run', 'seed'], { ...env, FORGA_SETUP_TOKEN: setupToken });
+  if (TEMPLATE_DB) {
+    // Seeded already: the second factor of the administrator comes with the template (`FORGA_E2E_TEMPLATE_TOTP`).
+    const totp = process.env['FORGA_E2E_TEMPLATE_TOTP'];
+    if (totp) writeFileSync(TOTP_FILE, readFileSync(totp));
+  } else {
+    await run('pnpm', ['run', 'seed'], { ...env, FORGA_SETUP_TOKEN: setupToken });
+  }
   writeFileSync(READY_FILE, URL);
   console.log(`e2e-serve: ready at ${URL}`);
   await new Promise(() => undefined);

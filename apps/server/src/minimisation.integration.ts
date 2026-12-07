@@ -256,7 +256,7 @@ describe('data of third parties (L14)', () => {
     await post('/privacy/third-parties/access-reports', { name: 'Erika Beispiel', refs: [{ source: 'unbekannt.quelle', id: 'x' }] }).expect(400);
     const created = (await post('/privacy/third-parties/access-reports', { name: 'Erika Beispiel', address: 'Lindenweg 7\n12345 Musterstadt', refs, requestId: ids.request }).expect(202)).body as AccessReport;
     expect(created).toMatchObject({ personId: null, thirdPartyName: 'Erika Beispiel', status: 'pending' });
-    await test.app.get(AccessReportService).idle();
+    await (process.env['FORGA_TEST_BACKEND'] === 'rust' ? new Promise((resolve) => setTimeout(resolve, 3000)) : test.app.get(AccessReportService).idle());
     const reports = (await get(`/privacy/access-reports?requestId=${ids.request}`).expect(200)).body as AccessReport[];
     expect(reports).toEqual([expect.objectContaining({ id: created.id, status: 'ready', thirdPartyName: 'Erika Beispiel' })]);
     const pdf = (await binary(`/privacy/access-reports/${created.id}/file`).expect(200)).body as Buffer;

@@ -1,0 +1,48 @@
+# Integration tests of apps/server that run against the Rust server in CI (FORGA_TEST_BACKEND=rust), one file per line,
+# relative to apps/server. Add a file when it passes against Rust; remove none without a reason.
+# backup.integration.ts is in the list; its two tests of the scheduler (BackupScheduler.runIfDue in process) are skipped against Rust.
+# Not in the list because they read or change state inside the Nest process (not transferable to a test of the Rust server):
+#  plugins (plugin loading in process),
+#  mp-feuer / mp-feuer-parallel (part size, hooks, domain events in process), audit (spies and event capture),
+#  data-protection (Express trust proxy toggled in process; digest sent by the Nest service), equipment (events, digest),
+#  hardening (attachment type registered in process), image-search (in-process image fetcher).
+src/access-report.integration.ts
+src/administration.integration.ts
+src/anonymization.integration.ts
+src/assignment-times.integration.ts
+src/backup.integration.ts
+src/catalog.integration.ts
+src/clothing.integration.ts
+src/compensation.integration.ts
+src/consents.integration.ts
+src/cost-recovery.integration.ts
+src/driver-licenses.integration.ts
+src/duty-officer.integration.ts
+src/erasure.integration.ts
+src/history.integration.ts
+src/import-mappings.integration.ts
+src/import-url.integration.ts
+src/incidents.integration.ts
+src/info-terminal.integration.ts
+src/masterdata.integration.ts
+src/minimisation.integration.ts
+src/mp-feuer-parallel.integration.ts
+src/oidc.integration.ts
+src/other-course.integration.ts
+src/person-devices.integration.ts
+src/personal.integration.ts
+src/privacy-module.integration.ts
+src/privacy-register.integration.ts
+src/privacy.integration.ts
+src/promotions.integration.ts
+src/respiratory-protection.integration.ts
+src/retention.integration.ts
+src/rights.integration.ts
+src/security.integration.ts
+src/self-service.integration.ts
+src/setup.integration.ts
+src/shell-foundations.integration.ts
+src/step-up.integration.ts
+src/training.integration.ts
+src/trust-proxy.integration.ts
+src/vehicle-equipment.integration.ts

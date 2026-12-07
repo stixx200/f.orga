@@ -212,7 +212,8 @@ describe('backup', { timeout: 120_000 }, () => {
     expect(((await get('/backup/backups').expect(200)).body as Entry[]).some((e) => e.trigger === 'foreign')).toBe(false);
   });
 
-  it('runs the scheduled backup once when due and applies the retention', async () => {
+  // The scheduler of the Nest process (`BackupScheduler.runIfDue`, in-process mail) is not reachable from a test of the Rust server.
+  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('runs the scheduled backup once when due and applies the retention', async () => {
     const scheduler = test.app.get(BackupScheduler);
     const now = new Date();
     const local = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(now.getTime() - 60_000));
@@ -229,7 +230,7 @@ describe('backup', { timeout: 120_000 }, () => {
     await put('/backup/settings', settings()).expect(200);
   });
 
-  it('reports a failed backup by task and e-mail', async () => {
+  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('reports a failed backup by task and e-mail', async () => {
     await put('/core/settings/smtp', { host: 'smtp.example.org', sender: 'forga@example.org' }).expect(200);
     const role = await post('/core/roles', { name: 'Sicherung melden', permissions: ['backup.notify'] }).expect(201);
     await post('/core/users', { username: 'it-betreuer', displayName: 'IT-Betreuer', email: 'it@example.org', password: 'it-passwort-123', roles: [{ roleId: role.body.id, departmentId: null }] }).expect(201);
@@ -253,6 +254,19 @@ describe('backup', { timeout: 120_000 }, () => {
     await put('/backup/settings', settings()).expect(200);
     await backupNow();
     expect((await get('/core/tasks').expect(200)).body.some((t: { module: string }) => t.module === 'backup')).toBe(false);
+  });
+
+  it('reports an unwritable target by warning and refuses a backup (HTTP only, both servers)', async () => {
+    // A file where the target folder should be: the target is not writable.
+    writeFileSync(join(root, 'blocked-http'), 'x');
+    await put('/backup/settings', settings({ targetPath: 'blocked-http' })).expect(200);
+    const status = await get('/backup/status').expect(200);
+    expect(status.body.warnings).toEqual(expect.arrayContaining(['backup.targetNotWritable']));
+    expect((await post('/backup/backups', {}).expect(400)).body.code).toBe('backup.targetNotWritable');
+    await put('/backup/settings', settings()).expect(200);
+    const run = await backupNow();
+    expect([run.status, run.errorCode]).toEqual(['ok', null]);
+    expect((await get('/backup/status').expect(200)).body.warnings).not.toContain('backup.targetNotWritable');
   });
 
   it('refuses restores with a wrong name or passphrase and backups of newer versions', async () => {

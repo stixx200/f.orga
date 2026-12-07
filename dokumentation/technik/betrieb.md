@@ -157,6 +157,55 @@ f.orga verarbeitet personenbezogene Daten und Gesundheitsdaten der Mitglieder. D
 - **Infoterminals:** nicht in öffentlich zugänglichen Räumen aufstellen, Bildschirm nicht von außen einsehbar; bei Verlust des Geräts den Link neu erzeugen oder das Terminal widerrufen.
 - **Folgenabschätzung (Art. 35):** Ob für die Tätigkeiten mit Gesundheitsdaten eine Folgenabschätzung nötig ist, entscheidet der Verantwortliche mit dem DSB; das Verzeichnis exportiert die Angaben dafür („Angaben für die Folgenabschätzung“).
 
+### Rust-Server statt Nest-Server
+
+Der Dienst `forga` kann statt vom Nest-Server (Image `forga`, aus `docker/Dockerfile`) vom Rust-Server (Image `forga-rust`, aus `rust/Dockerfile`) bedient werden. Beide arbeiten auf demselben Datenbankschema und derselben Datenbank; der Rust-Server enthält dieselben Oberflächen (Image-Inhalt `/app/web`) und liest dieselben Umgebungsvariablen (siehe Tabelle oben). Datenbank, Caddy, Volumes und Port-Zuordnung bleiben unverändert: der Rust-Server hört im Container auf Port 3000.
+
+Umschalten mit `docker/switch-backend.sh` (im Ordner `docker`, Profile wie sonst über `COMPOSE_PROFILES`):
+
+```bash
+COMPOSE_PROFILES=https-internal docker/switch-backend.sh status   # welcher Server antwortet
+COMPOSE_PROFILES=https-internal docker/switch-backend.sh rust     # auf Rust umschalten
+COMPOSE_PROFILES=https-internal docker/switch-backend.sh node     # zurück auf Nest
+```
+
+Beim Umschalten auf Rust gilt:
+
+- **Vorher sichern** (`docker/backup.sh`); das Skript erinnert daran.
+- **Schema:** Der Rust-Server migriert nicht selbst. Das Skript baut das Nest-Image des aktuellen Standes, behält das bisherige als `forga:node-previous` und führt mit dem neuen Image nur die Migrationen aus (`FORGA_MIGRATE_ONLY=1`, Dienst `forga-migrate` in `docker/compose.rust-switch.yml`, alle Hintergrundjobs aus, keine Anfragen). Danach startet der Dienst `forga` mit dem Rust-Image und das Skript wartet auf dessen Gesundheitsprüfung (`/api/core/health`).
+- **Rückweg:** `switch-backend.sh node` startet das Nest-Image `forga:latest` wieder, ohne neu zu bauen. Das Schema bleibt dabei bestehen, der Rust-Server ändert es nicht.
+- **Hintergrundjobs** (Aufbewahrungsfristen, Wochenübersicht, Atemschutz-Ampel, Datenschutz-Bereinigung, Datensicherung) laufen im jeweils bedienenden Server mit denselben Schaltern `FORGA_RETENTION_SCHEDULER`, `FORGA_DIGEST_SCHEDULER`, `FORGA_STATUS_SCHEDULER`, `FORGA_PRIVACY_SCHEDULER` und `FORGA_BACKUP_SCHEDULER` (`off` schaltet einen Job aus). Beim Umschalten läuft nur einer der beiden Server, die Jobs laufen also nie doppelt.
+- **Gleichzeitiger Betrieb** (Rust neben Nest zum Vergleich, z. B. auf Port 3002): `docker/compose.rust.yml`. Dort sind alle Hintergrundjobs des Rust-Servers aus (`FORGA_RUST_SCHEDULERS=off`), damit nichts doppelt läuft.
+- **Plugins** unterstützt der Rust-Server nicht: die Liste ist leer, ein Hochladen antwortet mit `plugins.disabled`.
+
+### Anmeldung mit Active Directory (nur Rust-Server)
+
+Der Rust-Server kann Benutzername und Passwort gegen einen Windows-Domänencontroller prüfen (klassisches Active Directory, LDAP-Bind). Der Nest-Server kennt die Funktion nicht; die Einstellungsseite sagt das, wenn sie gegen ihn läuft. Es gibt keine Anmeldung per Kerberos oder NTLM (kein Single Sign-on).
+
+**Einrichtung:** Verwaltung → Einstellungen → Active Directory (Berechtigung „Einstellungen verwalten“). Der Abschnitt heißt `directory` in `core.setting`, eine Schemaänderung ist nicht nötig. Das Passwort des Dienstkontos liegt wie die E-Mail- und OIDC-Geheimnisse verschlüsselt (`FORGA_SECRET_KEY`) und wird nie ausgeliefert. „Verbindung testen“ prüft die gespeicherten Einstellungen: Verbindung, Dienstkonto, Suche.
+
+Beispiel für die Domäne `example.local` (NetBIOS `EXAMPLE`):
+
+| Feld | Wert |
+|---|---|
+| Domänencontroller | `ldaps://dc1.example.local:636` (je Zeile einer, weitere sind Ersatz) |
+| Domäne / UPN-Suffix | `EXAMPLE` / `example.local` |
+| Suchbasis | `DC=example,DC=local` |
+| Dienstkonto | `CN=svc-forga,OU=Dienstkonten,DC=example,DC=local` mit Leserecht |
+| Suchfilter | `(&(objectClass=user)(sAMAccountName={username}))` (Vorgabe) |
+| Gruppe (optional) | `CN=f.orga,OU=Gruppen,DC=example,DC=local`, mit Dienstkonto; „verschachtelte Gruppen“ nutzt die Regel 1.2.840.113556.1.4.1941 |
+
+**Wer über das Active Directory geprüft wird:** entweder nur die ausgewählten Konten oder alle Konten ohne Verwaltungsrechte. Konten mit Verwaltungsrechten (`core.*`, brigadeweit `….manage`) bleiben immer lokal, damit f.orga ohne Domänencontroller erreichbar bleibt. Die Benutzer werden wie bisher in f.orga angelegt und bekommen dort ihre Rechte; der Benutzername entspricht dem Anmeldenamen (`sAMAccountName`). Angemeldet wird mit `name`, `DOMÄNE\name` oder `name@suffix`. Für ein so geprüftes Konto zählt das lokale Passwort nicht mehr. Das Passwort ändert der Benutzer im Active Directory (Passwortänderung in f.orga: `auth.directoryManagedPassword`); der zweite Faktor und die Änderung der E-Mail-Adresse fragen das Active-Directory-Passwort.
+
+**Sicherheit:**
+- Ein leeres Passwort erreicht den Server nie (ein einfacher Bind mit leerem Passwort wäre ein anonymer Bind).
+- Anmeldename und DN-Werte werden nach RFC 4515 / 4514 maskiert; Zeichen, die in Anmeldenamen nicht vorkommen dürfen, sind abgelehnt.
+- Das Zertifikat des Servers wird immer geprüft (Namen und Zertifizierungsstelle, eigene CA als PEM möglich). `ldap://` geht nur mit StartTLS oder dem ausdrücklichen Schalter „Unverschlüsselte Verbindung erlauben“.
+- Gesperrte oder deaktivierte Konten (`userAccountControl`) und Nicht-Mitglieder der Gruppe werden abgewiesen. Der Benutzer sieht immer „Benutzername oder Passwort ist falsch“ (auch wenn der Domänencontroller nicht antwortet); Grund und Anlass stehen im Audit-Log (`auth.login-failed` mit `via: directory` und `reason`, erfolgreich `auth.login` mit `via: directory`) und im Serverlog.
+- Fehlversuche zählen je Anmeldename und Adresse, gleich in welcher Schreibweise (`name`, `DOMÄNE\name`, `name@suffix`).
+
+**Geprüft:** Gegen einen kleinen LDAP-Server mit Active-Directory-Attributen (Beispiel `fake_directory` im Crate `forga-core`), mit TLS und eigener CA, in `cargo test` und in `apps/server/src/directory.integration.ts` (`tools/rust-only-tests.txt`). Nicht geprüft ist ein echter Domänencontroller. Offen bleiben dort: Kanalbindung (LDAP channel binding) und Signierung, die manche Domänen verlangen, Referrals (werden nicht verfolgt), Domänenwälder mit mehreren Domänen (Anmeldung über den globalen Katalog, Port 3269) und StartTLS gegen einen echten Server.
+
 ## Datensicherung
 
 **Was gesichert werden muss:** Alle Daten liegen in der PostgreSQL-Datenbank, auch Binärdaten: Anhänge (Fotos, Alarmfax, Unterlagen; `core.attachment`), Wappen und Briefkopf, die erlassenen PDF-Kostenbescheide und hochgeladene Importdateien. Außerhalb der Datenbank liegen nur die Plugins (Volume `forga-plugins` bzw. `forga_real_plugins`). Eine Sicherung besteht deshalb aus einem Abzug je Datenbank und, falls Plugins installiert sind, dem Plugin-Ordner. Die Umgebungsdatei `docker/.env` (Passwörter, `FORGA_SECRET_KEY`) gehört getrennt und geschützt aufbewahrt; ohne den alten `FORGA_SECRET_KEY` lassen sich die Links der Infoterminals nach einer Wiederherstellung nicht mehr anzeigen (neuer Link nötig).

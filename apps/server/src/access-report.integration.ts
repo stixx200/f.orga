@@ -40,6 +40,8 @@ afterAll(async () => {
 
 const texts = (list: PersonDataSection[]) => sectionTexts(list).join('\n');
 const service = () => test.app.get(AccessReportService);
+/** Waits for the background work: in process for Nest, a short pause when the Rust server does it. */
+const settle = async () => (process.env['FORGA_TEST_BACKEND'] === 'rust' ? new Promise((resolve) => setTimeout(resolve, 3000)) : service().idle());
 const em = () => test.app.get(EntityManager).fork();
 const audits = async (action: string) => (await em().find(AuditEntry, { action }, { orderBy: { timestamp: 'asc' } })).map((a) => a.details);
 
@@ -119,7 +121,7 @@ describe('access report documents', () => {
     const created = (await fx.post('/privacy/access-reports', { personId: fx.ids.person, language: 'de', includeJson: true }).expect(202)).body;
     expect(created).toMatchObject({ status: 'pending', includeJson: true, createdBy: 'Admin' });
     id = created.id;
-    await service().idle();
+    await settle();
     const ready = (await fx.get(`/privacy/access-reports/${id}`).expect(200)).body;
     expect(ready.status).toBe('ready');
     expect(new Date(ready.expiresAt).getTime() - new Date(ready.createdAt).getTime()).toBe(30 * 86_400_000);
@@ -195,13 +197,13 @@ describe('access report documents', () => {
 
   it('records a handover in person or by post', async () => {
     const created = (await fx.post('/privacy/access-reports', { personId: fx.ids.person, language: 'en' }).expect(202)).body;
-    await service().idle();
+    await settle();
     const handed = (await fx.post(`/privacy/access-reports/${created.id}/hand-over`, { channel: 'post', date: '2026-10-28' }).expect(201)).body;
     expect(handed).toMatchObject({ channel: 'post', handedOverOn: '2026-10-28', language: 'en' });
     // A member without account cannot get it in "Mein Bereich".
     const other = (await fx.post('/masterdata/persons', { firstName: 'Ohne', lastName: 'Konto', status: 'active', memberships: [{ departmentId: fx.ids.department, from: '2020-01-01', primary: true }] }).expect(201)).body.id;
     const report = (await fx.post('/privacy/access-reports', { personId: other }).expect(202)).body;
-    await service().idle();
+    await settle();
     expect((await fx.post(`/privacy/access-reports/${report.id}/hand-over`, { channel: 'self-service' }).expect(400)).body.code).toBe('privacy.noAccount');
   });
 });
@@ -216,7 +218,7 @@ describe('access reports for data subject requests', () => {
     requestId = (await request()).id;
     const created = (await fx.post('/privacy/access-reports', { personId: fx.ids.person, requestId }).expect(202)).body;
     expect(created.requestId).toBe(requestId);
-    await service().idle();
+    await settle();
     expect((await fx.get(`/privacy/requests/${requestId}`).expect(200)).body.accessReportDocumentId).toBe(created.id);
     // Only an access request of the same person.
     const objection = await request('objection');
@@ -244,7 +246,7 @@ describe('access reports for data subject requests', () => {
     await fx.put('/core/settings/privacy.selfServiceAccess', { mode: 'instant', contact: '' }).expect(200);
     try {
       await fx.post('/privacy/me/requests', { language: 'de' }, fx.member).expect(201);
-      await service().idle();
+      await settle();
       const mine = (await fx.get('/privacy/me/access-reports', fx.member).expect(200)).body as { id: string; status: string }[];
       expect(mine[0]).toMatchObject({ status: 'ready' });
       await fx.get(`/privacy/me/access-reports/${mine[0].id}/file`, fx.member).expect(200);

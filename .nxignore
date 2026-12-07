@@ -1,0 +1,2 @@
+# The Rust backend (cargo workspace) is no Nx project; its Dockerfile would otherwise be inferred as one.
+rust/

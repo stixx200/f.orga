@@ -174,10 +174,9 @@ describe('respiratory protection', () => {
   it('shows concerns only to those allowed to see examinations and does not lose the e-mail when sending fails', async () => {
     const mail = test.app.get(MailService);
     const sent = mail.sent.length;
-    const send = mail.send.bind(mail);
-    mail.send = () => Promise.reject(new Error('mail server down'));
+    mail.failWith = 'mail.connectionFailed';
     const concerns = (await post('/respiratory-protection/evidence', { personId: ids.jonas, kind: 'examination', date: daysAgo(1), result: 'concerns' }, officer).expect(201)).body;
-    mail.send = send;
+    mail.failWith = null;
     expect(await color(ids.jonas, officer)).toBe('red');
     const officerView = (await get(`/respiratory-protection/persons/${ids.jonas}`, officer)).body.status.conditions[0];
     expect(officerView).toMatchObject({ key: 'examination', met: false, concerns: true });

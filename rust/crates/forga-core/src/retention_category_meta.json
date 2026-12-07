@@ -1,0 +1,91 @@
+{
+  "order": [
+    "core.audit",
+    "core.history",
+    "core.locked-accounts",
+    "masterdata.person-core",
+    "masterdata.person-file",
+    "masterdata.vehicles-retired",
+    "incidents.incidents",
+    "incidents.involved-parties",
+    "training.sessions",
+    "compensation.runs",
+    "equipment.retired",
+    "cost-recovery.notices",
+    "mp-feuer.run-reports",
+    "backup.run-log",
+    "privacy.access-reports",
+    "privacy.breaches",
+    "privacy.access-log"
+  ],
+  "descriptions": {
+    "core.audit": {
+      "de": "Datenerfassungsprotokolle: Anmeldungen, Rechte, Exporte, Importe",
+      "en": "Data recording logs: logins, permissions, exports, imports"
+    },
+    "core.history": {
+      "de": "Änderungen aller Datensätze; ältere Stände lassen sich danach nicht mehr wiederherstellen, der aktuelle Stand bleibt",
+      "en": "Changes of all records; older states can no longer be restored afterwards, the current state stays"
+    },
+    "core.locked-accounts": {
+      "de": "Konten ohne verknüpfte Person (z. B. externer Administrator, Kämmerei) nach der Sperre; verknüpfte Konten folgen der Person",
+      "en": "Accounts without a linked person (e.g. external administrator, treasury) after the lock; linked accounts follow the person"
+    },
+    "masterdata.person-core": {
+      "de": "Personalstammrolle: Name, Mitgliedschaften, Dienstgrade, Status",
+      "en": "Personnel register: name, memberships, ranks, status"
+    },
+    "masterdata.person-file": {
+      "de": "Feuerwehrangehörige: Kontakt, sensible Daten, Qualifikationen, Lehrgänge, Ehrungen, Ämter, Ruhezeiten, Führerschein mit Kontrollen, Vorlagen und Transpondern; dazu Atemschutz, Kleiderkammer, Beförderungen und weitere Module",
+      "en": "Fire brigade members: contact, sensitive data, qualifications, courses, honours, offices, rest periods, driving licence with checks, requests and transponders; also breathing apparatus, clothing, promotions and other modules"
+    },
+    "masterdata.vehicles-retired": {
+      "de": "Freiwillige Feuerwehr (Zuordnung mit dem Hauptamt klären)",
+      "en": "Volunteer fire brigade (assignment to be agreed with the municipality)"
+    },
+    "incidents.incidents": {
+      "de": "Wachbuch: Einsätze mit allen Berichten, auch der EvD-Berichte, und Anhängen",
+      "en": "Station log: incidents with all reports, including duty officer reports, and attachments"
+    },
+    "incidents.involved-parties": {
+      "de": "Name, Anschrift, Telefon, Kennzeichen und Notizen von Geschädigten, Verursachern, Zeugen und Anrufern; die Rolle und der Einsatz bleiben",
+      "en": "Name, address, phone, licence plate and notes of injured parties, causers, witnesses and callers; the role and the incident stay"
+    },
+    "training.sessions": {
+      "de": "Dienste mit Anwesenheit und Anhängen (z. B. Protokolle)",
+      "en": "Sessions with attendance and attachments (e.g. minutes)"
+    },
+    "compensation.runs": {
+      "de": "mit Posten; haushaltsrechtliche Fristen, mit der Kämmerei abstimmen",
+      "en": "with items; periods of the budget law, to be agreed with the treasury"
+    },
+    "equipment.retired": {
+      "de": "mit Prüfungen, Mängeln und Anhängen; Freiwillige Feuerwehr (Zuordnung mit dem Hauptamt klären)",
+      "en": "with inspections, defects and attachments; volunteer fire brigade (assignment to be agreed with the municipality)"
+    },
+    "cost-recovery.notices": {
+      "de": "mit Zahlungen und Mahnungen; haushaltsrechtliche Fristen, mit der Kämmerei abstimmen",
+      "en": "with payments and reminders; periods of the budget law, to be agreed with the treasury"
+    },
+    "mp-feuer.run-reports": {
+      "de": "Läufe mit Zählern und den Zeilen mit Meldungen (mit Namen aus MP-Feuer); die gelesenen Zeilen gehen schon nach 7 Tagen",
+      "en": "Runs with counts and the rows with messages (with names from MP-Feuer); the rows read go after 7 days already"
+    },
+    "backup.run-log": {
+      "de": "Einträge gelöschter und fehlgeschlagener Sicherungen und abgeschlossener Wiederherstellungen mit dem auslösenden Benutzer; Einträge vorhandener Sicherungen bleiben",
+      "en": "Records of deleted and failed backups and of finished restores with the user who started them; records of existing backups stay"
+    },
+    "privacy.access-reports": {
+      "de": "Erstellung und Übergabe der Auskünfte nach Art. 15 (die Datei selbst wird nach 30 Tagen gelöscht)",
+      "en": "Creation and handover of the access reports under Art. 15 (the file itself is deleted after 30 days)"
+    },
+    "privacy.breaches": {
+      "de": "Abgeschlossene Datenpannen mit Meldung, betroffenen Personen und Verlauf (Art. 33 Abs. 5)",
+      "en": "Closed data breaches with notification, persons affected and history (Art. 33(5))"
+    },
+    "privacy.access-log": {
+      "de": "Zugriffe auf Gesundheitsdaten und andere besonders geschützte Daten, je Benutzer, Person und Tag",
+      "en": "Accesses to health data and other especially protected data, per user, person and day"
+    }
+  }
+}

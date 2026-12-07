@@ -1,0 +1,688 @@
+{
+  "masterdata": [
+    {
+      "key": "member",
+      "permissions": [
+        "masterdata.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "masterdata.self",
+        "masterdata.persons.read",
+        "masterdata.persons.write",
+        "masterdata.persons.sensitive",
+        "masterdata.lists.contact",
+        "masterdata.organization.manage",
+        "masterdata.courses.plan",
+        "masterdata.licenses.check"
+      ],
+      "permissionsAllDepartments": [
+        "masterdata.persons.directory"
+      ]
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "masterdata.self",
+        "masterdata.persons.read"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "course-coordinator",
+      "permissions": [
+        "masterdata.self",
+        "masterdata.persons.read",
+        "masterdata.courses.plan"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "breathing-apparatus-officer",
+      "permissions": [
+        "masterdata.self",
+        "masterdata.persons.read"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "equipment-officer",
+      "permissions": [
+        "masterdata.self",
+        "masterdata.persons.read"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "clothing-officer",
+      "permissions": [
+        "masterdata.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "administration",
+      "permissions": [
+        "masterdata.self",
+        "masterdata.persons.read",
+        "masterdata.persons.sensitive"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "commander",
+      "permissions": [
+        "masterdata.*"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "incidents": [
+    {
+      "key": "commander",
+      "permissions": [
+        "incidents.*"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "member",
+      "permissions": [
+        "incidents.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "incidents.reports.read",
+        "incidents.reports.write",
+        "incidents.reports.review",
+        "incidents.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "incidents.reports.read",
+        "incidents.reports.write",
+        "incidents.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "course-coordinator",
+      "permissions": [
+        "incidents.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "breathing-apparatus-officer",
+      "permissions": [
+        "incidents.reports.read",
+        "incidents.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "equipment-officer",
+      "permissions": [
+        "incidents.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "clothing-officer",
+      "permissions": [
+        "incidents.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "administration",
+      "permissions": [
+        "incidents.reports.read",
+        "incidents.compensation.export",
+        "incidents.statistics",
+        "incidents.self"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "training": [
+    {
+      "key": "member",
+      "permissions": [
+        "training.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "training.self",
+        "training.read",
+        "training.plan",
+        "training.attendance",
+        "training.close"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "training.self",
+        "training.read",
+        "training.attendance"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "course-coordinator",
+      "permissions": [
+        "training.self",
+        "training.read"
+      ],
+      "permissionsAllDepartments": [
+        "training.read"
+      ]
+    },
+    {
+      "key": "breathing-apparatus-officer",
+      "permissions": [
+        "training.self",
+        "training.read"
+      ],
+      "permissionsAllDepartments": [
+        "training.read"
+      ]
+    },
+    {
+      "key": "equipment-officer",
+      "permissions": [
+        "training.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "clothing-officer",
+      "permissions": [
+        "training.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "administration",
+      "permissions": [
+        "training.self",
+        "training.read"
+      ],
+      "permissionsAllDepartments": [
+        "training.read"
+      ]
+    },
+    {
+      "key": "commander",
+      "permissions": [
+        "training.*"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "respiratory-protection": [
+    {
+      "key": "member",
+      "permissions": [
+        "respiratory-protection.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "respiratory-protection.self",
+        "respiratory-protection.read",
+        "respiratory-protection.evidence",
+        "respiratory-protection.notify"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "respiratory-protection.self",
+        "respiratory-protection.read"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "course-coordinator",
+      "permissions": [
+        "respiratory-protection.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "equipment-officer",
+      "permissions": [
+        "respiratory-protection.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "clothing-officer",
+      "permissions": [
+        "respiratory-protection.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "administration",
+      "permissions": [
+        "respiratory-protection.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "commander",
+      "permissions": [
+        "respiratory-protection.read"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "breathing-apparatus-officer",
+      "permissions": [
+        "respiratory-protection.*"
+      ],
+      "permissionsAllDepartments": [
+        "respiratory-protection.read",
+        "respiratory-protection.evidence",
+        "respiratory-protection.examinations"
+      ]
+    }
+  ],
+  "compensation": [
+    {
+      "key": "member",
+      "permissions": [
+        "compensation.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "compensation.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "course-coordinator",
+      "permissions": [
+        "compensation.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "equipment-officer",
+      "permissions": [
+        "compensation.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "clothing-officer",
+      "permissions": [
+        "compensation.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "commander",
+      "permissions": [
+        "compensation.read",
+        "compensation.runs.read",
+        "compensation.approve",
+        "compensation.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "compensation.read",
+        "compensation.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "administration",
+      "permissions": [
+        "compensation.read",
+        "compensation.runs",
+        "compensation.runs.read",
+        "compensation.items.manual",
+        "compensation.settings.manage",
+        "compensation.self"
+      ],
+      "permissionsAllDepartments": [
+        "compensation.read"
+      ]
+    }
+  ],
+  "equipment": [
+    {
+      "key": "member",
+      "permissions": [
+        "equipment.defects.report"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "clothing-officer",
+      "permissions": [
+        "equipment.defects.report"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "commander",
+      "permissions": [
+        "equipment.read",
+        "equipment.defects.report"
+      ],
+      "permissionsAllDepartments": [
+        "equipment.read"
+      ]
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "equipment.read",
+        "equipment.write",
+        "equipment.defects.report"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "equipment.read",
+        "equipment.defects.report"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "equipment-officer",
+      "permissions": [
+        "equipment.read",
+        "equipment.write",
+        "equipment.inspect",
+        "equipment.trigger",
+        "equipment.defects.report",
+        "equipment.defects.notify",
+        "equipment.settings.manage"
+      ],
+      "permissionsAllDepartments": [
+        "equipment.read",
+        "equipment.write",
+        "equipment.inspect",
+        "equipment.trigger",
+        "equipment.defects.report"
+      ]
+    },
+    {
+      "key": "equipment-inspections",
+      "permissions": [
+        "equipment.read",
+        "equipment.inspect"
+      ],
+      "permissionsAllDepartments": [
+        "equipment.read",
+        "equipment.inspect"
+      ]
+    },
+    {
+      "key": "equipment-due",
+      "permissions": [
+        "equipment.read",
+        "equipment.trigger"
+      ],
+      "permissionsAllDepartments": [
+        "equipment.read",
+        "equipment.trigger"
+      ]
+    },
+    {
+      "key": "breathing-apparatus-officer",
+      "permissions": [
+        "equipment.read",
+        "equipment.defects.report",
+        "equipment.breathing.write",
+        "equipment.breathing.inspect",
+        "equipment.breathing.notify"
+      ],
+      "permissionsAllDepartments": [
+        "equipment.read",
+        "equipment.breathing.write",
+        "equipment.breathing.inspect"
+      ]
+    }
+  ],
+  "cost-recovery": [
+    {
+      "key": "commander",
+      "permissions": [
+        "cost-recovery.read",
+        "cost-recovery.write",
+        "cost-recovery.issue"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "administration",
+      "permissions": [
+        "cost-recovery.*"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "duty-officer": [
+    {
+      "key": "commander",
+      "permissions": [
+        "duty-officer.*"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "duty-officer",
+      "permissions": [
+        "duty-officer.read",
+        "duty-officer.reports.write",
+        "incidents.reports.read",
+        "incidents.self",
+        "masterdata.persons.directory"
+      ],
+      "permissionsAllDepartments": [
+        "incidents.reports.read",
+        "masterdata.persons.directory"
+      ]
+    },
+    {
+      "key": "administration",
+      "permissions": [
+        "duty-officer.read",
+        "duty-officer.roster.manage"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "promotions": [
+    {
+      "key": "commander",
+      "permissions": [
+        "promotions.*"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "promotions.read",
+        "promotions.propose"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "clothing": [
+    {
+      "key": "member",
+      "permissions": [
+        "clothing.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "commander",
+      "permissions": [
+        "clothing.self",
+        "clothing.read"
+      ],
+      "permissionsAllDepartments": [
+        "clothing.read"
+      ]
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "clothing.self",
+        "clothing.read"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "clothing.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "course-coordinator",
+      "permissions": [
+        "clothing.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "breathing-apparatus-officer",
+      "permissions": [
+        "clothing.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "equipment-officer",
+      "permissions": [
+        "clothing.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "administration",
+      "permissions": [
+        "clothing.self"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "clothing-officer",
+      "permissions": [
+        "clothing.*",
+        "masterdata.persons.read"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "privacy": [
+    {
+      "key": "commander",
+      "permissions": [
+        "privacy.consents"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "privacy.consents"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "personal": [
+    {
+      "key": "commander",
+      "permissions": [
+        "personal.*"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "personal.read",
+        "personal.manage"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "personal.read"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "mp-feuer": [
+    {
+      "key": "commander",
+      "permissions": [
+        "mp-feuer.*"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "info-terminal": [
+    {
+      "key": "commander",
+      "permissions": [
+        "info-terminal.*"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "department-commander",
+      "permissions": [
+        "info-terminal.read",
+        "info-terminal.manage"
+      ],
+      "permissionsAllDepartments": []
+    },
+    {
+      "key": "group-leader",
+      "permissions": [
+        "info-terminal.read"
+      ],
+      "permissionsAllDepartments": []
+    }
+  ],
+  "backup": []
+}
