@@ -209,9 +209,10 @@ describe('training attendance', () => {
   });
 });
 
+const rank = (id: string, name: string, since: string) => post(`/masterdata/persons/${id}/ranks`, { rank: name, since, notes: '' }).expect(201);
+
 describe('ranks of a person', () => {
   it('takes the last of equal dates for the career and the first for the list; a future rank counts for the career only', async () => {
-    const rank = (id: string, name: string, since: string) => post(`/masterdata/persons/${id}/ranks`, { rank: name, since, notes: '' }).expect(201);
     const tie = await person('Gleich', [{ departmentId: ids.musterstadt, from: '2015-01-01', primary: true }]);
     await rank(tie, 'fm', '2018-01-01');
     await rank(tie, 'ofm', '2020-01-01');
