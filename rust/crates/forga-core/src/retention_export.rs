@@ -463,7 +463,7 @@ async fn export_incidents(pool: &PgPool, ids: &[String]) -> Result<HashMap<Strin
                 fields: vec![
                     Field { label_de: "Einsatznummer", label_en: "Incident number", value: dispatch.clone() },
                     Field { label_de: "Stichwort", label_en: "Keyword", value: keyword.clone() },
-                    Field { label_de: "Alarm", label_en: "Alarm", value: alarmed.to_rfc3339() },
+                    Field { label_de: "Alarm", label_en: "Alarm", value: alarmed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) },
                     Field { label_de: "Einsatzort", label_en: "Location", value: loc },
                     Field { label_de: "Meldung", label_en: "Alarm message", value: r.get::<Option<String>, _>("alarm_message").unwrap_or_default() },
                     Field { label_de: "Berichte", label_en: "Reports", value: numbers.join(", ") },
@@ -475,7 +475,7 @@ async fn export_incidents(pool: &PgPool, ids: &[String]) -> Result<HashMap<Strin
                         "id": id,
                         "dispatchNumber": dispatch,
                         "alarmKeyword": keyword,
-                        "alarmedAt": alarmed.to_rfc3339(),
+                        "alarmedAt": alarmed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                         "alarmMessage": r.get::<Option<String>, _>("alarm_message"),
                         "location": location,
                     },
@@ -545,8 +545,8 @@ async fn export_sessions(pool: &PgPool, ids: &[String]) -> Result<HashMap<String
                 title: title.clone(),
                 fields: vec![
                     Field { label_de: "Art", label_en: "Kind", value: type_name },
-                    Field { label_de: "Beginn", label_en: "Start", value: starts.to_rfc3339() },
-                    Field { label_de: "Ende", label_en: "End", value: ends.to_rfc3339() },
+                    Field { label_de: "Beginn", label_en: "Start", value: starts.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) },
+                    Field { label_de: "Ende", label_en: "End", value: ends.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) },
                     Field { label_de: "Thema", label_en: "Topic", value: r.get::<Option<String>, _>("topic").unwrap_or_default() },
                     Field { label_de: "Anwesend", label_en: "Present", value: present.to_string() },
                 ],
@@ -556,8 +556,8 @@ async fn export_sessions(pool: &PgPool, ids: &[String]) -> Result<HashMap<String
                         "title": title,
                         "type": type_key,
                         "topic": r.get::<Option<String>, _>("topic"),
-                        "startsAt": starts.to_rfc3339(),
-                        "endsAt": ends.to_rfc3339(),
+                        "startsAt": starts.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        "endsAt": ends.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                     },
                     "attendance": attendance,
                 }),
@@ -985,7 +985,7 @@ pub async fn offer_zip(
         "kind": "retention-offer",
         "offerId": offer_id,
         "archive": archive,
-        "exportedAt": now.to_rfc3339(),
+        "exportedAt": now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         "records": json_records,
     });
     zip.start_file(text.data, opts)
