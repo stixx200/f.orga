@@ -3,6 +3,9 @@
 //! One row per person and report. Incident = dispatch number, report = department (operational departments only) or
 //! brigade-wide unit (e.g. duty officer) + incident number + begin. Release status, primary report and statistics have
 //! columns of their own. Importing again only replaces reports nobody has edited since (`managed_by` set).
+//! A report is locked only when its status is `released-billing`; a re-import sets the lock from the source status
+//! (it also lifts the lock when the source took the billing release back), because any action of a person in f.orga
+//! clears `managed_by` and the report is then no longer touched.
 //!
 //! The import runs in one transaction: an apply is taken over completely or not at all, a dry run executes the same
 //! statements and rolls them back, so the preview shows what the apply would do (numbers, primary reports, …).
@@ -1111,7 +1114,8 @@ async fn run_personnel(
             }
             let returned_at = if end_time > begin { end_time } else { begin + Duration::hours(1) };
             let departed_at = time(f("departed"));
-            let locked = status != "draft";
+            // Only a report released for billing is locked; every other status stays editable in f.orga.
+            let locked = locks_on_import(status);
 
             // Chargeable applies to the whole incident; one department's report marking it is enough.
             if yes(f("chargeable")) {
@@ -1528,9 +1532,24 @@ async fn insert_vehicle(
     Ok(())
 }
 
+/// Only a report released for billing is locked by the import; every other status stays editable.
+fn locks_on_import(status: &str) -> bool {
+    status == "released-billing"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locks_only_reports_released_for_billing() {
+        for text in ["", "Entwurf", "Freigabe Entschädigung", "Entschädigung ok", "irgendwas Unbekanntes"] {
+            assert!(!locks_on_import(status_of(text)), "{text}");
+        }
+        for text in ["Freigabe Abrechnung", "zur Abrechnung freigegeben", "released-billing"] {
+            assert!(locks_on_import(status_of(text)), "{text}");
+        }
+    }
 
     fn values(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
