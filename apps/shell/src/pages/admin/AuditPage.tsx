@@ -210,7 +210,7 @@ function AuditLogView() {
   return (
     <Stack gap="lg">
       <Group align="flex-end" wrap="nowrap" gap="xs">
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 6 }} style={{ flex: 1 }}>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 6 }} style={{ flex: 1, minWidth: 0 }}>
         <DateInput label={t('audit.from')} value={from} onChange={setFrom} valueFormat="DD.MM.YYYY" clearable />
         <DateInput label={t('audit.to')} value={to} onChange={setTo} valueFormat="DD.MM.YYYY" clearable />
         <Select label={t('audit.user')} placeholder={t('audit.allUsers')} data={(options?.users ?? []).map((u) => ({ value: u.id, label: u.name }))} value={userId} onChange={setUserId} searchable clearable />
