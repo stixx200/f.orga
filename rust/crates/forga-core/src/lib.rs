@@ -41,6 +41,7 @@ pub mod jobs;
 pub mod list_names;
 pub mod lists;
 pub mod mail;
+pub mod migrate;
 pub mod mfa_enrolment;
 pub mod module_grants;
 pub mod modules_api;

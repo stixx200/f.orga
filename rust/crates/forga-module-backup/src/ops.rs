@@ -96,10 +96,24 @@ async fn build_manifest(
     loaded: &Loaded,
     instance_id: &str,
 ) -> Result<Value, BackupError> {
-    let migrations: Vec<String> = sqlx::query_scalar("select name from forga_migrations order by id")
-        .fetch_all(pool)
+    // The record of the Nest server exists only on databases it migrated; the version table of the Rust migrator on all.
+    let migrations: Vec<String> = if sqlx::query_scalar::<_, bool>("select to_regclass('public.forga_migrations') is not null")
+        .fetch_one(pool)
         .await
-        .unwrap_or_else(forga_core::error::log_default);
+        .unwrap_or(false)
+    {
+        sqlx::query_scalar("select name from public.forga_migrations order by id")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_else(forga_core::error::log_default)
+    } else {
+        Vec::new()
+    };
+    let schema_version: Option<i32> = sqlx::query_scalar("select max(version) from public.forga_schema_migrations")
+        .fetch_one(pool)
+        .await
+        .ok()
+        .flatten();
     let modules: Vec<Value> = MODULE_IDS
         .iter()
         .map(|id| json!({ "id": id, "version": APP_VERSION, "plugin": false }))
@@ -115,6 +129,7 @@ async fn build_manifest(
         "trigger": trigger,
         "modules": modules,
         "migrations": migrations,
+        "schemaVersion": schema_version,
         "postgres": {
             "server": pg::server_version(pool).await,
             "dump": pg::client_version().await,

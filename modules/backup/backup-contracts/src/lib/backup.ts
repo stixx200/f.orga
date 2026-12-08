@@ -106,6 +106,8 @@ export const BackupManifest = z.object({
   modules: z.array(z.object({ id: z.string(), version: z.string(), plugin: z.boolean().default(false) })),
   /** Executed migrations (names), to refuse backups of a version this server does not know. */
   migrations: z.array(z.string()),
+  /** Version of the Rust migrator (`public.forga_schema_migrations`) the backup was taken at; missing in older backups. */
+  schemaVersion: z.number().int().nullable().optional(),
   postgres: z.object({ server: z.string().nullable(), dump: z.string().nullable() }),
   counts: BackupCounts,
   includes: z.object({ plugins: z.boolean(), settings: z.boolean() }),
