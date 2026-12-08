@@ -38,7 +38,7 @@ const MATCHING_RULE_IN_CHAIN: &str = "1.2.840.113556.1.4.1941";
 pub enum Mode {
     /// Only the accounts of the list `users`.
     Listed,
-    /// All accounts except those with administrative rights (they stay local, like the manual OIDC link).
+    /// All accounts except administrator accounts (they stay local).
     AllUnprivileged,
 }
 
@@ -208,9 +208,9 @@ impl DirectorySettings {
     }
 
     /// Whether an f.orga account is verified by the directory: the accounts of the list, or all accounts of the
-    /// mode `all`. Accounts with administrative rights stay local in every mode.
-    pub fn binds_account(&self, user_id: Uuid, privileged: bool) -> bool {
-        if !self.usable() || privileged {
+    /// mode `all`. Administrator accounts (see `oidc::is_administrator_account`) stay local in every mode.
+    pub fn binds_account(&self, user_id: Uuid, excluded: bool) -> bool {
+        if !self.usable() || excluded {
             return false;
         }
         match self.mode {
@@ -707,6 +707,21 @@ mod tests {
         let group = settings(json!({ "enabled": true, "urls": ["ldaps://dc1"], "domain": "EXAMPLE", "groupDn": "CN=f,DC=x" }));
         assert_eq!(group.problems(), vec!["directory.groupNeedsServiceAccount"]);
         assert_eq!(settings(json!({ "urls": ["http://dc1"], "domain": "E" })).problems(), vec!["directory.badUrl"]);
+    }
+
+    #[test]
+    fn only_administrators_are_excluded_from_the_directory() {
+        let grant = |ids: &[&str]| -> std::collections::HashMap<String, Value> { ids.iter().map(|i| ((*i).to_string(), json!("brigade"))).collect() };
+        // Administrator (`*` expands to every right, including core.*).
+        let admin: std::collections::HashMap<String, Value> = crate::auth::grants_from_assignments(
+            &[crate::auth::RoleGrantInput { permissions: vec!["*".into()], permissions_all_departments: vec![], department_id: None }],
+            &std::collections::HashMap::new(),
+        );
+        assert!(crate::oidc::is_administrator_account(&admin));
+        assert!(crate::oidc::is_administrator_account(&grant(&["core.users.manage"])));
+        // Commander-like roles and brigade-wide module management may use the directory.
+        assert!(!crate::oidc::is_administrator_account(&grant(&["masterdata.persons.read", "incidents.read", "clothing.manage"])));
+        assert!(!crate::oidc::is_administrator_account(&grant(&[])));
     }
 
     #[test]

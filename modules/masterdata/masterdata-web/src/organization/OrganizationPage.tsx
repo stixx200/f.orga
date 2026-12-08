@@ -38,12 +38,14 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Tree({ departments, parentId, selected, onSelect, counts }: {
+function Tree({ departments, parentId, selected, onSelect, counts, showCount }: {
   departments: Department[];
   parentId: string | null;
   selected: string | null;
   onSelect: (id: string) => void;
   counts: Map<string, number>;
+  /** Without the right to read persons of a department the count is unknown, not 0: it is left out. */
+  showCount: (departmentId: string) => boolean;
 }) {
   const { t } = useTranslation('masterdata');
   const ids = new Set(departments.map((d) => d.id));
@@ -56,11 +58,11 @@ function Tree({ departments, parentId, selected, onSelect, counts }: {
         active={d.id === selected}
         onClick={() => onSelect(d.id)}
         label={<Text fw={700} size="sm">{d.name}</Text>}
-        description={`${t(`departmentType.${d.type}`)} · ${t('organization.members', { count: counts.get(d.id) ?? 0 })}`}
+        description={showCount(d.id) ? `${t(`departmentType.${d.type}`)} · ${t('organization.members', { count: counts.get(d.id) ?? 0 })}` : t(`departmentType.${d.type}`)}
         defaultOpened
         childrenOffset={24}
       >
-        {nested ? <Tree departments={departments} parentId={d.id} selected={selected} onSelect={onSelect} counts={counts} /> : undefined}
+        {nested ? <Tree departments={departments} parentId={d.id} selected={selected} onSelect={onSelect} counts={counts} showCount={showCount} /> : undefined}
       </NavLink>
     );
   });
@@ -205,6 +207,7 @@ function Detail({ department, edit }: { department: Department; edit: (editing: 
   const { data: members = [] } = usePersons(department.id);
   const canManage = can(session, MANAGE, department.id);
   const canMembers = can(session, PERSONS_WRITE, department.id);
+  const canRead = can(session, READ, department.id);
   const own = { stations: stations.filter((s) => s.departmentId === department.id), vehicles: vehicles.filter((v) => v.departmentId === department.id) };
   const person = (id: string | null) => members.find((m) => m.id === id);
   const parent = departments.find((d) => d.id === department.parentId);
@@ -234,8 +237,8 @@ function Detail({ department, edit }: { department: Department; edit: (editing: 
           <Row label={t('department.statistics')}>{t(department.statisticsRelevant ? 'organization.countsInStatistics' : 'organization.notInStatistics')}</Row>
           <Row label={t('department.specialTasks')}>{department.specialTasks.length ? <Group gap={4}>{department.specialTasks.map((s) => <StatusBadge key={s}>{t(`specialTask.${s}`)}</StatusBadge>)}</Group> : ''}</Row>
         </Stack>
-        <SimpleGrid cols={3} mt="md">
-          <KpiTile value={members.filter((m) => m.status === 'active' || m.status === 'probation').length} label={t('organization.active')} />
+        <SimpleGrid cols={canRead ? 3 : 2} mt="md">
+          {canRead && <KpiTile value={members.filter((m) => m.status === 'active' || m.status === 'probation').length} label={t('organization.active')} />}
           <KpiTile value={own.vehicles.filter((v) => v.status !== 'retired').length} label={t('organization.vehicles')} />
           <KpiTile value={own.stations.length} label={t('organization.stations')} />
         </SimpleGrid>
@@ -280,7 +283,7 @@ function Detail({ department, edit }: { department: Department; edit: (editing: 
       </Panel>
       <StationSections stations={own.stations} />
       {(canManage || can(session, READ, department.id)) && <Groups department={department} canEdit={canManage} edit={edit} />}
-      <Members department={department} canEdit={canMembers} />
+      {canRead && <Members department={department} canEdit={canMembers} />}
     </Stack>
   );
 }
@@ -314,7 +317,7 @@ export function OrganizationPage() {
         <Grid gap="lg">
           <Grid.Col span={{ base: 12, md: 4 }}>
             <Panel title={brigade?.name ?? t('organization.brigade')} p="sm">
-              <Tree departments={departments} parentId={null} selected={current?.id ?? null} onSelect={setSelected} counts={counts} />
+              <Tree departments={departments} parentId={null} selected={current?.id ?? null} onSelect={setSelected} counts={counts} showCount={(id) => can(session, READ, id)} />
             </Panel>
           </Grid.Col>
           <Grid.Col span={{ base: 12, md: 8 }} ref={detail}>{current && <Detail key={current.id} department={current} edit={setEditing} />}</Grid.Col>

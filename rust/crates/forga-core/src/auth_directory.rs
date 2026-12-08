@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::auth::AuthState;
 use crate::directory::{self, DirectoryError, DirectorySettings, LoginName};
 use crate::error::ApiResult;
-use crate::oidc::is_privileged;
+use crate::oidc::is_administrator_account;
 
 /// An f.orga account the directory verifies, with the outcome of the check.
 pub enum DirectoryCheck {
@@ -25,8 +25,8 @@ pub async fn directory_binds_in(pool: &sqlx::PgPool, settings: &DirectorySetting
         return Ok(false);
     }
     if settings.binds_account(user_id, false) {
-        let privileged = is_privileged(&crate::auth::load_held_permissions(pool, user_id).await?);
-        return Ok(settings.binds_account(user_id, privileged));
+        let excluded = is_administrator_account(&crate::auth::load_held_permissions(pool, user_id).await?);
+        return Ok(settings.binds_account(user_id, excluded));
     }
     Ok(false)
 }
@@ -51,8 +51,8 @@ impl AuthState {
         Ok(DirectorySettings::load(&self.db.pool, self.config.secret_key.as_deref()).await?)
     }
 
-    /// Whether the directory verifies the account: listed (or all, in the mode `all`) and without administrative
-    /// rights (those stay local).
+    /// Whether the directory verifies the account: listed (or all, in the mode `all`) and not an administrator
+    /// account (those stay local).
     pub async fn directory_binds(&self, settings: &DirectorySettings, user_id: Uuid) -> ApiResult<bool> {
         directory_binds_in(&self.db.pool, settings, user_id).await
     }

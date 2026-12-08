@@ -1,4 +1,4 @@
-import { ADMIN, download, expect, login, test } from '../../../e2e/support';
+import { ADMIN, api, download, expect, login, restore, test } from '../../../e2e/support';
 
 test('forgotten password and reset page', async ({ page }) => {
   await page.goto('/');
@@ -44,4 +44,25 @@ test('global search, data protection and export', async ({ browser }) => {
   // The modules page lists the installed modules.
   await page.goto('/admin/modules');
   await expect(page.getByRole('heading', { name: 'Module', level: 1 })).toBeVisible();
+});
+
+/** Without a role there are no lists: the navigation has no "Listen" entry, the page itself still explains it. */
+test('navigation hides lists for an account without lists', async ({ browser }) => {
+  const admin = await login(browser, ADMIN.username);
+  const username = `e2e-nolists-${Date.now()}`;
+  const password = 'Leiter-Schlauch-Abend-2026';
+  const created = await api<{ id: string }>(admin, 'POST', 'core/users', { username, displayName: 'E2E Ohne Listen', password, roles: [] });
+  try {
+    const page = await login(browser, username, { password, stepUp: false });
+    await expect(page.getByRole('link', { name: 'Startseite' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Listen', exact: true })).toHaveCount(0);
+    await page.goto('/lists');
+    await expect(page.getByText('Für Ihre Rollen gibt es keine Listen.')).toBeVisible();
+    // The administrator holds lists: the entry is there.
+    await expect(admin.getByRole('link', { name: 'Listen', exact: true })).toBeVisible();
+  } finally {
+    await restore('the e2e user', async () => {
+      await api(admin, 'PUT', `core/users/${created.id}`, { username, displayName: 'E2E Ohne Listen', roles: [], active: false });
+    });
+  }
 });

@@ -208,10 +208,13 @@ describe.skipIf(!enabled)('sign-in with Active Directory', () => {
     // The history of the settings names the change, the audit log marks the account.
     const history = (await get('/core/history/core.setting/directory').expect(200)).body as { changes: Record<string, unknown> }[];
     expect(JSON.stringify(history)).not.toContain('service-secret');
-    // A local password does not go with it, and administrative rights stay local.
+    // A local password does not go with it, and administrators stay local.
     expect((await post('/core/users', { username: 'mitpasswort', displayName: 'Mit Passwort', password: 'lokales-passwort-9', directory: true, roles: [] }).expect(400)).body.code).toBe('users.directoryNoPassword');
     const role = (await post('/core/roles', { name: 'Benutzerverwaltung AD', permissions: ['core.users.manage'] }).expect(201)).body.id;
     expect((await post('/core/users', { username: 'verwalter', displayName: 'Verwalter', directory: true, roles: [{ roleId: role, departmentId: null }] }).expect(400)).body.code).toBe('users.directoryNotForAdministrators');
+    // Only administrators of f.orga stay local: a brigade-wide management right of a module does not (it does for OIDC).
+    const moduleRole = (await post('/core/roles', { name: 'Kleiderkammer AD', permissions: ['clothing.manage'] }).expect(201)).body.id;
+    expect((await post('/core/users', { username: 'kleiderwart', displayName: 'Kleiderwart', directory: true, roles: [{ roleId: moduleRole, departmentId: null }] }).expect(201)).body).toMatchObject({ directory: true, directoryAllowed: true });
     // In the list of users the page sees which accounts the directory verifies and which must stay local.
     const users = (await get('/core/users').expect(200)).body as { username: string; directory?: boolean; directoryAllowed?: boolean }[];
     expect(users.find((u) => u.username === 'ggeschachtelt')).toMatchObject({ directory: true, directoryAllowed: true });
