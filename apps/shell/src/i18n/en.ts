@@ -396,7 +396,6 @@ export const en: typeof de = {
       text: 'All data of a module as a JSON file with IDs, e.g. for a move or analyses elsewhere. Every export is recorded in the audit log.',
       module: 'Export {{module}}',
       personHint: 'The data access request for a single person (Art. 15 GDPR) is in the person file.',
-      api: 'Description of the interfaces (OpenAPI):',
     },
     brigade: {
       title: 'Brigade details',

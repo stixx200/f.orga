@@ -395,7 +395,6 @@ export const de = {
       text: 'Alle Daten eines Moduls als JSON-Datei mit IDs, z. B. für einen Umzug oder Auswertungen außerhalb. Jeder Export steht im Audit-Log.',
       module: '{{module}} exportieren',
       personHint: 'Die Auskunft zu einer einzelnen Person (Art. 15 DSGVO) gibt es in der Personalakte.',
-      api: 'Beschreibung der Schnittstellen (OpenAPI):',
     },
     brigade: {
       title: 'Angaben der Feuerwehr',

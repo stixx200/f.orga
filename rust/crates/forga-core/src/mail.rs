@@ -409,6 +409,17 @@ mod tests {
     }
 
     #[test]
+    fn error_codes_name_what_to_fix_in_the_smtp_settings() {
+        // The cases of the Nest spec as lettre reports them: SMTP status, TLS flag, timeout flag, message.
+        assert_eq!(classify(Some(535), false, false, "Invalid login"), "mail.authFailed");
+        assert_eq!(classify(None, false, false, "connect ECONNREFUSED"), "mail.connectionFailed");
+        assert_eq!(classify(None, false, true, "Greeting never received"), "mail.connectionFailed");
+        assert_eq!(classify(None, false, false, "self-signed certificate"), "mail.tlsFailed");
+        assert_eq!(classify(Some(550), false, false, "Recipient rejected"), "mail.rejected");
+        assert_eq!(classify(None, false, false, "something else"), "mail.sendFailed");
+    }
+
+    #[test]
     fn impersonation_mail_links_the_profile_when_the_url_is_known() {
         let de = impersonation_mail("a@b.de", "Erika", true, "Admin", "Support", Some("https://f.example/"));
         assert_eq!(de.subject, "f.orga: Ein Administrator hat sich als Sie angemeldet");

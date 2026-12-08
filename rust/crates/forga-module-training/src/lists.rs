@@ -409,22 +409,122 @@ fn register_service_book() {
     });
 }
 
-/// Nest `MemberPeriods` membership interval.
-#[derive(Clone)]
-struct MemberPeriod {
-    from: String,
-    to: Option<String>,
-    department_id: String,
-    primary: bool,
+/// A session counting for the participation, with its attendance (Nest `CountedSession`).
+pub(crate) struct CountedSession {
+    pub(crate) starts_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) ends_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) department_ids: Vec<String>,
+    pub(crate) attendance: Vec<AttendanceIn>,
 }
 
-struct MemberPeriods {
-    id: String,
-    periods: Vec<MemberPeriod>,
+pub(crate) struct AttendanceIn {
+    pub(crate) person_id: String,
+    pub(crate) status: String,
+    pub(crate) from: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) to: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// One row of the participation (Nest `Participation`).
+#[derive(Debug, PartialEq)]
+pub(crate) struct ParticipationRow {
+    pub(crate) person_id: String,
+    pub(crate) department_id: Option<String>,
+    pub(crate) sessions: i64,
+    pub(crate) present: i64,
+    pub(crate) excused: i64,
+    pub(crate) rate: i64,
+    pub(crate) hours: f64,
+}
+
+/// Nest `participation()`: the sessions that concern a person are those of the departments the person was a member of
+/// on the day (only `department`, when given) plus those the person is listed in (e.g. as a guest).
+pub(crate) fn participation_rows(
+    sessions: &[CountedSession],
+    members: &[MemberPeriods],
+    to: &str,
+    department: Option<&str>,
+) -> Vec<ParticipationRow> {
+    #[derive(Default)]
+    struct Totals {
+        sessions: i64,
+        present: i64,
+        excused: i64,
+        hours: f64,
+    }
+    let mut by_person: HashMap<String, Totals> = HashMap::new();
+    for session in sessions {
+        let date = berlin_date(session.starts_at);
+        let departments: Vec<&str> = match department {
+            Some(filter) => vec![filter],
+            None => session.department_ids.iter().map(String::as_str).collect(),
+        };
+        let mut concerned: HashSet<&str> = members
+            .iter()
+            .filter(|m| {
+                m.periods.iter().any(|p| {
+                    departments.contains(&p.department_id.as_str())
+                        && p.from.as_str() <= date.as_str()
+                        && p.to.as_deref().is_none_or(|t| t >= date.as_str())
+                })
+            })
+            .map(|m| m.id.as_str())
+            .collect();
+        for a in &session.attendance {
+            concerned.insert(a.person_id.as_str());
+        }
+        for person_id in concerned {
+            by_person.entry(person_id.to_string()).or_default().sessions += 1;
+        }
+        for a in &session.attendance {
+            let entry = by_person.entry(a.person_id.clone()).or_default();
+            if a.status == "present" {
+                entry.present += 1;
+                entry.hours += hours(a.from.unwrap_or(session.starts_at), a.to.unwrap_or(session.ends_at));
+            } else if a.status == "excused" {
+                entry.excused += 1;
+            }
+        }
+    }
+    let by_id: HashMap<&str, &MemberPeriods> = members.iter().map(|m| (m.id.as_str(), m)).collect();
+    by_person
+        .into_iter()
+        .map(|(person_id, t)| {
+            let primary = by_id.get(person_id.as_str()).and_then(|m| {
+                m.periods
+                    .iter()
+                    .filter(|p| p.primary && p.from.as_str() <= to)
+                    .max_by(|a, b| a.from.cmp(&b.from))
+            });
+            let rate = if t.sessions > 0 { ((t.present as f64 / t.sessions as f64) * 100.0).round() as i64 } else { 0 };
+            ParticipationRow {
+                department_id: primary.map(|p| p.department_id.clone()),
+                sessions: t.sessions,
+                present: t.present,
+                excused: t.excused,
+                rate,
+                hours: (t.hours * 10.0).round() / 10.0,
+                person_id,
+            }
+        })
+        .collect()
+}
+
+/// Nest `MemberPeriods` membership interval.
+#[derive(Clone)]
+pub(crate) struct MemberPeriod {
+    pub(crate) from: String,
+    pub(crate) to: Option<String>,
+    pub(crate) department_id: String,
+    pub(crate) primary: bool,
+}
+
+pub(crate) struct MemberPeriods {
+    pub(crate) id: String,
+    pub(crate) periods: Vec<MemberPeriod>,
 }
 
 /// Nest `directory.memberPeriods()` — Art. 18 restricted persons left out while privacy is active.
-async fn member_periods(auth: &forga_core::auth::AuthState) -> forga_core::error::ApiResult<Vec<MemberPeriods>> {
+pub(crate) async fn member_periods(auth: &forga_core::auth::AuthState) -> forga_core::error::ApiResult<Vec<MemberPeriods>> {
     let not_restricted = forga_core::privacy::not_restricted_sql(&auth.db.pool, "p.id::text").await;
     let sql = format!(
         r#"select p.id::text as id, m."from"::text as "from", m."to"::text as "to",
@@ -498,104 +598,50 @@ fn register_participation() {
             let counted_sessions = counted.len();
             let session_ids: Vec<Uuid> = counted.iter().map(|r| r.get("id")).collect();
             let members = member_periods(&auth).await?;
-            #[derive(Default)]
-            struct Totals {
-                sessions: i64,
-                present: i64,
-                excused: i64,
-                hours: f64,
-            }
-            let mut by_person: HashMap<String, Totals> = HashMap::new();
-            let attendance_by_session: HashMap<Uuid, Vec<(String, String, Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>)>> =
-                if session_ids.is_empty() {
-                    HashMap::new()
-                } else {
-                    let attendance = sqlx::query(
-                        r#"select a.session_id, a.person_id, a.status, a."from", a."to"
-                           from training.attendance a where a.session_id = any($1)"#,
-                    )
-                    .bind(&session_ids)
-                    .fetch_all(&auth.db.pool)
-                    .await?;
-                    let mut map: HashMap<Uuid, Vec<_>> = HashMap::new();
-                    for a in attendance {
-                        map.entry(a.get("session_id")).or_default().push((
-                            a.get::<String, _>("person_id"),
-                            a.get::<String, _>("status"),
-                            a.get("from"),
-                            a.get("to"),
-                        ));
-                    }
-                    map
-                };
-            for session in &counted {
-                let sid: Uuid = session.get("id");
-                let starts: chrono::DateTime<chrono::Utc> = session.get("starts_at");
-                let ends: chrono::DateTime<chrono::Utc> = session.get("ends_at");
-                let depts: Vec<String> = session.get("department_ids");
-                let date = berlin_date(starts);
-                let departments: Vec<&str> = if let Some(filter) = department_id {
-                    vec![filter]
-                } else {
-                    depts.iter().map(String::as_str).collect()
-                };
-                let mut concerned: HashSet<String> = members
-                    .iter()
-                    .filter(|m| {
-                        m.periods.iter().any(|p| {
-                            departments.iter().any(|d| *d == p.department_id)
-                                && p.from.as_str() <= date.as_str()
-                                && p.to.as_deref().is_none_or(|t| t >= date.as_str())
-                        })
-                    })
-                    .map(|m| m.id.clone())
-                    .collect();
-                let attendance = attendance_by_session.get(&sid).cloned().unwrap_or_default();
-                for (pid, _, _, _) in &attendance {
-                    concerned.insert(pid.clone());
-                }
-                for person_id in &concerned {
-                    by_person.entry(person_id.clone()).or_default().sessions += 1;
-                }
-                for (pid, status, from_t, to_t) in attendance {
-                    let entry = by_person.entry(pid).or_default();
-                    if status == "present" {
-                        entry.present += 1;
-                        entry.hours += hours(from_t.unwrap_or(starts), to_t.unwrap_or(ends));
-                    } else if status == "excused" {
-                        entry.excused += 1;
-                    }
+            let mut attendance_by_session: HashMap<Uuid, Vec<AttendanceIn>> = HashMap::new();
+            if !session_ids.is_empty() {
+                let attendance = sqlx::query(
+                    r#"select a.session_id, a.person_id, a.status, a."from", a."to"
+                       from training.attendance a where a.session_id = any($1)"#,
+                )
+                .bind(&session_ids)
+                .fetch_all(&auth.db.pool)
+                .await?;
+                for a in attendance {
+                    attendance_by_session.entry(a.get("session_id")).or_default().push(AttendanceIn {
+                        person_id: a.get("person_id"),
+                        status: a.get("status"),
+                        from: a.get("from"),
+                        to: a.get("to"),
+                    });
                 }
             }
-            let by_id: HashMap<&str, &MemberPeriods> =
-                members.iter().map(|m| (m.id.as_str(), m)).collect();
-            let ids: Vec<String> = by_person.keys().cloned().collect();
+            let counted_inputs: Vec<CountedSession> = counted
+                .iter()
+                .map(|session| CountedSession {
+                    starts_at: session.get("starts_at"),
+                    ends_at: session.get("ends_at"),
+                    department_ids: session.get("department_ids"),
+                    attendance: attendance_by_session.remove(&session.get::<Uuid, _>("id")).unwrap_or_default(),
+                })
+                .collect();
+            let computed = participation_rows(&counted_inputs, &members, &to, department_id);
+            let ids: Vec<String> = computed.iter().map(|r| r.person_id.clone()).collect();
             let names = person_names(&auth, &ids).await?;
             let (_, shorts) = dept_labels(&auth).await?;
-            let mut rows: Vec<Value> = by_person
+            let mut rows: Vec<Value> = computed
                 .into_iter()
-                .filter(|(id, _)| names.contains_key(id))
-                .map(|(id, t)| {
-                    let primary = by_id.get(id.as_str()).and_then(|m| {
-                        m.periods
-                            .iter()
-                            .filter(|p| p.primary && p.from.as_str() <= to.as_str())
-                            .max_by(|a, b| a.from.cmp(&b.from))
-                    });
-                    let dept = primary.map(|p| p.department_id.as_str()).unwrap_or("");
-                    let rate = if t.sessions > 0 {
-                        ((t.present as f64 / t.sessions as f64) * 100.0).round()
-                    } else {
-                        0.0
-                    };
+                .filter(|r| names.contains_key(&r.person_id))
+                .map(|r| {
+                    let dept = r.department_id.as_deref().unwrap_or("");
                     json!({
-                        "name": names.get(&id).cloned().unwrap_or_default(),
+                        "name": names.get(&r.person_id).cloned().unwrap_or_default(),
                         "department": shorts.get(dept).cloned().unwrap_or_default(),
-                        "sessions": t.sessions,
-                        "present": t.present,
-                        "excused": t.excused,
-                        "rate": rate,
-                        "hours": (t.hours * 10.0).round() / 10.0,
+                        "sessions": r.sessions,
+                        "present": r.present,
+                        "excused": r.excused,
+                        "rate": r.rate as f64,
+                        "hours": r.hours,
                     })
                 })
                 .collect();
@@ -876,4 +922,78 @@ fn empty(name: &Value, language: &str, columns: Value) -> forga_core::error::Api
         purpose: None,
         person_ids: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    const A: &str = "00000000-0000-4000-8000-00000000000a";
+    const B: &str = "00000000-0000-4000-8000-00000000000b";
+
+    fn member(id: &str, department: &str, from: &str) -> MemberPeriods {
+        MemberPeriods {
+            id: id.into(),
+            periods: vec![MemberPeriod { from: from.into(), to: None, department_id: department.into(), primary: true }],
+        }
+    }
+
+    fn session(day: (i32, u32, u32), departments: &[&str], attendance: &[(&str, &str)]) -> CountedSession {
+        CountedSession {
+            starts_at: chrono::Utc.with_ymd_and_hms(day.0, day.1, day.2, 17, 0, 0).unwrap(),
+            ends_at: chrono::Utc.with_ymd_and_hms(day.0, day.1, day.2, 19, 0, 0).unwrap(),
+            department_ids: departments.iter().map(|d| d.to_string()).collect(),
+            attendance: attendance
+                .iter()
+                .map(|(p, s)| AttendanceIn { person_id: p.to_string(), status: s.to_string(), from: None, to: None })
+                .collect(),
+        }
+    }
+
+    fn row<'a>(rows: &'a [ParticipationRow], id: &str) -> &'a ParticipationRow {
+        rows.iter().find(|r| r.person_id == id).expect("row")
+    }
+
+    #[test]
+    fn counts_only_the_sessions_of_the_own_departments_while_a_member() {
+        let rows = participation_rows(
+            &[
+                session((2026, 2, 1), &[A], &[("anna", "present")]),
+                session((2026, 3, 1), &[A], &[("anna", "excused")]),
+                session((2026, 3, 2), &[B], &[("ben", "present")]),
+                // Before Carl joined A.
+                session((2026, 1, 15), &[A], &[]),
+            ],
+            &[member("anna", A, "2020-01-01"), member("ben", B, "2020-01-01"), member("carl", A, "2026-02-15")],
+            "2026-12-31",
+            None,
+        );
+        let anna = row(&rows, "anna");
+        assert_eq!((anna.department_id.as_deref(), anna.sessions, anna.present, anna.excused, anna.rate), (Some(A), 3, 1, 1, 33));
+        assert_eq!(anna.hours, 2.0);
+        let ben = row(&rows, "ben");
+        assert_eq!((ben.department_id.as_deref(), ben.sessions, ben.present, ben.rate), (Some(B), 1, 1, 100));
+        let carl = row(&rows, "carl");
+        assert_eq!((carl.sessions, carl.present, carl.rate), (1, 0, 0));
+    }
+
+    #[test]
+    fn counts_a_session_a_guest_attended_for_the_guest() {
+        let rows = participation_rows(&[session((2026, 2, 1), &[A], &[("ben", "present")])], &[member("ben", B, "2020-01-01")], "2026-12-31", None);
+        assert_eq!(rows.len(), 1);
+        let ben = row(&rows, "ben");
+        assert_eq!((ben.sessions, ben.present, ben.rate), (1, 1, 100));
+    }
+
+    #[test]
+    fn limits_the_members_to_the_chosen_department() {
+        let rows = participation_rows(
+            &[session((2026, 2, 1), &[A, B], &[])],
+            &[member("anna", A, "2020-01-01"), member("ben", B, "2020-01-01")],
+            "2026-12-31",
+            Some(A),
+        );
+        assert_eq!(rows.iter().map(|r| r.person_id.as_str()).collect::<Vec<_>>(), vec!["anna"]);
+    }
 }

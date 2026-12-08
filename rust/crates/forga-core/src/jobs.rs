@@ -183,6 +183,16 @@ fn never(_: &Config) -> bool {
     false
 }
 
+/// Tick of the backup scheduler: one minute; tests shorten it with `FORGA_BACKUP_SCHEDULER_TICK_MS` (not in production).
+fn backup_tick() -> Duration {
+    let production = std::env::var("FORGA_STAGE").map(|s| s == "production").unwrap_or(false);
+    let tick = std::env::var("FORGA_BACKUP_SCHEDULER_TICK_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|ms| *ms >= 50);
+    match tick {
+        Some(ms) if !production => Duration::from_millis(ms),
+        _ => MINUTE,
+    }
+}
+
 fn is_test_stage(c: &Config) -> bool {
     c.stage == "test"
 }
@@ -245,7 +255,7 @@ fn specs() -> Vec<JobSpec> {
             cadence: "every minute (due check + daily restore-DB cleanup)",
             nest_file: "modules/backup/backup-api/src/lib/backups/scheduler.ts",
             kind: JobKind::Partial,
-            schedule: Schedule::Interval { delay: MINUTE, every: MINUTE },
+            schedule: Schedule::Interval { delay: backup_tick(), every: backup_tick() },
             handler: |c| Box::pin(backup_scheduled(c)),
             // Nest also ticks in the test stage (real-data restore cleanup) when the gate is off.
             force_when: is_test_stage,
@@ -583,5 +593,15 @@ mod tests {
     fn next_daily_same_day_when_before_hour() {
         let now = Utc.with_ymd_and_hms(2026, 1, 10, 1, 0, 0).unwrap();
         assert_eq!(next_daily_berlin(now, 4), Utc.with_ymd_and_hms(2026, 1, 10, 3, 0, 0).unwrap());
+    }
+
+    #[test]
+    fn next_refresh_runs_today_at_4_berlin_time_or_tomorrow_once_that_has_passed() {
+        // 2026-10-25 is the end of summer time: 4:00 is 03:00 UTC.
+        let at = |y, m, d, h, min| Utc.with_ymd_and_hms(y, m, d, h, min, 0).unwrap();
+        assert_eq!(next_daily_berlin(at(2026, 10, 25, 1, 30), 4), at(2026, 10, 25, 3, 0));
+        assert_eq!(next_daily_berlin(at(2026, 10, 25, 3, 0), 4), at(2026, 10, 26, 3, 0));
+        // Summer time: 4:00 is 02:00 UTC.
+        assert_eq!(next_daily_berlin(at(2026, 7, 1, 12, 0), 4), at(2026, 7, 2, 2, 0));
     }
 }

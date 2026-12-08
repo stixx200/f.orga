@@ -744,4 +744,15 @@ mod tests {
         assert!(parse_input(json!({ "name": "a" }), true).is_err());
         assert!(parse_input(json!({ "name": "a", "version": 1 }), true).is_ok());
     }
+
+    #[test]
+    fn device_keys_are_random_url_safe_and_checked_by_their_sha256() {
+        let key = generate_device_key();
+        assert!(key.starts_with("fit_"));
+        assert!(key[4..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert_ne!(generate_device_key(), key);
+        assert_eq!(hash_secret(&key), hash_secret(&key));
+        assert_ne!(hash_secret(&key), hash_secret(&format!("{key}x")));
+        assert_eq!(hash_secret(&key).len(), 64);
+    }
 }

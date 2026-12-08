@@ -245,4 +245,16 @@ mod tests {
         assert_eq!(parse_result("no concerns under conditions"), Some(Some("no-concerns-conditional")));
         assert_eq!(parse_result("unbekannt"), None);
     }
+
+    #[test]
+    fn reads_the_results_of_the_certificate_and_keeps_befristete_bedenken_as_concerns() {
+        assert_eq!(parse_result(""), Some(None));
+        assert_eq!(parse_result("keine gesundheitlichen Bedenken"), Some(Some("no-concerns")));
+        assert_eq!(parse_result("befristet keine Bedenken"), Some(Some("no-concerns-limited")));
+        assert_eq!(parse_result("Keine Bedenken unter bestimmten Voraussetzungen"), Some(Some("no-concerns-conditional")));
+        assert_eq!(parse_result("dauernde gesundheitliche Bedenken"), Some(Some("concerns")));
+        assert_eq!(parse_result("befristete gesundheitliche Bedenken"), Some(Some("concerns")));
+        assert_eq!(parse_result("no-concerns-limited"), Some(Some("no-concerns-limited")));
+        assert_eq!(parse_result("tauglich"), None);
+    }
 }

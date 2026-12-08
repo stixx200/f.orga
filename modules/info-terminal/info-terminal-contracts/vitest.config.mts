@@ -1,3 +1,3 @@
-import { nodeVitestConfig } from '../../../tools/vitest-node.mts';
+import { baseVitestConfig } from '../../../tools/vitest-base.mts';
 
-export default nodeVitestConfig(import.meta.url, '@forga/info-terminal-contracts');
+export default baseVitestConfig(import.meta.url, '@forga/info-terminal-contracts');

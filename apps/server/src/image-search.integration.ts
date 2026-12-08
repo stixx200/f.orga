@@ -35,8 +35,34 @@ const raw = (over: Partial<RawImage>): RawImage => ({
 });
 const stub = (images: () => RawImage[]): ImageSearchProvider[] => [{ id: 'stub', search: async () => images() }];
 
+// Against Rust the providers are a fake server (`FORGA_IMAGE_SEARCH_TEST_URL`); in the Nest process they are replaced directly.
+const rust = process.env['FORGA_TEST_BACKEND'] === 'rust';
+let served: (() => RawImage[]) | 'fail' = () => [];
+const openverseOf = (image: RawImage) => {
+  const match = /^CC0?\s*([A-Z-]*)\s*([\d.]*)$/i.exec(image.license ?? '');
+  const code = (image.license ?? '').toUpperCase().startsWith('CC0') ? 'cc0' : (match?.[1] || '').toLowerCase();
+  return {
+    url: image.imageUrl, title: image.title, creator: image.creator, license: code, license_version: match?.[2] || (code === 'cc0' ? '1.0' : null),
+    license_url: image.licenseUrl, foreign_landing_url: image.sourceUrl, thumbnail: image.thumbnailUrl, width: image.width, height: image.height,
+  };
+};
+const useImages = (images: (() => RawImage[]) | 'fail') => {
+  if (rust) served = images;
+  else overrideImageSearchProviders(images === 'fail' ? [{ id: 'down', search: async () => { throw new Error('429'); } }] : stub(images));
+};
+
 beforeAll(async () => {
   server = createServer((req, res) => {
+    if (req.url?.startsWith('/openverse') || req.url?.startsWith('/commons')) {
+      if (served === 'fail') {
+        res.writeHead(429);
+        res.end('rate limit');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(req.url.startsWith('/openverse') ? { results: served().map(openverseOf) } : {}));
+      return;
+    }
     if (req.url?.startsWith('/photo.png') || req.url?.startsWith('/thumb.png') || req.url?.startsWith('/fake.png')) {
       if (req.url.startsWith('/fake.png')) {
         res.writeHead(200, { 'content-type': 'image/png' });
@@ -53,6 +79,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   process.env['FORGA_IMPORT_URL_ALLOW_PRIVATE'] = 'true';
+  process.env['FORGA_IMAGE_SEARCH_TEST_URL'] = origin;
 
   test = await startTestApp();
   admin = await setUp(test);
@@ -71,6 +98,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   overrideImageSearchProviders(null);
+  delete process.env['FORGA_IMAGE_SEARCH_TEST_URL'];
   delete process.env['FORGA_IMPORT_URL_ALLOW_PRIVATE'];
   delete process.env['FORGA_IMAGE_SEARCH'];
   await test?.app.close();
@@ -135,7 +163,7 @@ describe('photo by address', () => {
 
 describe('image search', () => {
   it('lists candidates with thumbnails as data URIs, without the thumbnail address', async () => {
-    overrideImageSearchProviders(stub(() => [raw({}), raw({ title: 'Zu klein', width: 100, height: 80, imageUrl: `${origin}/small.png` }), raw({ title: 'Nicht kommerziell', license: 'CC BY-NC 4.0' })]));
+    useImages(() => [raw({}), raw({ title: 'Zu klein', width: 100, height: 80, imageUrl: `${origin}/small.png` }), raw({ title: 'Nicht kommerziell', license: 'CC BY-NC 4.0' })]);
     const list = (await get(`/core/attachments/image-search?${owner()}&q=Einsatzjacke`).expect(200)).body as { title: string; thumbnail: string }[];
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ title: 'Jacke', creator: 'Erika Muster', license: 'CC BY 4.0', imageUrl: `${origin}/photo.png` });
@@ -163,7 +191,7 @@ describe('image search', () => {
   });
 
   it('picks the best candidate in automatic mode: public domain before attribution', async () => {
-    overrideImageSearchProviders(stub(() => [raw({ title: 'Mit Namensnennung' }), raw({ title: 'Gemeinfrei', license: 'CC0 1.0', creator: null })]));
+    useImages(() => [raw({ title: 'Mit Namensnennung' }), raw({ title: 'Gemeinfrei', license: 'CC0 1.0', creator: null })]);
     const result = (await post(`/core/attachments/image-search/auto?${owner()}`, { q: 'Einsatzjacke Feuerwehr' }).expect(201)).body;
     expect(result.source).toMatchObject({ title: 'Gemeinfrei', license: 'CC0 1.0' });
     expect(result.attachment.source).toMatchObject({ title: 'Gemeinfrei' });
@@ -171,15 +199,15 @@ describe('image search', () => {
   });
 
   it('answers with clear codes when nothing is found or the provider fails', async () => {
-    overrideImageSearchProviders(stub(() => []));
+    useImages(() => []);
     expect((await post(`/core/attachments/image-search/auto?${owner()}`, { q: 'Nichts' }).expect(400)).body.code).toBe('imageSearch.noResult');
-    overrideImageSearchProviders([{ id: 'down', search: async () => { throw new Error('429'); } }]);
+    useImages('fail');
     expect((await post(`/core/attachments/image-search/auto?${owner()}`, { q: 'Jacke' }).expect(400)).body.code).toBe('imageSearch.unavailable');
     expect((await get(`/core/attachments/image-search?${owner()}&q=Jacke`).expect(400)).body.code).toBe('imageSearch.unavailable');
   });
 
   it('needs write access to the record', async () => {
-    overrideImageSearchProviders(stub(() => [raw({})]));
+    useImages(() => [raw({})]);
     await get(`/core/attachments/image-search?${owner()}&q=Jacke`, officer).expect(403);
     await post(`/core/attachments/image-search/auto?${owner()}`, { q: 'Jacke' }, officer).expect(403);
     await get(`/core/attachments/image-search?${owner()}&q=Jacke`, leader).expect(404);

@@ -1322,4 +1322,47 @@ mod tests {
         let (subject, _) = compose_red(Language::En, "Anna", "Max Muster", false);
         assert_eq!(subject, "Respiratory protection: Max Muster is no longer fit for duty");
     }
+
+    fn status_json(examination_concerns: bool) -> Value {
+        json!({
+            "personId": "01a16846-0000-7000-8000-000000000001",
+            "firstName": "Jonas",
+            "lastName": "Test",
+            "departmentIds": [],
+            "color": "red",
+            "conditions": [
+                { "key": "examination", "met": false, "lastDate": "2026-10-01", "dueOn": "2026-10-01", "concerns": examination_concerns },
+                { "key": "briefing", "met": true, "lastDate": "2026-05-01", "dueOn": "2027-05-01" },
+            ],
+            "nextDue": "2026-10-01",
+            "minimumKilojoules": 80,
+        })
+    }
+
+    #[test]
+    fn hides_the_date_of_an_examination_with_concerns_also_from_the_next_due_date() {
+        let redacted = redact_status(status_json(true));
+        assert_eq!(
+            redacted["conditions"][0],
+            json!({ "key": "examination", "met": false, "lastDate": null, "dueOn": null })
+        );
+        assert_eq!(redacted["nextDue"], json!("2027-05-01"));
+        assert_eq!(redacted["color"], json!("red"));
+    }
+
+    fn person_with(status: &str, qualifications: &[&str]) -> Person {
+        Person {
+            status: status.into(),
+            qualifications: qualifications.iter().map(|q| q.to_string()).collect(),
+            ..person("1990-01-01")
+        }
+    }
+
+    #[test]
+    fn counts_only_active_members_and_members_on_probation_with_the_qualification_as_wearers() {
+        assert!(person_with("active", &[QUALIFICATION_BREATHING_APPARATUS]).is_wearer());
+        assert!(person_with("probation", &[QUALIFICATION_BREATHING_APPARATUS]).is_wearer());
+        assert!(!person_with("veterans", &[QUALIFICATION_BREATHING_APPARATUS]).is_wearer());
+        assert!(!person_with("active", &[]).is_wearer());
+    }
 }

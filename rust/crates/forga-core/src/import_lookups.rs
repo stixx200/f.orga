@@ -328,50 +328,47 @@ pub async fn assert_mappings(pool: &PgPool, mappings: &Value) -> ApiResult<()> {
         return Ok(());
     };
     for (kind, values) in by_kind {
-        let Some(targets) = active_targets(pool, kind).await? else {
-            return Err(ForgaError::bad_request("imports.unknownLookup").with_params(json!({ "kind": kind })));
-        };
-        let Some(values) = values.as_object() else { continue };
-        for (value, key) in values {
-            let Some(key) = key.as_str() else { continue };
-            if !targets.contains_key(key) {
-                return Err(ForgaError::bad_request("imports.unknownMappingTarget").with_params(json!({
-                    "kind": kind,
-                    "value": value,
-                    "key": key,
-                })));
-            }
+        let targets = active_targets(pool, kind).await?;
+        check_kind_mappings(kind, values, targets.as_ref())?;
+    }
+    Ok(())
+}
+
+/// One lookup of `assert_mappings`: `targets` are its active keys, `None` if no lookup of that kind exists.
+fn check_kind_mappings(kind: &str, values: &Value, targets: Option<&HashMap<String, Value>>) -> ApiResult<()> {
+    let Some(targets) = targets else {
+        return Err(ForgaError::bad_request("imports.unknownLookup").with_params(json!({ "kind": kind })));
+    };
+    let Some(values) = values.as_object() else { return Ok(()) };
+    for (value, key) in values {
+        let Some(key) = key.as_str() else { continue };
+        if !targets.contains_key(key) {
+            return Err(ForgaError::bad_request("imports.unknownMappingTarget").with_params(json!({
+                "kind": kind,
+                "value": value,
+                "key": key,
+            })));
         }
     }
     Ok(())
+}
+
+/// Active, inactive (still there, switched off) or deleted (gone) target `key` of a lookup.
+fn classify_target(key: &str, active: &HashMap<String, Value>, all: &HashMap<String, Value>) -> MappingTarget {
+    if let Some(name) = active.get(key) {
+        MappingTarget { name: Some(name.clone()), state: MappingTargetState::Active }
+    } else if let Some(name) = all.get(key) {
+        MappingTarget { name: Some(name.clone()), state: MappingTargetState::Inactive }
+    } else {
+        MappingTarget { name: None, state: MappingTargetState::Deleted }
+    }
 }
 
 /// State of the targets `keys` of the lookup `kind` (Nest `describeTargets`).
 pub async fn describe_targets(pool: &PgPool, kind: &str, keys: &[String]) -> ApiResult<HashMap<String, MappingTarget>> {
     let active = active_targets(pool, kind).await?.unwrap_or_default();
     let all = all_targets(pool, kind).await?.unwrap_or_default();
-    Ok(keys
-        .iter()
-        .map(|key| {
-            let target = if let Some(name) = active.get(key) {
-                MappingTarget {
-                    name: Some(name.clone()),
-                    state: MappingTargetState::Active,
-                }
-            } else if let Some(name) = all.get(key) {
-                MappingTarget {
-                    name: Some(name.clone()),
-                    state: MappingTargetState::Inactive,
-                }
-            } else {
-                MappingTarget {
-                    name: None,
-                    state: MappingTargetState::Deleted,
-                }
-            };
-            (key.clone(), target)
-        })
-        .collect())
+    Ok(keys.iter().map(|key| (key.clone(), classify_target(key, &active, &all))).collect())
 }
 
 /// Active remembered mappings for a run (`MappingStore.remembered`): kind → normalized → key.
@@ -966,4 +963,88 @@ pub async fn remember_core_mappings(
     }
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(de: &str) -> Value {
+        json!({ "de": de, "en": de })
+    }
+
+    fn targets(pairs: &[(&str, &str)]) -> HashMap<String, Value> {
+        pairs.iter().map(|(k, n)| (k.to_string(), name(n))).collect()
+    }
+
+    fn user_with(permissions: &[&str]) -> AuthedUser {
+        AuthedUser {
+            id: uuid::Uuid::nil(),
+            username: "user".into(),
+            display_name: "User".into(),
+            person_id: None,
+            language: "de".into(),
+            email: None,
+            receive_digest: false,
+            hidden_tasks: Value::Null,
+            permissions: permissions.iter().map(|p| (p.to_string(), json!("brigade"))).collect(),
+            elevated_until: None,
+            session_persistent: false,
+            mfa_enrolled: false,
+            password_hash_present: false,
+            oidc_subject: None,
+            locked_permissions: HashMap::new(),
+            session_id: None,
+            idle_minutes: None,
+            impersonator: None,
+            via_token: false,
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_lookups_and_target_keys() {
+        let colors = targets(&[("red", "Rot"), ("blue", "Blau")]);
+        let unknown = check_kind_mappings("shape", &json!({ "Kreis": "circle" }), None).unwrap_err();
+        assert_eq!(unknown.body.code, "imports.unknownLookup");
+        let target = check_kind_mappings("color", &json!({ "Grün": "green" }), Some(&colors)).unwrap_err();
+        assert_eq!(target.body.code, "imports.unknownMappingTarget");
+        assert_eq!(target.body.params, Some(json!({ "kind": "color", "value": "Grün", "key": "green" })));
+        assert!(check_kind_mappings("color", &json!({ "Grün": "blue" }), Some(&colors)).is_ok());
+    }
+
+    #[test]
+    fn tells_active_inactive_and_deleted_targets_apart() {
+        let active = targets(&[("red", "Rot"), ("other:none", "Keine")]);
+        let mut all = active.clone();
+        all.insert("grey".into(), json!({ "de": "Grau", "en": "Grey" }));
+        let state = |key: &str| classify_target(key, &active, &all);
+        assert_eq!((state("red").state, state("red").name), (MappingTargetState::Active, Some(name("Rot"))));
+        assert_eq!((state("grey").state, state("grey").name), (MappingTargetState::Inactive, Some(json!({ "de": "Grau", "en": "Grey" }))));
+        assert_eq!((state("green").state, state("green").name), (MappingTargetState::Deleted, None));
+        assert_eq!(state("other:none").state, MappingTargetState::Active);
+        // A lookup nobody offers has no targets at all: everything counts as deleted.
+        let none = HashMap::new();
+        assert_eq!(classify_target("circle", &none, &none).state, MappingTargetState::Deleted);
+    }
+
+    #[test]
+    fn offers_creating_entries_only_with_the_permission() {
+        let creatable = |infos: &[Value], kind: &str| infos.iter().find(|i| i["kind"] == kind).map(|i| i["creatable"].clone());
+        let without = lookup_infos(&user_with(&[]));
+        assert!(without.iter().all(|i| i["creatable"] == false));
+        let with = lookup_infos(&user_with(&["masterdata.catalogs.manage"]));
+        assert_eq!(creatable(&with, "rank"), Some(json!(true)));
+        assert_eq!(creatable(&with, "vehicle"), Some(json!(false)));
+        let equipment = lookup_infos(&user_with(&["equipment.settings.manage"]));
+        let entry = equipment.iter().find(|i| i["kind"] == "equipment-type").unwrap();
+        assert_eq!((entry["creatable"].clone(), entry["createCategoryKind"].clone()), (json!(true), json!("equipment-category")));
+    }
+
+    #[test]
+    fn extras_of_other_modules_carry_their_module_prefix() {
+        for key in ["incidents:during-working-hours", "incidents:loss-of-earnings", "incidents:ignore"] {
+            assert!(function_extra_name(key).is_some());
+        }
+        assert!(function_extra_name("none").is_none());
+    }
 }

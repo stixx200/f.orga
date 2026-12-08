@@ -99,3 +99,28 @@ pub fn as_json() -> Value {
             .collect(),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_support_exact_ids_module_wildcards_and_everything() {
+        assert!(matches_pattern("masterdata.persons.read", "masterdata.persons.read", false));
+        assert!(matches_pattern("masterdata.*", "masterdata.persons.read", false));
+        assert!(!matches_pattern("masterdata.*", "incidents.reports.release", false));
+        assert!(matches_pattern("*", "incidents.reports.release", false));
+        assert!(!matches_pattern("incidents.*", "incidents.reports.delete", true));
+        assert!(matches_pattern("*", "incidents.reports.delete", true));
+        assert!(matches_pattern("incidents.reports.delete", "incidents.reports.delete", true));
+    }
+
+    #[test]
+    fn the_catalog_marks_delete_of_incident_reports_as_explicit() {
+        // The explicit permission the grant tests rely on: not covered by the module wildcard.
+        let delete = by_id("incidents.reports.delete").expect("catalog entry");
+        assert!(delete.explicit);
+        assert!(expand_pattern("incidents.*").iter().all(|id| id != "incidents.reports.delete"));
+        assert!(expand_pattern("*").iter().any(|id| id == "incidents.reports.delete"));
+    }
+}

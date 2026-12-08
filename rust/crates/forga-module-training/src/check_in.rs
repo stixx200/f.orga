@@ -1,6 +1,6 @@
 //! Nest QR check-in, participation HTTP, and calendar feed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -18,6 +18,8 @@ use forga_core::error::{ApiResult, ForgaError};
 use forga_core::guard::{require_csrf_for, require_permission, require_user};
 use forga_core::history::{self, HistoryActor, HistoryParent};
 use forga_core::validate::parse_body;
+
+use crate::lists::{member_periods, participation_rows, AttendanceIn, CountedSession};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde::Deserialize;
@@ -474,14 +476,6 @@ struct ParticipationQuery {
     department_id: Option<String>,
 }
 
-fn berlin_date(dt: DateTime<Utc>) -> String {
-    dt.with_timezone(&Berlin).format("%Y-%m-%d").to_string()
-}
-
-fn hours(from: DateTime<Utc>, to: DateTime<Utc>) -> f64 {
-    ((to - from).num_milliseconds() as f64 / 3_600_000.0 * 10.0).round() / 10.0
-}
-
 async fn participation(
     State(auth): State<AuthState>,
     jar: CookieJar,
@@ -519,29 +513,9 @@ async fn participation(
         .collect();
 
     let session_ids: Vec<Uuid> = counted.iter().map(|r| r.get("id")).collect();
-    let not_restricted = forga_core::privacy::not_restricted_sql(&auth.db.pool, "p.id::text").await;
-    let members_sql = format!(
-        r#"select p.id::text as id, m."from"::text as "from", m."to"::text as "to",
-                  m.department_id::text as department_id, m."primary" as is_primary
-           from masterdata.person p
-           join masterdata.membership m on m.person_id = p.id
-           where p.anonymized_at is null
-             {not_restricted}
-           order by p.id, m."from""#
-    );
-    let members_rows = sqlx::query(&members_sql).fetch_all(&auth.db.pool).await?;
-    let mut members: HashMap<String, Vec<(String, Option<String>, String, bool)>> = HashMap::new();
-    for r in members_rows {
-        members.entry(r.get("id")).or_default().push((
-            r.get("from"),
-            r.get("to"),
-            r.get("department_id"),
-            r.get("is_primary"),
-        ));
-    }
+    let members = member_periods(&auth).await?;
 
-    let mut attendance_by: HashMap<Uuid, Vec<(String, String, Option<DateTime<Utc>>, Option<DateTime<Utc>>)>> =
-        HashMap::new();
+    let mut attendance_by: HashMap<Uuid, Vec<AttendanceIn>> = HashMap::new();
     if !session_ids.is_empty() {
         let attendance = sqlx::query(
             r#"select session_id, person_id, status, a."from", a."to"
@@ -551,87 +525,35 @@ async fn participation(
         .fetch_all(&auth.db.pool)
         .await?;
         for a in attendance {
-            attendance_by.entry(a.get("session_id")).or_default().push((
-                a.get("person_id"),
-                a.get("status"),
-                a.get("from"),
-                a.get("to"),
-            ));
-        }
-    }
-
-    #[derive(Default)]
-    struct Totals {
-        sessions: i64,
-        present: i64,
-        excused: i64,
-        hours: f64,
-    }
-    let mut by_person: HashMap<String, Totals> = HashMap::new();
-    for session in &counted {
-        let sid: Uuid = session.get("id");
-        let starts: DateTime<Utc> = session.get("starts_at");
-        let ends: DateTime<Utc> = session.get("ends_at");
-        let depts: Vec<String> = session.get("department_ids");
-        let date = berlin_date(starts);
-        let departments: Vec<&str> = if let Some(filter) = q.department_id.as_deref() {
-            vec![filter]
-        } else {
-            depts.iter().map(String::as_str).collect()
-        };
-        let mut concerned: HashSet<String> = members
-            .iter()
-            .filter(|(_, periods)| {
-                periods.iter().any(|(from_d, to_d, dept, _)| {
-                    departments.contains(&dept.as_str())
-                        && from_d.as_str() <= date.as_str()
-                        && to_d.as_deref().is_none_or(|t| t >= date.as_str())
-                })
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        let attendance = attendance_by.get(&sid).cloned().unwrap_or_default();
-        for (pid, _, _, _) in &attendance {
-            concerned.insert(pid.clone());
-        }
-        for person_id in &concerned {
-            by_person.entry(person_id.clone()).or_default().sessions += 1;
-        }
-        for (pid, status, from_t, to_t) in attendance {
-            let entry = by_person.entry(pid).or_default();
-            if status == "present" {
-                entry.present += 1;
-                entry.hours += hours(from_t.unwrap_or(starts), to_t.unwrap_or(ends));
-            } else if status == "excused" {
-                entry.excused += 1;
-            }
-        }
-    }
-
-    let mut out: Vec<Value> = by_person
-        .into_iter()
-        .map(|(person_id, t)| {
-            let primary = members.get(&person_id).and_then(|periods| {
-                periods
-                    .iter()
-                    .filter(|(_, _, _, primary)| *primary)
-                    .filter(|(from_d, _, _, _)| from_d.as_str() <= to.as_str())
-                    .max_by(|a, b| a.0.cmp(&b.0))
-                    .map(|(_, _, dept, _)| dept.clone())
+            attendance_by.entry(a.get("session_id")).or_default().push(AttendanceIn {
+                person_id: a.get("person_id"),
+                status: a.get("status"),
+                from: a.get("from"),
+                to: a.get("to"),
             });
-            let rate = if t.sessions > 0 {
-                ((t.present as f64 / t.sessions as f64) * 100.0).round() as i64
-            } else {
-                0
-            };
+        }
+    }
+    let inputs: Vec<CountedSession> = counted
+        .iter()
+        .map(|session| CountedSession {
+            starts_at: session.get("starts_at"),
+            ends_at: session.get("ends_at"),
+            department_ids: session.get("department_ids"),
+            attendance: attendance_by.remove(&session.get::<Uuid, _>("id")).unwrap_or_default(),
+        })
+        .collect();
+
+    let mut out: Vec<Value> = participation_rows(&inputs, &members, &to, q.department_id.as_deref())
+        .into_iter()
+        .map(|r| {
             json!({
-                "personId": person_id,
-                "departmentId": primary,
-                "sessions": t.sessions,
-                "present": t.present,
-                "excused": t.excused,
-                "rate": rate,
-                "hours": (t.hours * 10.0).round() / 10.0,
+                "personId": r.person_id,
+                "departmentId": r.department_id,
+                "sessions": r.sessions,
+                "present": r.present,
+                "excused": r.excused,
+                "rate": r.rate,
+                "hours": r.hours,
             })
         })
         .collect();

@@ -102,9 +102,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_common_and_personal() {
-        assert_eq!(password_problem("feuerwehr112!", &[]), Some("auth.passwordCommon"));
-        assert_eq!(password_problem("meinuser1234", &["meinuser"]), Some("auth.passwordPersonal"));
+    fn refuses_frequent_passwords_frequent_words_with_digits_and_trivial_runs() {
+        for password in ["1234567890", "Qwertzuiop", "Feuerwehr112!", "Sommer2026", "aaaaaaaaaaaa", "abcdefghijkl"] {
+            assert_eq!(password_problem(password, &[]), Some("auth.passwordCommon"), "{password}");
+        }
+    }
+
+    #[test]
+    fn refuses_the_username_name_or_e_mail_address_with_digits() {
+        assert_eq!(password_problem("Kommandant.Ahorn2026", &["kommandant.ahorn"]), Some("auth.passwordPersonal"));
+        assert_eq!(
+            password_problem("Mustermann1990", &["max", "Max Mustermann", "max@example.org"]),
+            Some("auth.passwordPersonal")
+        );
+    }
+
+    #[test]
+    fn accepts_other_passwords() {
+        assert_eq!(password_problem("sehr-geheim-123", &["admin", "Admin"]), None);
+        assert_eq!(password_problem("Leiter Kaffee Wolke 7", &[]), None);
         assert!(password_problem("Xk9!mQp2vL7#", &["admin"]).is_none());
     }
 }

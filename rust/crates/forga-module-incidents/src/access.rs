@@ -342,3 +342,50 @@ pub fn may_mark_retention(user: &AuthedUser, reports: &[ReportRow]) -> bool {
 pub fn covers(grant: Option<Grant>, department_id: &str) -> bool {
     grant.is_some_and(|g| g.covers(department_id))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn plain_user() -> AuthedUser {
+        AuthedUser {
+            id: Uuid::nil(),
+            username: "user".into(),
+            display_name: "User".into(),
+            person_id: None,
+            language: "de".into(),
+            email: None,
+            receive_digest: false,
+            hidden_tasks: Value::Null,
+            permissions: Default::default(),
+            elevated_until: None,
+            session_persistent: false,
+            mfa_enrolled: false,
+            password_hash_present: false,
+            oidc_subject: None,
+            locked_permissions: Default::default(),
+            session_id: None,
+            idle_minutes: None,
+            impersonator: None,
+            via_token: false,
+        }
+    }
+
+    fn locked(grant: Value) -> AuthedUser {
+        let mut user = plain_user();
+        user.locked_permissions.insert(INJURIES.to_string(), grant);
+        user
+    }
+
+    /// Nest `needsStepUp`: only where the permission waiting for the step-up covers the department.
+    #[test]
+    fn the_step_up_helps_only_where_the_locked_grant_covers_the_department() {
+        let user = locked(json!(["ahornfeld"]));
+        assert!(needs_step_up(&user, Some("ahornfeld")));
+        assert!(!needs_step_up(&user, Some("weidenhain")));
+        assert!(!needs_step_up(&user, None));
+        assert!(needs_step_up(&locked(json!("brigade")), Some("weidenhain")));
+        assert!(!needs_step_up(&plain_user(), Some("ahornfeld")));
+    }
+}
