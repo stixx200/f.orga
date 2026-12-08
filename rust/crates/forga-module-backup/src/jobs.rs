@@ -317,8 +317,14 @@ async fn delete_expired_real_data(ctx: &JobContext, now: DateTime<Utc>) -> anyho
         .map(|s| pg::quote_ident(s))
         .collect::<Vec<_>>()
         .join(", ");
-    let sql = format!("drop schema if exists {list} cascade; drop table if exists forga_migrations; drop table if exists public.forga_schema_migrations");
-    sqlx::query(&sql).execute(pool).await?;
+    // One statement per call: a prepared statement takes no several commands.
+    for sql in [
+        format!("drop schema if exists {list} cascade"),
+        "drop table if exists public.forga_migrations".to_string(),
+        "drop table if exists public.forga_schema_migrations".to_string(),
+    ] {
+        sqlx::query(&sql).execute(pool).await?;
+    }
     if std::env::var("FORGA_RESTORE_EXIT").ok().as_deref() != Some("off") {
         tracing::warn!("real-data wipe done: process exits so migrations recreate an empty database");
         tokio::spawn(async {
