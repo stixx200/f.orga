@@ -110,15 +110,15 @@ pub async fn user_dtos(auth: &AuthState, only: Option<Uuid>) -> ApiResult<Vec<Va
         .into_iter()
         .collect();
     let mfa_enabled = auth.security_settings().await?.mfa_enabled;
+    // Active Directory (Rust only): the page marks accounts the directory verifies. Without a usable directory the
+    // DTO has exactly the fields of the Nest server.
+    let directory = auth.directory_settings().await?;
+    let directory_usable = directory.usable();
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let id: Uuid = row.get("id");
-        let needed = mfa_enabled
-            && auth
-                .held_permissions(id)
-                .await?
-                .keys()
-                .any(|p| is_step_up_permission(p));
+        let held = if mfa_enabled || directory_usable { Some(auth.held_permissions(id).await?) } else { None };
+        let needed = mfa_enabled && held.as_ref().is_some_and(|h| h.keys().any(|p| is_step_up_permission(p)));
         let active: bool = row.get("active");
         let locked_at: Option<DateTime<Utc>> = row.get("locked_at");
         out.push(json!({
@@ -140,6 +140,13 @@ pub async fn user_dtos(auth: &AuthState, only: Option<Uuid>) -> ApiResult<Vec<Va
             "roles": roles.remove(&id).unwrap_or_default(),
             "version": row.get::<i32, _>("version"),
         }));
+        if directory_usable {
+            let privileged = held.as_ref().is_some_and(crate::oidc::is_privileged);
+            if let Some(Value::Object(dto)) = out.last_mut() {
+                dto.insert("directory".into(), json!(directory.binds_account(id, privileged)));
+                dto.insert("directoryAllowed".into(), json!(!privileged));
+            }
+        }
     }
     Ok(out)
 }

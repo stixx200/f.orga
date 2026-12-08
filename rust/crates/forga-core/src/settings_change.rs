@@ -143,7 +143,7 @@ fn secret_fields(section: &str) -> &'static [&'static str] {
 }
 
 /// Nest `withoutSecrets`: mask secret setting fields as `••••••` before history write.
-fn without_secrets(section: &str, value: &Value) -> Value {
+pub(crate) fn without_secrets(section: &str, value: &Value) -> Value {
     let secrets = secret_fields(section);
     if secrets.is_empty() {
         return value.clone();
@@ -188,7 +188,7 @@ where
     ));
 }
 
-async fn notify(pool: &PgPool, section: &str) {
+pub(crate) async fn notify(pool: &PgPool, section: &str) {
     let matched: Vec<Listener> = listeners()
         .read()
         .expect("settings listeners")

@@ -5,7 +5,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use forga_core::directory::{authenticate, parse_login_name, test_connection, DirectoryError, DirectorySettings};
+use forga_core::directory::{authenticate, lookup, parse_login_name, test_connection, DirectoryError, DirectorySettings};
 use serde_json::{json, Value};
 
 #[path = "support/fake_directory.rs"]
@@ -210,4 +210,46 @@ async fn the_certificate_must_match_the_name_of_the_server() {
     let (addr, _) = start(Some(pki.acceptor.clone())).await;
     let s = settings(&format!("ldaps://localhost:{}", addr.port()), json!({ "caPem": pki.ca_pem }));
     assert!(matches!(authenticate(&s, &name("mmuster"), "Sommer-2026!").await, Err(DirectoryError::Unreachable(_))));
+}
+
+#[tokio::test]
+async fn the_lookup_reports_the_account_without_a_password() {
+    let (addr, stats) = start(None).await;
+    let s = settings(&format!("ldap://{addr}"), json!({}));
+    let report = lookup(&s, &name("EXAMPLE\\mmuster")).await.unwrap();
+    assert!(report.found);
+    assert_eq!(report.sam_account_name.as_deref(), Some("mmuster"));
+    assert_eq!(report.user_principal_name.as_deref(), Some("mmuster@example.local"));
+    assert_eq!(report.mail.as_deref(), Some("mmuster@example.org"));
+    assert_eq!(report.display_name.as_deref(), Some("MMUSTER"));
+    assert!(!report.disabled);
+    assert_eq!(report.in_group, None);
+    // Only the service account bound: no password of the account was involved.
+    assert_eq!(stats.empty_binds.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_lookup_tells_disabled_and_group_membership_and_unknown_accounts() {
+    let (addr, _) = start(None).await;
+    let s = settings(&format!("ldap://{addr}"), json!({ "groupDn": GROUP_DN }));
+    assert!(lookup(&s, &name("egesperrt")).await.unwrap().disabled);
+    assert_eq!(lookup(&s, &name("mmuster")).await.unwrap().in_group, Some(true));
+    assert_eq!(lookup(&s, &name("nfremd")).await.unwrap().in_group, Some(false));
+    let unknown = lookup(&s, &name("niemand")).await.unwrap();
+    assert!(!unknown.found);
+    assert_eq!(unknown.display_name, None);
+    assert_eq!(lookup(&s, &name("doppel")).await, Err(DirectoryError::Ambiguous));
+}
+
+#[tokio::test]
+async fn the_lookup_needs_the_service_account_and_a_name_cannot_break_out_of_the_filter() {
+    let (addr, _) = start(None).await;
+    let direct = settings(&format!("ldap://{addr}"), json!({ "bindDn": "", "bindPassword": "" }));
+    assert!(matches!(lookup(&direct, &name("mmuster")).await, Err(DirectoryError::Misconfigured(code)) if code == "directory.lookupNeedsServiceAccount"));
+    let s = settings(&format!("ldap://{addr}"), json!({}));
+    for attempt in ["x)(sAMAccountName=mmuster", "mmuster)", "(mmuster"] {
+        if let Some(login) = parse_login_name(attempt) {
+            assert!(!lookup(&s, &login).await.unwrap().found, "{attempt}");
+        }
+    }
 }

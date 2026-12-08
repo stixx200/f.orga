@@ -3,6 +3,7 @@
 pub mod access;
 pub mod auth_directory;
 pub mod directory;
+pub mod directory_accounts;
 pub mod access_log;
 pub mod attachments;
 pub mod image_search;
