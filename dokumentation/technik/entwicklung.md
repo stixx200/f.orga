@@ -36,7 +36,7 @@ pnpm run dev
 | --- | --- |
 | Alles wie in der CI, vor jedem Commit | `pnpm run check` |
 | Lint und Modulgrenzen | `pnpm run lint` |
-| Typprüfung aller Projekte (Nx-Ziele, danach `tools/typecheck-sources.mjs`: jedes Projekt mit `tsc --noEmit` aus den Quellen, weil `tsc --build` Änderungen in Verträgen anderer Projekte übersehen kann) | `pnpm run typecheck` |
+| Typprüfung aller Projekte (`tools/typecheck-sources.mjs`: ein `tsc -b` für alle Projekte, danach jedes Projekt mit `tsc --noEmit` aus den Quellen, weil `tsc --build` Änderungen in Verträgen anderer Projekte übersehen kann) | `pnpm run typecheck` |
 | Unit-Tests | `pnpm run test` |
 | Integrationstests (PostgreSQL) | `pnpm run integration` |
 | Alles bauen | `pnpm run build` |
@@ -211,7 +211,7 @@ Die Specs liegen unter `src/` des jeweiligen `*-e2e`-Projekts (siehe Tabelle obe
 
 ## Projektverweise
 
-`pnpm run typecheck` schlägt fehl, wenn die TypeScript-Projektverweise nicht zu den Abhängigkeiten in den `package.json`-Dateien passen (Meldung „The workspace is out of sync“). Dann `pnpm exec nx sync` ausführen und die geänderten `tsconfig`-Dateien mit committen.
+`pnpm run build` (und damit CI) schlägt fehl, wenn die TypeScript-Projektverweise nicht zu den Abhängigkeiten in den `package.json`-Dateien passen (Meldung „The workspace is out of sync“). Dann `pnpm exec nx sync` ausführen und die geänderten `tsconfig`-Dateien mit committen.
 
 ## Migrationen
 
