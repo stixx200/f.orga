@@ -2,9 +2,9 @@ import { chooseFirst, expect, login, test } from '../../../../e2e/support';
 
 /**
  * Saved filters of the list of items: save the filters that are set, reset them, restore them with one click, keep them
- * after a reload and remove them again. The place filter narrows the list to one place.
+ * after a reload and remove them again. The location filter narrows the list to one named location (`Item.location`).
  */
-test('saved filters of the item list and the place filter', async ({ browser }) => {
+test('saved filters of the item list and the location filter', async ({ browser }) => {
   const officer = await login(browser, 'equipment-officer');
   await officer.goto('/equipment/items');
   await expect(officer.getByRole('heading', { name: 'Geräte', level: 1 })).toBeVisible();
@@ -57,7 +57,7 @@ test('saved filters of the item list and the place filter', async ({ browser }) 
   await expect(menu.getByRole('button', { name: `„${filterName}“ anwenden` })).toBeHidden();
   await officer.keyboard.press('Escape');
 
-  // The place filter: one place leaves only the items there, and the place of every row is the chosen one.
+  // The location filter: one location leaves only the items there.
   await officer.getByRole('button', { name: 'Filter zurücksetzen' }).click();
   await expect(search).toHaveValue('');
   const rowsBefore = await main.getByRole('row').count();
@@ -65,7 +65,8 @@ test('saved filters of the item list and the place filter', async ({ browser }) 
   const chosen = (await main.getByLabel('Standort').inputValue()).trim();
   expect(chosen).not.toBe('');
   await expect.poll(async () => main.getByRole('row').count()).toBeLessThanOrEqual(rowsBefore);
-  const places = await main.getByRole('row').locator('td:nth-child(3)').allInnerTexts();
-  expect(places.length).toBeGreaterThan(0);
+  const cells = main.getByRole('row').locator('td:nth-child(3)');
+  await expect(cells.first()).toBeVisible();
+  const places = await cells.allInnerTexts();
   for (const place of places) expect(place).toContain(chosen.replace(/ \(.*/, ''));
 });
