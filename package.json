@@ -4,7 +4,7 @@
   "license": "MIT",
   "scripts": {
     "lint": "oxlint --deny-warnings && node tools/module-boundaries.mjs",
-    "typecheck": "nx run-many -t typecheck && node tools/typecheck-sources.mjs",
+    "typecheck": "node tools/typecheck-sources.mjs",
     "test": "nx run-many -t test",
     "build": "nx run-many -t build",
     "integration": "nx run-many -t integration",

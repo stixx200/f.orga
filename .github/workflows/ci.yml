@@ -133,11 +133,11 @@ jobs:
             # https://nx.dev/ci/features/split-e2e-tasks#nx-cloud-is-required-to-run-atomized-tasks
             # The e2e servers need the builds of all frontends, also of projects this change does not touch (without
             # Nx Cloud there is no remote cache to restore them from), so build everything here.
-            pnpm exec nx affected -t typecheck test --parallel=3
+            pnpm exec nx affected -t test --parallel=3
             pnpm exec nx run-many -t build --parallel=3
             pnpm exec nx affected -t integration e2e --parallel=1
           else
-            pnpm exec nx affected -t typecheck test build integration e2e-ci --parallel=3
+            pnpm exec nx affected -t test build integration e2e-ci --parallel=3
           fi
 
       - name: Typecheck sources (workspace-level)
