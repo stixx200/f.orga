@@ -45,6 +45,7 @@ function spawnRust(databaseUrl: string): RustBackend {
       FORGA_RETENTION_SCHEDULER: 'off',
       FORGA_PRIVACY_SCHEDULER: 'off',
       FORGA_STATUS_SCHEDULER: 'off',
+      FORGA_IMPORT_SCHEDULER: 'off',
       ...process.env,
       FORGA_SETUP_TOKEN: SETUP_TOKEN,
       DATABASE_URL: databaseUrl,

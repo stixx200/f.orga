@@ -47,7 +47,7 @@ beforeAll(async () => {
 afterAll(async () => {
   delete process.env['FORGA_IMPORT_URL_ALLOW_PRIVATE'];
   delete process.env['FORGA_SECRET_KEY'];
-  await test?.app.close();
+  await test?.close();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
