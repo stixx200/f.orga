@@ -218,19 +218,63 @@ describe.skipIf(!enabled)('sign-in with Active Directory', () => {
     expect(users.find((u) => u.username === ADMIN.username)).toMatchObject({ directory: false, directoryAllowed: false });
   });
 
-  it('switches a local account to the directory and back', async () => {
+  it('switches a local account to the directory and back, and back only with a new password', async () => {
     const id = (await get('/core/users').expect(200)).body.find((u: { username: string }) => u.username === 'nfremd').id as string;
     const input = { username: 'nfremd', displayName: 'Nora Fremd', roles: [] };
-    expect((await put(`/core/users/${id}`, { ...input, directory: true }).expect(200)).body).toMatchObject({ directory: true });
+    expect((await put(`/core/users/${id}`, { ...input, directory: true }).expect(200)).body).toMatchObject({ directory: true, passwordSet: false });
     await login('nfremd', AD_PASSWORD).expect(200);
+    // The old local password is gone, it does not work again after a later switch.
     await login('nfremd', 'lokales-passwort-4').expect(401);
-    expect((await put(`/core/users/${id}`, { ...input, directory: false }).expect(200)).body).toMatchObject({ directory: false });
-    await login('nfremd', 'lokales-passwort-4').expect(200);
+    // Back to a local account without a password would lock the account out: a password is required.
+    expect((await put(`/core/users/${id}`, { ...input, directory: false }).expect(400)).body.code).toBe('users.passwordRequired');
+    expect((await get('/core/settings/directory').expect(200)).body.users).toContain(id);
+    expect((await put(`/core/users/${id}`, { ...input, directory: false, password: 'neues-passwort-5-xyz' }).expect(200)).body).toMatchObject({ directory: false, passwordSet: true });
+    await login('nfremd', 'neues-passwort-5-xyz').expect(200);
+    await login('nfremd', 'lokales-passwort-4').expect(401);
     await login('nfremd', AD_PASSWORD).expect(401);
     // Without the key `directory` the list stays as it is.
     await put(`/core/users/${id}`, { ...input, directory: true }).expect(200);
     await put(`/core/users/${id}`, input).expect(200);
     expect((await get('/core/settings/directory').expect(200)).body.users).toContain(id);
-    await put(`/core/users/${id}`, { ...input, directory: false }).expect(200);
+    await put(`/core/users/${id}`, { ...input, directory: false, password: 'neues-passwort-6-xyz' }).expect(200);
+  }, 240_000);
+
+  it('refuses administrative rights for an account that is on the list of the directory', async () => {
+    const users = (await get('/core/users').expect(200)).body as { id: string; username: string }[];
+    const id = users.find((u) => u.username === 'ggeschachtelt')?.id as string;
+    const role = (await post('/core/roles', { name: 'Benutzerverwaltung Liste', permissions: ['core.users.manage'] }).expect(201)).body.id;
+    const input = { username: 'ggeschachtelt', displayName: 'Gabi Geschachtelt', email: 'gabi@example.org', roles: [{ roleId: role, departmentId: null }] };
+    expect((await put(`/core/users/${id}`, input).expect(400)).body.code).toBe('users.directoryNotForAdministrators');
+    // Switched to a local account first, the same rights are possible.
+    await put(`/core/users/${id}`, { ...input, directory: false, password: 'lokales-passwort-7-xyz' }).expect(200);
+    await put(`/core/users/${id}`, { ...input, roles: [], directory: true }).expect(200);
+  });
+
+  it('refuses the password reset by e-mail for an account the directory verifies', async () => {
+    await put('/core/settings/brigade', { name: 'Feuerwehr Musterstadt', publicUrl: 'https://forga.example.org' }).expect(200);
+    await test.http.post('/api/core/password-reset').set(UI).send({ login: 'ggeschachtelt' }).expect(200);
+    const audit = (await get('/core/audit?limit=200').expect(200)).body as { items?: { action: string }[] } | { action: string }[];
+    const entries = Array.isArray(audit) ? audit : (audit.items ?? []);
+    expect(entries.some((e) => e.action === 'auth.password-reset-directory')).toBe(true);
+    expect(entries.some((e) => e.action === 'auth.password-reset-requested')).toBe(false);
+  });
+
+  it('does not let a typed name@suffix make a directory user another account (found by e-mail address)', async () => {
+    // `eve` is listed and has the e-mail address of the directory account `ivy`; `ivy` has no account in f.orga.
+    const eve = (await post('/core/users', { username: 'eve', displayName: 'Eve', email: 'ivy@example.local', roles: [], directory: true }).expect(201)).body.id;
+    expect(eve).toBeDefined();
+    expect((await login('ivy@example.local', AD_PASSWORD).expect(401)).body.code).toBe('auth.invalidCredentials');
+    // The own name still works.
+    await login('eve', AD_PASSWORD).expect(401);
+  });
+
+  it('answers the lookup and the status only to signed-in users with the right and a CSRF header, and limits the lookup', async () => {
+    await test.http.post('/api/core/settings/directory/lookup').set(UI).send({ username: 'mmuster' }).expect(401);
+    await test.http.get('/api/core/settings/directory/status').expect(401);
+    // Without the header of the page (CSRF) a signed-in administrator is refused too.
+    expect((await test.http.post('/api/core/settings/directory/lookup').set('Cookie', admin).send({ username: 'mmuster' })).status).toBeGreaterThanOrEqual(400);
+    let limited = false;
+    for (let i = 0; i < 35 && !limited; i++) limited = (await post('/core/settings/directory/lookup', { username: 'niemand' })).status === 429;
+    expect(limited).toBe(true);
   });
 });

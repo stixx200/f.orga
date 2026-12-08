@@ -376,13 +376,14 @@ export const en: typeof de = {
     noDescription: 'Module without description.',
   },
   settings: {
+    version: 'f.orga version {{version}}',
     saved: 'Settings saved.',
     tabs: { brigade: 'Brigade', smtp: 'E-mail', reminders: 'Reminders', retention: 'Retention', security: 'Security', signin: 'Sign-in', export: 'Export' },
     signin: {
       title: 'Sign-in',
       intro: 'This is how users sign in. Each way has its own section below. Accounts with administrative rights always sign in with user name and password in f.orga, so f.orga stays reachable when another way fails.',
       ways: { local: 'User name and password', oidc: 'Municipal account (OIDC)', directory: 'Active Directory' },
-      state: { on: 'On', off: 'Off', incomplete: 'Incomplete', unavailable: 'Not available' },
+      state: { on: 'On', off: 'Off', incomplete: 'Incomplete', unavailable: 'Not available', error: 'Failed to load' },
       summary: {
         local: 'Always possible. Password rules and locks are under Security.',
         oidc: 'Sign-in with the account the municipality provides (single sign-on with OpenID Connect).',

@@ -192,7 +192,7 @@ async fn directory_test(
         }
         Err(DirectoryError::Unreachable(detail)) => {
             tracing::warn!("Directory test: {detail}");
-            Err(ForgaError::new(StatusCode::BAD_GATEWAY, "directory.unreachable").with_params(json!({ "detail": detail })))
+            Err(ForgaError::new(StatusCode::BAD_GATEWAY, "directory.unreachable"))
         }
         Err(other) => Err(ForgaError::bad_request(format!("directory.{}", other.key()))),
     }

@@ -27,8 +27,8 @@ function OidcChecks({ matchBy }: { matchBy: OidcSettings['matchBy'] }) {
   );
 }
 
-type State = 'on' | 'off' | 'incomplete' | 'unavailable';
-const TONE = { on: 'done', off: 'neutral', incomplete: 'warning', unavailable: 'neutral' } as const;
+type State = 'on' | 'off' | 'incomplete' | 'unavailable' | 'error';
+const TONE = { on: 'done', off: 'neutral', incomplete: 'warning', unavailable: 'neutral', error: 'warning' } as const;
 
 /** One way of signing in: its name and state in the header of the section. */
 function WayHeader({ title, state }: { title: string; state: State }) {
@@ -49,13 +49,13 @@ function WayHeader({ title, state }: { title: string; state: State }) {
 export function SignInSettings({ focus, onOpenTab }: { focus: 'oidc' | 'directory' | null; onOpenTab: (tab: string) => void }) {
   const { t } = useTranslation('shell');
   const { data: oidc } = useSection<OidcSettings>('oidc');
-  const { data: directory } = useDirectoryStatus();
+  const { data: directory, isError: directoryError } = useDirectoryStatus();
   const [open, setOpen] = useState<string[]>(focus ? [focus] : []);
   useEffect(() => {
     if (focus) document.getElementById(`signin-${focus}`)?.scrollIntoView({ block: 'start' });
   }, [focus]);
   const oidcState: State = oidc?.enabled ? (oidc.issuer && oidc.clientId ? 'on' : 'incomplete') : 'off';
-  const directoryState: State = !directory ? 'unavailable' : directory.usable ? 'on' : directory.enabled ? 'incomplete' : 'off';
+  const directoryState: State = directoryError ? 'error' : !directory ? 'unavailable' : directory.usable ? 'on' : directory.enabled ? 'incomplete' : 'off';
   const ways: { key: string; state: State }[] = [
     { key: 'local', state: 'on' },
     { key: 'oidc', state: oidcState },

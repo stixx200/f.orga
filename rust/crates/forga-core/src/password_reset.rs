@@ -353,6 +353,19 @@ pub async fn request_reset(db: &Db, config: &Config, login: &str, address: &str)
         return Ok(());
     }
     let (user_id, display_name, email, language) = &candidates[0];
+    // The password of an account the directory verifies is not set here but in the directory.
+    let directory = crate::directory::DirectorySettings::load(pool, config.secret_key.as_deref()).await?;
+    if crate::auth_directory::directory_binds_in(pool, &directory, *user_id).await? {
+        let _ = sqlx::query(
+            r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
+               values ($1, now(), $2, null, 'auth.password-reset-directory', '{}'::jsonb)"#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(user_id.to_string())
+        .execute(pool)
+        .await;
+        return Ok(());
+    }
     if !rate_limits::hit(db, "password-reset.account", &user_id.to_string(), &PER_ACCOUNT).await? {
         let _ = sqlx::query(
             r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)

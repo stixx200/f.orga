@@ -198,7 +198,7 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
               description={user ? t('users.newPasswordHint') : t('users.passwordHint')}
               value={draft.password}
               onChange={(e) => set('password', e.currentTarget.value)}
-              required={!user}
+              required={!user || (user.directory === true && !draft.directory && !user.passwordSet)}
               minLength={10}
               autoComplete="new-password"
             />

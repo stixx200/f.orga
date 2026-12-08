@@ -375,13 +375,14 @@ export const de = {
     noDescription: 'Modul ohne Beschreibung.',
   },
   settings: {
+    version: 'f.orga Version {{version}}',
     saved: 'Einstellungen gespeichert.',
     tabs: { brigade: 'Feuerwehr', smtp: 'E-Mail', reminders: 'Erinnerungen', retention: 'Aufbewahrung', security: 'Sicherheit', signin: 'Anmeldung', export: 'Export' },
     signin: {
       title: 'Anmeldung',
       intro: 'So melden sich Benutzer an. Jeder Weg hat unten seinen eigenen Abschnitt. Konten mit Verwaltungsrechten melden sich immer mit Benutzername und Passwort in f.orga an, damit f.orga auch erreichbar bleibt, wenn ein anderer Weg ausfällt.',
       ways: { local: 'Benutzername und Passwort', oidc: 'Konto der Gemeinde (OIDC)', directory: 'Active Directory' },
-      state: { on: 'Aktiv', off: 'Aus', incomplete: 'Unvollständig', unavailable: 'Nicht verfügbar' },
+      state: { on: 'Aktiv', off: 'Aus', incomplete: 'Unvollständig', unavailable: 'Nicht verfügbar', error: 'Fehler beim Laden' },
       summary: {
         local: 'Immer möglich. Passwortregeln und Sperren stehen unter Sicherheit.',
         oidc: 'Anmeldung mit dem Konto, das die Gemeinde bereitstellt (Single Sign-on über OpenID Connect).',

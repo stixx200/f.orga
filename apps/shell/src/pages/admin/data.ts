@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Role, User } from '@forga/core-contracts';
-import { api } from '@forga/web-sdk';
+import { api, ApiError } from '@forga/web-sdk';
 
 export const USERS_KEY = ['core', 'users'] as const;
 export const ROLES_KEY = ['core', 'roles'] as const;
@@ -70,7 +70,12 @@ export const DIRECTORY_STATUS_KEY = ['core', 'settings', 'directory', 'status'] 
 export function useDirectoryStatus() {
   return useQuery({
     queryKey: DIRECTORY_STATUS_KEY,
-    queryFn: () => api<DirectoryStatus>('core/settings/directory/status').catch(() => null),
+    // Only "not there" (404, another backend) and "not allowed" (403) mean that nothing is offered; other errors are errors.
+    queryFn: () =>
+      api<DirectoryStatus>('core/settings/directory/status').catch((e: unknown) => {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return null;
+        throw e;
+      }),
     retry: false,
     staleTime: 30_000,
   });

@@ -146,6 +146,41 @@ async fn the_second_server_takes_over_when_the_first_is_down() {
 }
 
 #[tokio::test]
+async fn a_server_that_stops_answering_does_not_hold_the_request() {
+    // After the service account bind and the search, the bind as the user is never answered.
+    let (addr, stats) = start(None).await;
+    stats.hang_after.store(2, Ordering::SeqCst);
+    let s = settings(&format!("ldap://{addr}"), json!({ "timeoutSeconds": 2 }));
+    let started = std::time::Instant::now();
+    let result = authenticate(&s, &name("mmuster"), "Sommer-2026!").await;
+    assert!(matches!(result, Err(DirectoryError::Unreachable(_))), "{result:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+
+    // The same for the lookup and the connection test: the server hangs from the second operation on.
+    stats.operations.store(0, Ordering::SeqCst);
+    stats.hang_after.store(1, Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    assert!(matches!(lookup(&s, &name("mmuster")).await, Err(DirectoryError::Unreachable(_))));
+    stats.operations.store(0, Ordering::SeqCst);
+    assert!(matches!(test_connection(&s).await, Err(DirectoryError::Unreachable(_))));
+    assert!(started.elapsed() < std::time::Duration::from_secs(40));
+}
+
+#[tokio::test]
+async fn a_server_that_accepts_the_connection_and_never_answers_is_unreachable() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+    let s = settings(&format!("ldap://{addr}"), json!({ "timeoutSeconds": 2 }));
+    assert!(matches!(authenticate(&s, &name("mmuster"), "Sommer-2026!").await, Err(DirectoryError::Unreachable(_))));
+}
+
+#[tokio::test]
 async fn the_connection_test_reports_the_search() {
     let (addr, _) = start(None).await;
     let s = settings(&format!("ldap://{addr}"), json!({}));

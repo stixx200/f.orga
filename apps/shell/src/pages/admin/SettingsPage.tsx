@@ -2,7 +2,7 @@ import { Button, FileButton, Group, NumberInput, PasswordInput, Select, SimpleGr
 import { IconDownload } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { BrigadeSettings, ReminderSettings, SmtpSettings } from '@forga/core-contracts';
+import { FORGA_VERSION, type BrigadeSettings, type ReminderSettings, type SmtpSettings } from '@forga/core-contracts';
 import { api, can, send, upload as uploadFile, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
 import { Notice, notifySuccess, PageHeader, Panel, useAction } from '@forga/web-ui';
 import type { LoadedModule } from '../../modules';
@@ -35,7 +35,7 @@ export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
   const weekdays = [1, 2, 3, 4, 5, 6, 7].map((day) => ({ value: String(day), label: t(`settings.weekdays.${day}`) }));
   return (
     <Stack gap="lg">
-      <PageHeader breadcrumbs={[{ label: t('nav.administration') }, { label: t('nav.settings') }]} title={t('nav.settings')} />
+      <PageHeader breadcrumbs={[{ label: t('nav.administration') }, { label: t('nav.settings') }]} title={t('nav.settings')} subtitle={t('settings.version', { version: FORGA_VERSION })} />
       <Tabs value={tab} onChange={(value) => setTab(value ?? 'brigade')} keepMounted={false}>
         <Tabs.List mb="lg">
           <Tabs.Tab value="brigade">{t('settings.tabs.brigade')}</Tabs.Tab>

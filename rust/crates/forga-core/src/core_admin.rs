@@ -606,11 +606,15 @@ async fn update_user(
     }
     // Switch between local and directory (Active Directory, Rust only): only when the body says so.
     let directory_switch = body.get("directory").and_then(Value::as_bool);
-    if directory_switch == Some(true) {
+    // An account that is on the list of the directory must not get administrative rights either (and a switch to
+    // the directory needs the same).
+    let directory_now = auth.directory_settings().await?;
+    let on_list = directory_now.usable() && matches!(directory_now.mode, crate::directory::Mode::Listed) && directory_now.users.contains(&id);
+    if directory_switch == Some(true) || (on_list && directory_switch != Some(false)) {
         assert_directory_account_possible(&auth, &actor, &roles).await?;
     }
     let existing = sqlx::query(
-        r#"select id, username, email, person_id, active, technical from core."user" where id = $1 and technical = false"#,
+        r#"select id, username, email, person_id, active, technical, password_hash from core."user" where id = $1 and technical = false"#,
     )
     .bind(id)
     .fetch_optional(&auth.db.pool)
@@ -618,6 +622,10 @@ async fn update_user(
     .ok_or_else(ForgaError::not_found)?;
     if actor.id == id && !active {
         return Err(ForgaError::bad_request("users.cannotDeactivateSelf"));
+    }
+    // Back from the directory to a local account: without a password nobody could sign in any more.
+    if directory_switch == Some(false) && password.is_none() && existing.get::<Option<String>, _>("password_hash").is_none() {
+        return Err(ForgaError::bad_request("users.passwordRequired"));
     }
     auth.assert_may_manage(&actor, id).await?;
     assert_not_wider(&auth, &actor, &roles).await?;
@@ -719,6 +727,11 @@ async fn update_user(
         Some(bound) => crate::directory_accounts::set_bound(&mut tx, &history_actor, id, bound).await?,
         None => false,
     };
+    if directory_switch == Some(true) {
+        // No old local password that would work again after a later switch back; open links to set one are void.
+        sqlx::query(r#"update core."user" set password_hash = null where id = $1"#).bind(id).execute(&mut *tx).await?;
+        invalidate_links(&mut tx, id).await?;
+    }
     if email_changed || password.is_some() || !active {
         invalidate_links(&mut tx, id).await?;
     }
