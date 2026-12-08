@@ -20,7 +20,7 @@ services:
     environment:
       # Same variables as the Nest service (docker/compose.yml); the Rust server reads DATABASE_URL, FORGA_STAGE,
       # FORGA_SETUP_TOKEN, FORGA_PUBLIC_URL, FORGA_TRUST_PROXY, FORGA_SECURE_COOKIES, FORGA_SECRET_KEY, FORGA_INSTANCE,
-      # FORGA_BACKUP_ROOT. Plugins (FORGA_PLUGIN_*) are not supported by Rust: uploads answer `plugins.disabled`.
+      # FORGA_BACKUP_ROOT.
       # Container port 3000 as in the Nest image: port mapping and Caddy stay unchanged.
       FORGA_LISTEN: 0.0.0.0:3000
       RUST_LOG: ${FORGA_RUST_LOG:-info}

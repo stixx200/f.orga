@@ -18,9 +18,7 @@ flowchart LR
  subgraph Server["Server · apps/server (NestJS)"]
  Core["Core<br/>libs/core/core-api"]
  Mods["Module<br/>#lt;id#gt;-api"]
- Plugins["Plugins<br/>FORGA_PLUGIN_DIR"]
  Mods -- "defineModule" --> Core
- Plugins -- "defineModule" --> Core
  end
 
  DB[("PostgreSQL<br/>Schema core + ein Schema je Modul")]
@@ -31,7 +29,7 @@ flowchart LR
  Mods --> DB
 ```
 
-1. **Server-Start:** `installed-modules.ts` liefert die eingebauten Module, `loadPlugins` die geprüften Plugins.
+1. **Server-Start:** `installed-modules.ts` liefert die eingebauten Module.
  - `ForgaCoreModule.forRoot` sortiert die Module nach `requires` und bindet ihre Nest-Module ein.
  - `ormParts` gibt MikroORM die Entitäten und Migrationen aller Module.
  - Beim Start melden die Module in `onModuleInit` ihre Beiträge an die Registries des Core.
@@ -162,7 +160,7 @@ flowchart LR
 
 Ein Pfeil zeigt vom Nutzer zum Anbieter (Token) bzw. vom Sender zum Empfänger (Ereignis). Tokens anderer Module werden mit `@Optional()` eingebunden: Ist das Modul nicht aktiv, entfällt die Funktion, der Nutzer läuft weiter.
 
-Folgende Ereignisse werden gesendet, haben aber noch keinen Empfänger unter den eingebauten Modulen. Plugins können sie abonnieren:
+Folgende Ereignisse werden gesendet, haben aber noch keinen Empfänger unter den eingebauten Modulen:
 - `masterdata.person.left`, `masterdata.person.qualification-changed`
 - `respiratory-protection.status.changed`
 - `equipment.item.status-changed`, `equipment.defect.reported`

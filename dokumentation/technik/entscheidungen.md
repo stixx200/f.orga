@@ -73,9 +73,8 @@ Getroffene Architektur- und Produktentscheidungen. Offene Entscheidungen werden 
 - **Frage**: Wie werden Zusatzprodukte „reingeladen“?
 - **Vorschlag**:
  - **Release 0/1**: Alle Module des Repositorys sind im Image enthalten und werden in der Shell aktiviert oder deaktiviert. Das Frontend lädt aktive Module zur Laufzeit per Module Federation.
- - **Release 4**: Externe Plugin-Pakete (`.tgz` mit Backend-Bundle, Frontend-Bundle und Manifest) per Upload oder Volume `/plugins`, mit Neustart und Signaturprüfung.
-- **Konsequenz**: Der Modulvertrag wird von Anfang an so gebaut, dass externe Pakete ihn ohne Änderung nutzen können. Die eingebauten Module sind der Prüfstein dafür.
-- **Status**: entschieden; eingebaute Module und signierte Plugin-Pakete sind umgesetzt (siehe [Architektur → Plugins](./architektur.md#plugins))
+- **Konsequenz**: Der Modulvertrag gilt für alle Module gleich. Externe Plugin-Pakete gibt es nicht; neue Module kommen ins Repository.
+- **Status**: entschieden; die eingebauten Module sind umgesetzt
 
 ## E7 Hosting
 
