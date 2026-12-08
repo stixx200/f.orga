@@ -6,10 +6,11 @@ test('the ways to sign in are on one tab with their state', async ({ browser }) 
   const page = await login(browser, ADMIN.username);
   await page.goto('/admin/settings');
   await page.getByRole('tab', { name: 'Anmeldung' }).click();
+  await expect(page).toHaveURL(/tab=signin/);
   const overview = page.getByRole('table');
   for (const way of ['Benutzername und Passwort', 'Konto der Gemeinde (OIDC)', 'Active Directory']) await expect(overview.getByRole('rowheader', { name: way })).toBeVisible();
   const rowOf = (way: string) => overview.getByRole('row').filter({ has: page.getByRole('rowheader', { name: way, exact: true }) });
-  await expect(rowOf('Benutzername und Passwort')).toContainText('Aktiv');
+  await expect(rowOf('Benutzername und Passwort')).toContainText('Immer möglich');
   await expect(rowOf('Konto der Gemeinde (OIDC)')).toContainText('Aus');
 
   // The former tab of the municipal account opens the page with that section.
@@ -59,9 +60,15 @@ test('a user from Active Directory is searched and created without a password', 
     try {
       await api(page, 'PUT', 'core/settings/directory', settings);
       await page.goto('/admin/settings?tab=directory');
-      await expect(page.getByRole('table').getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Active Directory', exact: true }) })).toContainText('Aktiv');
+      await expect(page.getByRole('table').getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Active Directory', exact: true }) })).toContainText('Eingerichtet');
       await page.getByRole('button', { name: 'Verbindung testen' }).click();
       await expect(page.getByText(/Verbindung zu .* funktioniert/)).toBeVisible();
+      // The result stays next to the button, and a refused save marks the field.
+      await expect(page.getByText(/Letzter Test .*erfolgreich/)).toBeVisible();
+      await page.getByLabel('Domänencontroller').fill('');
+      await expect(page.getByRole('button', { name: 'Verbindung testen' })).toBeDisabled();
+      await page.getByRole('button', { name: 'Speichern' }).click();
+      await expect(page.getByText(/Mindestens ein Domänencontroller ist nötig/)).toBeVisible();
 
       await page.goto('/admin/users');
       await page.getByRole('button', { name: /^\+ Benutzer anlegen$/ }).click();
@@ -69,7 +76,7 @@ test('a user from Active Directory is searched and created without a password', 
       // No password for such an account.
       await expect(page.getByLabel(/^Passwort/)).toHaveCount(0);
       await page.getByLabel(/^Benutzername/).fill('mmuster');
-      await page.getByRole('button', { name: 'Im Active Directory suchen' }).click();
+      await page.getByRole('button', { name: 'Konto abrufen' }).click();
       await expect(page.getByText(/Konto gefunden: MMUSTER/)).toBeVisible();
       await expect(page.getByLabel(/^Anzeigename/)).toHaveValue('MMUSTER');
       await page.getByRole('button', { name: 'Speichern' }).click();
@@ -80,7 +87,7 @@ test('a user from Active Directory is searched and created without a password', 
       await page.getByRole('button', { name: /^\+ Benutzer anlegen$/ }).click();
       await page.getByRole('switch', { name: 'Konto kommt aus dem Active Directory' }).click();
       await page.getByLabel(/^Benutzername/).fill('niemand');
-      await page.getByRole('button', { name: 'Im Active Directory suchen' }).click();
+      await page.getByRole('button', { name: 'Konto abrufen' }).click();
       await expect(page.getByText(/kein Konto mit diesem Namen gefunden/)).toBeVisible();
     } finally {
       await restore('the settings of Active Directory', async () => {

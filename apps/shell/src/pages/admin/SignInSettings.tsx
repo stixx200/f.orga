@@ -27,8 +27,11 @@ function OidcChecks({ matchBy }: { matchBy: OidcSettings['matchBy'] }) {
   );
 }
 
-type State = 'on' | 'off' | 'incomplete' | 'unavailable' | 'error';
-const TONE = { on: 'done', off: 'neutral', incomplete: 'warning', unavailable: 'neutral', error: 'warning' } as const;
+/** Sections scrolled to by a link stop below the sticky bar. */
+const SCROLL = { scrollMarginTop: 96 } as const;
+
+type State = 'always' | 'on' | 'off' | 'incomplete' | 'unavailable' | 'error';
+const TONE = { always: 'done', on: 'done', off: 'neutral', incomplete: 'warning', unavailable: 'neutral', error: 'warning' } as const;
 
 /** One way of signing in: its name and state in the header of the section. */
 function WayHeader({ title, state }: { title: string; state: State }) {
@@ -39,6 +42,17 @@ function WayHeader({ title, state }: { title: string; state: State }) {
       <StatusBadge tone={TONE[state]}>{t(`settings.signin.state.${state}`)}</StatusBadge>
     </Group>
   );
+}
+
+/** Puts the tab (and, for a section, the former tab name that opens it) into the address without a new history entry. */
+export function shareable(tab: string) {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', tab);
+    window.history.replaceState(window.history.state, '', url);
+  } catch {
+    // The address stays as it is.
+  }
 }
 
 /**
@@ -57,7 +71,7 @@ export function SignInSettings({ focus, onOpenTab }: { focus: 'oidc' | 'director
   const oidcState: State = oidc?.enabled ? (oidc.issuer && oidc.clientId ? 'on' : 'incomplete') : 'off';
   const directoryState: State = directoryError ? 'error' : !directory ? 'unavailable' : directory.usable ? 'on' : directory.enabled ? 'incomplete' : 'off';
   const ways: { key: string; state: State }[] = [
-    { key: 'local', state: 'on' },
+    { key: 'local', state: 'always' },
     { key: 'oidc', state: oidcState },
     { key: 'directory', state: directoryState },
   ];
@@ -65,21 +79,44 @@ export function SignInSettings({ focus, onOpenTab }: { focus: 'oidc' | 'director
     <Stack gap="lg" maw={880}>
       <Panel title={t('settings.signin.title')}>
         <Text size="sm" c="dimmed" mb="md">{t('settings.signin.intro')}</Text>
-        <Table withRowBorders>
+        <Table withRowBorders visibleFrom="sm">
           <Table.Tbody>
             {ways.map((way) => (
               <Table.Tr key={way.key}>
                 <Table.Th scope="row" w={220}>{t(`settings.signin.ways.${way.key}`)}</Table.Th>
-                <Table.Td w={140}><StatusBadge tone={TONE[way.state]}>{t(`settings.signin.state.${way.state}`)}</StatusBadge></Table.Td>
+                <Table.Td w={160}><StatusBadge tone={TONE[way.state]}>{t(`settings.signin.state.${way.state}`)}</StatusBadge></Table.Td>
                 <Table.Td><Text size="sm">{t(`settings.signin.summary.${way.key}`)}</Text></Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
         </Table>
+        {/* Narrow screens: one card per way instead of a squeezed table. */}
+        <Stack gap="sm" hiddenFrom="sm">
+          {ways.map((way) => (
+            <Stack key={way.key} gap={4} pb="sm" style={{ borderBottom: '1px solid var(--mantine-color-gray-3)' }}>
+              <Group justify="space-between" wrap="nowrap" align="flex-start">
+                <Text fw={600}>{t(`settings.signin.ways.${way.key}`)}</Text>
+                <StatusBadge tone={TONE[way.state]}>{t(`settings.signin.state.${way.state}`)}</StatusBadge>
+              </Group>
+              <Text size="sm" c="dimmed">{t(`settings.signin.summary.${way.key}`)}</Text>
+            </Stack>
+          ))}
+        </Stack>
       </Panel>
-      <Accordion multiple value={open} onChange={setOpen} variant="separated" chevronPosition="left">
-        <Accordion.Item value="local" id="signin-local">
-          <Accordion.Control><WayHeader title={t('settings.signin.ways.local')} state="on" /></Accordion.Control>
+      <Accordion
+        multiple
+        value={open}
+        onChange={(values) => {
+          // The address follows the opened section, so the link can be shared.
+          const opened = values.find((v) => !open.includes(v));
+          if (opened) shareable(opened === 'local' ? 'signin' : opened);
+          setOpen(values);
+        }}
+        variant="separated"
+        chevronPosition="left"
+      >
+        <Accordion.Item value="local" id="signin-local" style={SCROLL}>
+          <Accordion.Control><WayHeader title={t('settings.signin.ways.local')} state="always" /></Accordion.Control>
           <Accordion.Panel>
             <Stack gap="sm">
               <Text size="sm">{t('settings.signin.localText')}</Text>
@@ -89,7 +126,7 @@ export function SignInSettings({ focus, onOpenTab }: { focus: 'oidc' | 'director
             </Stack>
           </Accordion.Panel>
         </Accordion.Item>
-        <Accordion.Item value="oidc" id="signin-oidc">
+        <Accordion.Item value="oidc" id="signin-oidc" style={SCROLL}>
           <Accordion.Control><WayHeader title={t('settings.signin.ways.oidc')} state={oidcState} /></Accordion.Control>
           <Accordion.Panel>
           <Text size="sm" c="dimmed" mb="md">{t('settings.oidc.intro')}</Text>
@@ -114,7 +151,7 @@ export function SignInSettings({ focus, onOpenTab }: { focus: 'oidc' | 'director
           </SectionForm>
           </Accordion.Panel>
         </Accordion.Item>
-        <Accordion.Item value="directory" id="signin-directory">
+        <Accordion.Item value="directory" id="signin-directory" style={SCROLL}>
           <Accordion.Control><WayHeader title={t('settings.signin.ways.directory')} state={directoryState} /></Accordion.Control>
           <Accordion.Panel>
             <DirectorySettings />

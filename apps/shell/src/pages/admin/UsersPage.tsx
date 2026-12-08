@@ -2,7 +2,7 @@ import { ActionIcon, Button, Grid, Group, MultiSelect, PasswordInput, Select, St
 import { IconTrash } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
 import type { BulkUserInvitationResult, LocalizedText, Role, User, UserInput } from '@forga/core-contracts';
-import { can, currentLanguage, formatDate, formatDateTime, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
+import { ApiError, can, currentLanguage, formatDate, formatDateTime, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
 import { ConfirmDialog, DataTable, matchesSearch, Notice, notifySuccess, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction, useRevealOnSelect } from '@forga/web-ui';
 import { type DepartmentOption, personLabel, USERS_KEY, useDepartments, useDirectoryStatus, usePersons, useRoles, useUsers } from './data';
 
@@ -84,8 +84,13 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
   const { data: directory } = useDirectoryStatus();
   const offerDirectory = Boolean(directory?.usable);
   const [found, setFound] = useState<DirectoryLookup | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [confirmRisk, setConfirmRisk] = useState(false);
   const lookup = useAction(() => send<DirectoryLookup>('POST', 'core/settings/directory/lookup', { username: draft.username }), {
+    // The reason (unclear name, other domain, no connection) is shown under the field, not only as a message that goes away.
+    onError: (error) => setLookupError(error instanceof ApiError ? error.translated() : t('users.lookupFailed')),
     onSuccess: (result) => {
+      setLookupError(null);
       setFound(result);
       // What the directory knows fills the empty fields; the administrator can still change it.
       if (result.found) setDraft((d) => ({ ...d, username: result.username || d.username, displayName: d.displayName || result.displayName || '', email: d.email || result.email || null }));
@@ -112,6 +117,13 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
     },
   );
 
+  const tooShort = draft.username.trim().length < 3;
+  const foundName = found?.displayName || found?.username || '';
+  const lookupProblem = found?.found ? (found.disabled ? 'users.lookupDisabled' : found.inGroup === false ? 'users.lookupNotInGroup' : null) : null;
+  // From the directory back to a local account: without a new password nobody could sign in any more.
+  const switchingToLocal = Boolean(user && user.directory && !draft.directory && !user.passwordSet);
+  const [passwordTouched, setPasswordTouched] = useState(false);
+  const passwordMissing = (switchingToLocal || !user) && passwordTouched && draft.password.length === 0 && !draft.directory;
   const departmentOptions = [{ value: '', label: t('users.brigade') }, ...departments.map((d) => ({ value: d.id, label: d.name }))];
 
   return (
@@ -127,25 +139,28 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          save.mutate(draft);
+          setPasswordTouched(true);
+          if ((switchingToLocal || (!user && !draft.directory)) && draft.password.length === 0) return;
+          if (!user && draft.directory && lookupProblem) setConfirmRisk(true);
+          else save.mutate(draft);
         }}
       >
         <Stack gap="sm">
+          {user?.directoryOff && !offerDirectory && <Notice kind="warning">{t('users.directoryOff')}</Notice>}
           {offerDirectory && directory && (
-            <Stack gap={4}>
-              <Switch
-                label={user ? t('users.directoryExisting') : t('users.directory')}
-                description={user ? (user.directoryAllowed === false ? t('users.directoryLocalOnly') : directory.mode === 'all' ? t('users.directoryModeAll') : t('users.directoryExistingHint')) : t('users.directoryHint')}
-                checked={directory.mode === 'all' && user ? user.directory === true : draft.directory}
-                disabled={Boolean(user && (user.directoryAllowed === false || directory.mode === 'all'))}
-                onChange={(e) => {
-                  set('directory', e.currentTarget.checked);
-                  setFound(null);
-                }}
-              />
-              {draft.directory && <Notice kind="info">{t('users.directoryInfo')}</Notice>}
-            </Stack>
+            <Switch
+              label={t('users.directory')}
+              description={user ? (user.directoryAllowed === false ? t('users.directoryLocalOnly') : directory.mode === 'all' ? t('users.directoryModeAll') : t('users.directoryExistingHint')) : t('users.directoryHint')}
+              checked={directory.mode === 'all' && user ? user.directory === true : draft.directory}
+              disabled={Boolean(user && (user.directoryAllowed === false || directory.mode === 'all'))}
+              onChange={(e) => {
+                set('directory', e.currentTarget.checked);
+                setFound(null);
+                setLookupError(null);
+              }}
+            />
           )}
+          {switchingToLocal && <Notice kind="warning">{t('users.passwordNeededNow')}</Notice>}
           <TextInput
             label={t('users.username')}
             description={offerDirectory && draft.directory ? t('users.usernameDirectoryHint') : undefined}
@@ -153,6 +168,7 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
             onChange={(e) => {
               set('username', e.currentTarget.value);
               setFound(null);
+              setLookupError(null);
             }}
             required
             minLength={3}
@@ -161,13 +177,14 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
           {offerDirectory && draft.directory && !user && (
             <Stack gap="xs">
               <Group gap="sm" wrap="wrap">
-                <Button variant="default" onClick={() => lookup.mutate(undefined)} loading={lookup.isPending} disabled={draft.username.trim().length < 3}>{t('users.lookup')}</Button>
+                <Button variant="default" onClick={() => lookup.mutate(undefined)} loading={lookup.isPending} disabled={tooShort}>{t('users.lookup')}</Button>
                 <Text size="xs" c="dimmed" style={{ flex: 1, minWidth: 200 }}>{t('users.lookupHint')}</Text>
               </Group>
+              {draft.username.trim().length > 0 && tooShort && <Text size="xs" c="dimmed">{t('users.lookupTooShort')}</Text>}
+              {lookupError && <Notice kind="error">{lookupError}</Notice>}
               {found && !found.found && <Notice kind="warning">{t('users.lookupNotFound')}</Notice>}
-              {found?.found && <Notice kind={found.disabled || found.inGroup === false ? 'warning' : 'done'}>{t('users.lookupFound', { name: found.displayName || found.username, email: found.email || '–' })}</Notice>}
-              {found?.found && found.disabled && <Notice kind="warning">{t('users.lookupDisabled')}</Notice>}
-              {found?.found && found.inGroup === false && <Notice kind="warning">{t('users.lookupNotInGroup')}</Notice>}
+              {found?.found && !lookupProblem && <Notice kind="done">{t('users.lookupFound', { name: foundName, email: found.email || '–' })}</Notice>}
+              {found?.found && lookupProblem && <Notice kind="warning">{t(lookupProblem, { name: foundName })}</Notice>}
             </Stack>
           )}
           <TextInput label={t('users.displayName')} value={draft.displayName} onChange={(e) => set('displayName', e.currentTarget.value)} required />
@@ -198,8 +215,8 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
               description={user ? t('users.newPasswordHint') : t('users.passwordHint')}
               value={draft.password}
               onChange={(e) => set('password', e.currentTarget.value)}
-              required={!user || (user.directory === true && !draft.directory && !user.passwordSet)}
-              minLength={10}
+              withAsterisk={!user || switchingToLocal}
+              error={passwordMissing ? t('users.passwordNeeded') : undefined}
               autoComplete="new-password"
             />
           )}
@@ -267,6 +284,18 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
         confirmLabel={t('users.mfaResetConfirm')}
         loading={resetMfa.isPending}
         onConfirm={(reason) => resetMfa.mutate(reason)}
+      />
+      <ConfirmDialog
+        opened={confirmRisk}
+        onClose={() => setConfirmRisk(false)}
+        title={t('users.riskTitle')}
+        description={lookupProblem ? t(lookupProblem, { name: foundName }) : ''}
+        confirmLabel={t('users.riskConfirm')}
+        loading={save.isPending}
+        onConfirm={() => {
+          setConfirmRisk(false);
+          save.mutate(draft);
+        }}
       />
       <ConfirmDialog
         opened={locking}

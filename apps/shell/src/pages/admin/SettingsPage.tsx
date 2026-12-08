@@ -9,7 +9,7 @@ import type { LoadedModule } from '../../modules';
 import { RetentionSettings } from './RetentionSettings';
 import { SectionForm } from './settings-form';
 import { SecuritySettings } from './SecuritySettings';
-import { SignInSettings } from './SignInSettings';
+import { shareable, SignInSettings } from './SignInSettings';
 
 const BRIGADE_DEFAULTS: BrigadeSettings = { name: '', street: '', postalCode: '', city: '', phone: '', fax: '', website: '', email: '', municipality: '', population: null, publicUrl: '' };
 const TABS = ['brigade', 'smtp', 'reminders', 'security', 'retention', 'signin', 'export'];
@@ -36,7 +36,10 @@ export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
   return (
     <Stack gap="lg">
       <PageHeader breadcrumbs={[{ label: t('nav.administration') }, { label: t('nav.settings') }]} title={t('nav.settings')} subtitle={t('settings.version', { version: FORGA_VERSION })} />
-      <Tabs value={tab} onChange={(value) => setTab(value ?? 'brigade')} keepMounted={false}>
+      <Tabs value={tab} onChange={(value) => {
+          setTab(value ?? 'brigade');
+          shareable(value ?? 'brigade');
+        }} keepMounted={false}>
         <Tabs.List mb="lg">
           <Tabs.Tab value="brigade">{t('settings.tabs.brigade')}</Tabs.Tab>
           <Tabs.Tab value="smtp">{t('settings.tabs.smtp')}</Tabs.Tab>

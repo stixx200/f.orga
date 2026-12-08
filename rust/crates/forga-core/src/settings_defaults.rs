@@ -1581,6 +1581,20 @@ fn validate_directory(raw: &Value, issues: &mut Vec<Value>) {
             issues.push(issue("userFilter", "custom", "The filter needs the placeholder {username}"));
         }
     }
+    // Switched on, the section needs what the directory cannot work without (the page marks the fields).
+    if raw.get("enabled").and_then(Value::as_bool) == Some(true) {
+        let has_urls = raw.get("urls").and_then(Value::as_array).is_some_and(|u| u.iter().filter_map(Value::as_str).any(|s| !s.trim().is_empty()));
+        if !has_urls {
+            issues.push(issue("urls", "required", "A domain controller is needed"));
+        }
+        let text = |key: &str| raw.get(key).and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if !text("bindDn").is_empty() && text("baseDn").is_empty() {
+            issues.push(issue("baseDn", "required", "The search base is needed with a service account"));
+        }
+        if text("bindDn").is_empty() && text("domain").is_empty() && text("upnSuffix").is_empty() {
+            issues.push(issue("domain", "required", "Without a service account the domain or the UPN suffix is needed"));
+        }
+    }
     // Plain LDAP without StartTLS only with the explicit switch.
     let insecure = raw.get("urls").and_then(Value::as_array).is_some_and(|urls| {
         urls.iter().filter_map(Value::as_str).any(|u| u.trim().to_ascii_lowercase().starts_with("ldap://"))

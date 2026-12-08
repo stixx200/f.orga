@@ -263,6 +263,8 @@ export const User = z.object({
   directory: z.boolean().optional(),
   /** Only with an Active Directory in use: the account may sign in with it (accounts with administrative rights stay local). */
   directoryAllowed: z.boolean().optional(),
+  /** The account is on the list of the directory, but the directory is switched off or incomplete (Rust server). */
+  directoryOff: z.boolean().optional(),
 });
 export type User = z.infer<typeof User>;
 

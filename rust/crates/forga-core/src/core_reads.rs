@@ -140,6 +140,12 @@ pub async fn user_dtos(auth: &AuthState, only: Option<Uuid>) -> ApiResult<Vec<Va
             "roles": roles.remove(&id).unwrap_or_default(),
             "version": row.get::<i32, _>("version"),
         }));
+        // The directory is set up but not usable (switched off or incomplete): the page tells that the account is on the list.
+        if !directory_usable && matches!(directory.mode, crate::directory::Mode::Listed) && directory.users.contains(&id) {
+            if let Some(Value::Object(dto)) = out.last_mut() {
+                dto.insert("directoryOff".into(), json!(true));
+            }
+        }
         if directory_usable {
             let privileged = held.as_ref().is_some_and(crate::oidc::is_privileged);
             if let Some(Value::Object(dto)) = out.last_mut() {
