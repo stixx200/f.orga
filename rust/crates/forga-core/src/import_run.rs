@@ -87,7 +87,8 @@ pub struct ValueMappings {
     request: HashMap<String, HashMap<String, String>>,
     remembered: HashMap<String, HashMap<String, String>>,
     unmatched: Vec<(String, String, i64)>,
-    used: HashMap<String, UsedMapping>,
+    /// In the order of first use (a later use of the same value replaces the entry in place).
+    used: Vec<(String, UsedMapping)>,
 }
 
 impl ValueMappings {
@@ -99,7 +100,7 @@ impl ValueMappings {
             request,
             remembered,
             unmatched: Vec::new(),
-            used: HashMap::new(),
+            used: Vec::new(),
         }
     }
 
@@ -115,15 +116,17 @@ impl ValueMappings {
                     .and_then(|m| m.get(&mapping_normalized(text)))
                     .cloned()
             })?;
-        self.used.insert(
-            format!("{kind}\0{text}"),
-            UsedMapping {
-                kind: kind.to_string(),
-                value: text.to_string(),
-                key: key.clone(),
-                remembered: chosen.is_none(),
-            },
-        );
+        let id = format!("{kind}\0{text}");
+        let used = UsedMapping {
+            kind: kind.to_string(),
+            value: text.to_string(),
+            key: key.clone(),
+            remembered: chosen.is_none(),
+        };
+        match self.used.iter_mut().find(|(existing, _)| *existing == id) {
+            Some(entry) => entry.1 = used,
+            None => self.used.push((id, used)),
+        }
         Some(key)
     }
 
@@ -142,7 +145,7 @@ impl ValueMappings {
             .into_iter()
             .map(|(kind, value, count)| json!({ "kind": kind, "value": value, "count": count }))
             .collect();
-        let used = self.used.into_values().collect();
+        let used = self.used.into_iter().map(|(_, used)| used).collect();
         (unmatched, used)
     }
 }
@@ -229,5 +232,77 @@ impl ImportRunners {
 
     pub fn get(&self, profile: &str) -> Option<SharedRunner> {
         self.inner.get(profile).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import_normalize::BLANK_MAPPING;
+
+    fn rows() -> Vec<&'static str> {
+        vec!["red", "Grün", " Grün ", "Gelb", "blue"]
+    }
+
+    fn request(pairs: &[(&str, &str)]) -> HashMap<String, HashMap<String, String>> {
+        HashMap::from([("color".to_string(), pairs.iter().map(|(v, k)| (v.to_string(), k.to_string())).collect())])
+    }
+
+    /// The profile of the Nest spec: known colours pass, others are looked up in the mappings, else unmatched.
+    fn run(mut mappings: ValueMappings, values: &[&str]) -> (Vec<String>, Vec<Value>, Vec<UsedMapping>) {
+        let mut seen = Vec::new();
+        for value in values {
+            let color = if ["red", "blue"].contains(value) { Some(value.to_string()) } else { mappings.mapped("color", value) };
+            match color {
+                Some(color) => seen.push(color),
+                None => mappings.unmatch("color", value),
+            }
+        }
+        let (unmatched, used) = mappings.into_unmatched_and_used();
+        (seen, unmatched, used)
+    }
+
+    #[test]
+    fn lists_unmatched_values_once_per_kind_and_value_with_their_count() {
+        let (_, unmatched, _) = run(ValueMappings::default(), &rows());
+        assert_eq!(unmatched, vec![json!({ "kind": "color", "value": "Grün", "count": 2 }), json!({ "kind": "color", "value": "Gelb", "count": 1 })]);
+    }
+
+    #[test]
+    fn passes_chosen_entries_to_the_profile_and_reports_the_used_ones() {
+        let mappings = ValueMappings::new(request(&[("Grün", "blue"), ("Lila", "red")]), HashMap::new());
+        let (seen, unmatched, used) = run(mappings, &rows());
+        assert_eq!(seen, vec!["red", "blue", "blue", "blue"]);
+        assert_eq!(unmatched, vec![json!({ "kind": "color", "value": "Gelb", "count": 1 })]);
+        assert_eq!(used.len(), 1);
+        assert_eq!((used[0].value.as_str(), used[0].key.as_str(), used[0].remembered), ("Grün", "blue", false));
+    }
+
+    #[test]
+    fn consults_remembered_mappings_after_the_request_compared_like_headings() {
+        let remembered = HashMap::from([("color".to_string(), HashMap::from([("gelb".to_string(), "red".to_string()), ("gruen".to_string(), "red".to_string())]))]);
+        let (seen, unmatched, used) = run(ValueMappings::new(request(&[("Grün", "blue")]), remembered), &rows());
+        assert_eq!(seen, vec!["red", "blue", "blue", "red", "blue"]);
+        assert!(unmatched.is_empty());
+        let used: Vec<(&str, &str, bool)> = used.iter().map(|u| (u.value.as_str(), u.key.as_str(), u.remembered)).collect();
+        assert_eq!(used, vec![("Grün", "blue", false), ("Gelb", "red", true)]);
+    }
+
+    #[test]
+    fn treats_a_blank_cell_as_a_value_that_can_be_mapped_and_remembered() {
+        let blank = ["", "   "];
+        let (_, unmatched, _) = run(ValueMappings::default(), &blank);
+        assert_eq!(unmatched, vec![json!({ "kind": "color", "value": "", "count": 2 })]);
+
+        let (_, unmatched, used) = run(ValueMappings::new(request(&[("", "red")]), HashMap::new()), &blank);
+        assert!(unmatched.is_empty());
+        assert_eq!(used.len(), 1);
+        assert_eq!((used[0].value.as_str(), used[0].key.as_str(), used[0].remembered), ("", "red", false));
+
+        let remembered = HashMap::from([("color".to_string(), HashMap::from([(BLANK_MAPPING.to_string(), "blue".to_string())]))]);
+        let (_, unmatched, used) = run(ValueMappings::new(HashMap::new(), remembered), &blank);
+        assert!(unmatched.is_empty());
+        assert_eq!(used.len(), 1);
+        assert_eq!((used[0].value.as_str(), used[0].key.as_str(), used[0].remembered), ("", "blue", true));
     }
 }

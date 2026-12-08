@@ -21,7 +21,7 @@ export const SETUP_TOKEN = 'test-setup-token';
 /** Environment the Rust server reads once at start; Nest reads it per request, so a change restarts the server. */
 const WATCHED_ENV = [
   'FORGA_SECRET_KEY', 'FORGA_BACKUP_ROOT', 'FORGA_STAGE', 'FORGA_PG_BIN', 'FORGA_MAINTENANCE_FILE', 'FORGA_BACKUP_SCHEDULER',
-  'FORGA_RESTORE_EXIT', 'FORGA_IMPORT_URL_ALLOW_PRIVATE', 'FORGA_INSTANCE', 'FORGA_IMAGE_SEARCH', 'FORGA_TRUST_PROXY', 'FORGA_PUBLIC_URL',
+  'FORGA_RESTORE_EXIT', 'FORGA_IMPORT_URL_ALLOW_PRIVATE', 'FORGA_INSTANCE', 'FORGA_IMAGE_SEARCH', 'FORGA_IMAGE_SEARCH_TEST_URL', 'FORGA_BACKUP_SCHEDULER_TICK_MS', 'FORGA_RUST_BACKUP_SCHEDULER', 'FORGA_MP_FEUER_PART_SIZE', 'FORGA_MP_FEUER_PART_DELAY_MS', 'FORGA_TRUST_PROXY', 'FORGA_PUBLIC_URL', 'FORGA_PLUGINS_DIR',
 ];
 
 interface RustBackend {
@@ -44,7 +44,8 @@ function spawnRust(databaseUrl: string): RustBackend {
       DATABASE_URL: databaseUrl,
       FORGA_LISTEN: `127.0.0.1:${port}`,
       FORGA_SECURE_COOKIES: 'false',
-      FORGA_BACKUP_SCHEDULER: process.env.FORGA_BACKUP_SCHEDULER ?? 'off',
+      // `FORGA_RUST_BACKUP_SCHEDULER` switches the scheduler of the Rust server only (the Nest process of the harness keeps its own).
+      FORGA_BACKUP_SCHEDULER: process.env.FORGA_RUST_BACKUP_SCHEDULER ?? process.env.FORGA_BACKUP_SCHEDULER ?? 'off',
       RUST_LOG: process.env.RUST_LOG ?? 'warn',
     },
     stdio: ['ignore', 'inherit', 'inherit'],

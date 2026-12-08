@@ -1,4 +1,4 @@
-import { Anchor, Button, FileButton, Group, NumberInput, PasswordInput, Select, SimpleGrid, Stack, Switch, Tabs, Text, TextInput } from '@mantine/core';
+import { Button, FileButton, Group, NumberInput, PasswordInput, Select, SimpleGrid, Stack, Switch, Tabs, Text, TextInput } from '@mantine/core';
 import { IconDownload } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -130,9 +130,6 @@ export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
               ))}
             </Group>
             <Text size="xs" c="dimmed" mt="md">{t('settings.export.personHint')}</Text>
-            <Text size="sm" mt="lg">
-              {t('settings.export.api')} <Anchor href="/api/docs" target="_blank">/api/docs</Anchor>
-            </Text>
           </Panel>
         </Tabs.Panel>
       </Tabs>

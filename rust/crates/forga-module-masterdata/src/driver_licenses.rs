@@ -132,6 +132,10 @@ pub(crate) struct LicenseStatus {
     pub dues: Vec<Value>,
     pub state: Option<&'static str>,
     pub next_expiry: Option<Value>,
+    /// Latest date for the original in the periodic mode with self-checks.
+    pub in_person_due_on: Option<String>,
+    /// `off`, `allowed` or `in-person` (Nest `LicenseSelfCheckState`).
+    pub self_check: &'static str,
 }
 
 pub(crate) fn license_status(
@@ -246,11 +250,31 @@ pub(crate) fn license_status(
         Some("checked")
     };
 
+    // The original is due: no first check, an open request, or another deadline with the original reached.
+    let next_expiry_reached = expiries.first().is_some_and(|(due, _)| due.as_str() <= as_of);
+    let original_due = last_in_person.is_none()
+        || !open_requests.is_empty()
+        || dues.iter().any(|d| {
+            d.get("inPerson") == Some(&json!(true))
+                && d.get("dueOn").and_then(Value::as_str).is_some_and(|due| due <= as_of)
+        })
+        || in_person_due_on.as_deref().is_some_and(|due| due <= as_of)
+        || next_expiry_reached;
+    let self_check = if !self_checks {
+        "off"
+    } else if original_due {
+        "in-person"
+    } else {
+        "allowed"
+    };
+
     LicenseStatus {
         monitored,
         dues,
         state,
         next_expiry,
+        in_person_due_on,
+        self_check,
     }
 }
 
@@ -1236,16 +1260,16 @@ pub async fn revoke_token(
     Ok(Json(file_dto(&auth, &user, id).await?))
 }
 
-/// The dues of one person for the info terminal (`forga_core::license_lookup`).
-pub(crate) async fn person_dues(pool: &PgPool, person_id: &str) -> ApiResult<Vec<Value>> {
-    let Ok(id) = Uuid::parse_str(person_id) else { return Ok(Vec::new()) };
+/// Status of one person for the info terminal (`forga_core::license_lookup`); `None` for an unknown person.
+async fn person_license_status(pool: &PgPool, person_id: &str) -> ApiResult<Option<LicenseStatus>> {
+    let Ok(id) = Uuid::parse_str(person_id) else { return Ok(None) };
     let row = sqlx::query("select status, driver_license from masterdata.person where id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
-    let Some(row) = row else { return Ok(Vec::new()) };
+    let Some(row) = row else { return Ok(None) };
     let status: String = row.get("status");
-    let license: Value = row.get::<Option<Value>, _>("driver_license").unwrap_or_else(|| json!({}));
+    let license = read_driver_license(&row.get::<Option<Value>, _>("driver_license").unwrap_or_else(|| json!({})));
     let as_of = forga_core::validate::berlin_today();
     let quals = valid_qualifications(pool, id, &as_of).await?;
     let checks = load_checks(pool, id).await?;
@@ -1257,5 +1281,187 @@ pub(crate) async fn person_dues(pool: &PgPool, person_id: &str) -> ApiResult<Vec
     .fetch_all(pool)
     .await?;
     let settings = settings(pool).await?;
-    Ok(license_status(&status, &license, &quals, &check_tuple(&checks), &requests, &settings, &as_of).dues)
+    Ok(Some(license_status(&status, &license, &quals, &check_tuple(&checks), &requests, &settings, &as_of)))
 }
+
+/// The dues of one person for the info terminal (`forga_core::license_lookup`).
+pub(crate) async fn person_dues(pool: &PgPool, person_id: &str) -> ApiResult<Vec<Value>> {
+    Ok(person_license_status(pool, person_id).await?.map(|s| s.dues).unwrap_or_default())
+}
+
+/// Self-check state of one person for the info terminal: (`off` / `allowed` / `in-person`, `inPersonDueOn`).
+pub(crate) async fn person_self_check(pool: &PgPool, person_id: &str) -> ApiResult<Option<(String, Option<String>)>> {
+    Ok(person_license_status(pool, person_id).await?.map(|s| (s.self_check.to_string(), s.in_person_due_on)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AS_OF: &str = "2026-10-28";
+
+    fn settings(mode: &str, interval_months: i32, self_check: bool) -> LicenseSettings {
+        LicenseSettings {
+            mode: mode.into(),
+            interval_months,
+            monitored_classes: ["C1", "C1E", "C", "CE"].map(String::from).to_vec(),
+            driver_qualifications: vec!["machinist".into()],
+            lead_days: 30,
+            self_check,
+            in_person_every_months: 12,
+        }
+    }
+
+    fn on_occasion() -> LicenseSettings {
+        settings("on-occasion", 6, false)
+    }
+
+    fn periodic() -> LicenseSettings {
+        settings("periodic", 6, false)
+    }
+
+    fn self_checking() -> LicenseSettings {
+        settings("periodic", 6, true)
+    }
+
+    fn license(classes: &[(&str, Option<&str>)]) -> Value {
+        read_driver_license(&json!({ "classes": classes.iter().map(|(c, e)| json!({ "class": c, "expiresOn": e })).collect::<Vec<_>>() }))
+    }
+
+    fn default_license() -> Value {
+        license(&[("B", None), ("C", Some("2031-04-16")), ("CE", Some("2031-04-16"))])
+    }
+
+    fn check(on: &str, method: &str, cancelled: bool) -> (String, String, bool) {
+        (on.into(), method.into(), cancelled)
+    }
+
+    fn default_checks() -> Vec<(String, String, bool)> {
+        vec![check("2026-04-16", "in-person", false)]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn status_of(
+        status: &str,
+        license: &Value,
+        qualifications: &[&str],
+        checks: &[(String, String, bool)],
+        requests: &[&str],
+        settings: &LicenseSettings,
+    ) -> LicenseStatus {
+        let qualifications: Vec<String> = qualifications.iter().map(|q| q.to_string()).collect();
+        let requests: Vec<String> = requests.iter().map(|r| r.to_string()).collect();
+        license_status(status, license, &qualifications, checks, &requests, settings, AS_OF)
+    }
+
+    fn default_status(settings: &LicenseSettings) -> LicenseStatus {
+        status_of("active", &default_license(), &[], &default_checks(), &[], settings)
+    }
+
+    fn due_pairs(status: &LicenseStatus) -> Vec<(String, String)> {
+        status
+            .dues
+            .iter()
+            .map(|d| (d["kind"].as_str().unwrap().to_string(), d["dueOn"].as_str().unwrap().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn monitors_active_members_with_a_monitored_class_or_a_driver_qualification_only() {
+        assert!(default_status(&on_occasion()).monitored);
+        assert!(!status_of("passive", &default_license(), &[], &default_checks(), &[], &on_occasion()).monitored);
+        let only_b = license(&[("B", None)]);
+        assert!(!status_of("active", &only_b, &[], &default_checks(), &[], &on_occasion()).monitored);
+        assert!(status_of("active", &only_b, &["machinist"], &default_checks(), &[], &on_occasion()).monitored);
+        let mut all = on_occasion();
+        all.monitored_classes = vec!["B".into(), "BE".into()];
+        assert!(status_of("active", &only_b, &[], &default_checks(), &[], &all).monitored);
+    }
+
+    #[test]
+    fn has_no_periodic_deadline_in_the_on_occasion_mode() {
+        let status = default_status(&on_occasion());
+        assert_eq!(
+            status.dues,
+            vec![json!({ "kind": "driver-license-class-expires", "dueOn": "2031-04-16", "classes": ["C", "CE"], "inPerson": true })]
+        );
+        assert_eq!(status.state, Some("checked"));
+        assert_eq!(status.next_expiry, Some(json!({ "dueOn": "2031-04-16", "classes": ["C", "CE"] })));
+
+        let without_check = status_of("active", &default_license(), &[], &[], &[], &on_occasion());
+        assert_eq!(without_check.dues[0]["kind"], "driver-license-first-check");
+        assert_eq!(without_check.dues[0]["dueOn"], AS_OF);
+        assert_eq!(without_check.state, Some("first-check-missing"));
+
+        let requested = status_of("active", &default_license(), &[], &default_checks(), &["2026-11-11"], &on_occasion());
+        assert_eq!(requested.dues[0]["kind"], "driver-license-request");
+        assert_eq!(requested.dues[0]["dueOn"], "2026-11-11");
+        assert_eq!(requested.state, Some("requested"));
+    }
+
+    #[test]
+    fn keeps_the_expiry_per_class_and_a_passed_one_is_overdue() {
+        let classes = license(&[("C1", Some("2026-10-01")), ("CE", Some("2026-11-04")), ("B", None)]);
+        let status = status_of("active", &classes, &[], &default_checks(), &[], &on_occasion());
+        let expiries: Vec<(String, Value)> = status.dues.iter().map(|d| (d["dueOn"].as_str().unwrap().to_string(), d["classes"].clone())).collect();
+        assert_eq!(expiries, vec![("2026-10-01".to_string(), json!(["C1"])), ("2026-11-04".to_string(), json!(["CE"]))]);
+        assert_eq!(status.state, Some("overdue"));
+        let soon = status_of("active", &license(&[("CE", Some("2026-11-04"))]), &[], &default_checks(), &[], &on_occasion());
+        assert_eq!(soon.state, Some("due"));
+    }
+
+    #[test]
+    fn adds_the_interval_after_the_latest_valid_check_in_the_periodic_mode() {
+        let checks = vec![check("2026-04-16", "in-person", false), check("2026-06-01", "in-person", true)];
+        let status = status_of("active", &default_license(), &[], &checks, &[], &periodic());
+        assert_eq!(
+            status.dues[0],
+            json!({ "kind": "driver-license-check-due", "dueOn": "2026-10-16", "classes": [], "inPerson": false })
+        );
+        assert_eq!(status.state, Some("overdue"));
+    }
+
+    #[test]
+    fn marks_persons_with_a_driver_qualification_but_without_classes() {
+        let status = status_of("active", &read_driver_license(&json!({})), &["machinist"], &[], &[], &on_occasion());
+        assert_eq!(status.state, Some("classes-missing"));
+        assert_eq!(status.dues[0]["kind"], "driver-license-first-check");
+    }
+
+    #[test]
+    fn allows_self_checks_only_in_the_periodic_mode_with_self_checks_and_while_the_original_is_not_due() {
+        assert_eq!(default_status(&on_occasion()).self_check, "off");
+        assert_eq!(default_status(&periodic()).self_check, "off");
+        let checks = vec![check("2026-04-16", "in-person", false), check("2026-10-01", "transponder", false)];
+        let own = status_of("active", &default_license(), &[], &checks, &[], &self_checking());
+        assert_eq!(own.self_check, "allowed");
+        // The self-check postpones the periodic deadline, not the original.
+        assert_eq!(
+            due_pairs(&own),
+            vec![
+                ("driver-license-check-due".to_string(), "2027-04-01".to_string()),
+                ("driver-license-in-person-due".to_string(), "2027-04-16".to_string()),
+                ("driver-license-class-expires".to_string(), "2031-04-16".to_string()),
+            ]
+        );
+        assert_eq!(own.in_person_due_on.as_deref(), Some("2027-04-16"));
+        let self_check_of = |license: &Value, checks: &[(String, String, bool)], requests: &[&str]| {
+            status_of("active", license, &[], checks, requests, &self_checking()).self_check
+        };
+        assert_eq!(self_check_of(&default_license(), &[], &[]), "in-person");
+        assert_eq!(self_check_of(&default_license(), &default_checks(), &["2026-12-01"]), "in-person");
+        assert_eq!(self_check_of(&default_license(), &[check("2025-10-01", "in-person", false)], &[]), "in-person");
+        let expired = license(&[("CE", Some("2026-10-01"))]);
+        assert_eq!(self_check_of(&expired, &default_checks(), &[]), "in-person");
+    }
+
+    #[test]
+    fn reads_old_values_texts_become_classes_and_the_single_expiry_goes_to_time_limited_classes() {
+        let upgraded = read_driver_license(&json!({ "classes": ["B", "ce"], "expiresOn": "2030-01-01", "lastCheckedOn": "2024-05-01" }));
+        assert_eq!(upgraded["classes"], json!([{ "class": "B", "expiresOn": null }, { "class": "CE", "expiresOn": "2030-01-01" }]));
+        assert_eq!(upgraded["lastCheckMethod"], "legacy");
+        assert_eq!(upgraded["legacyCheckedOn"], "2024-05-01");
+        assert_eq!(upgraded["expiryToVerify"], json!(true));
+    }
+}
+

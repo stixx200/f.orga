@@ -207,13 +207,24 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
+/// Tests: `FORGA_IMAGE_SEARCH_TEST_URL` replaces the two providers by `<url>/openverse` and `<url>/commons` (a fake
+/// server, no internet). Only with `FORGA_IMPORT_URL_ALLOW_PRIVATE=true` and never in production.
+fn provider_test_base() -> Option<String> {
+    let production = std::env::var("FORGA_STAGE").map(|s| s == "production").unwrap_or(false);
+    if production || !allow_private() {
+        return None;
+    }
+    std::env::var("FORGA_IMAGE_SEARCH_TEST_URL").ok().map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty())
+}
+
 async fn get_json(url: &str) -> Result<Value, UrlImportError> {
     let fetched = safe_fetch(
         url,
         &SafeFetchOptions {
             accept: "application/json".to_string(),
             user_agent: IMAGE_USER_AGENT.to_string(),
-            protocols: vec!["https"],
+            protocols: if provider_test_base().is_some() { vec!["https", "http"] } else { vec!["https"] },
+            allow_private: provider_test_base().is_some(),
             max_bytes: 2 * 1024 * 1024,
             timeout_ms: 10_000,
             ..SafeFetchOptions::default()
@@ -228,7 +239,8 @@ async fn get_json(url: &str) -> Result<Value, UrlImportError> {
 
 async fn search_openverse(query: &str, limit: usize) -> Result<Vec<RawImage>, UrlImportError> {
     let url = format!(
-        "https://api.openverse.org/v1/images/?{}",
+        "{}?{}",
+        provider_test_base().map(|b| format!("{b}/openverse")).unwrap_or_else(|| "https://api.openverse.org/v1/images/".to_string()),
         query_string(&[
             ("q", query.to_string()),
             ("page_size", (limit * 2).to_string()),
@@ -241,7 +253,8 @@ async fn search_openverse(query: &str, limit: usize) -> Result<Vec<RawImage>, Ur
 
 async fn search_commons(query: &str, limit: usize) -> Result<Vec<RawImage>, UrlImportError> {
     let url = format!(
-        "https://commons.wikimedia.org/w/api.php?{}",
+        "{}?{}",
+        provider_test_base().map(|b| format!("{b}/commons")).unwrap_or_else(|| "https://commons.wikimedia.org/w/api.php".to_string()),
         query_string(&[
             ("action", "query".to_string()),
             ("format", "json".to_string()),
@@ -721,5 +734,87 @@ mod tests {
         assert_eq!(image_file_name(&url, "image/png"), "photo.png");
         let url = reqwest::Url::parse("https://x/").unwrap();
         assert_eq!(image_file_name(&url, "image/webp"), "image.webp");
+    }
+    #[test]
+    fn openverse_maps_results_and_builds_licence_name() {
+        let images = parse_openverse(&json!({ "results": [
+            { "url": "https://x.org/a.jpg", "title": "A", "creator": "Bob", "license": "by-sa", "license_version": "4.0", "license_url": "https://cc/by-sa", "foreign_landing_url": "https://x.org/a", "thumbnail": "https://api/t/a", "width": 800, "height": 600 },
+            { "url": "https://x.org/b.png", "license": "cc0", "license_version": "1.0" },
+            { "title": "without url" }
+        ] }));
+        assert_eq!(images.len(), 2);
+        let first = &images[0];
+        assert_eq!(first.provider_id, "openverse");
+        assert_eq!(first.license.as_deref(), Some("CC BY-SA 4.0"));
+        assert_eq!(first.creator.as_deref(), Some("Bob"));
+        assert_eq!(first.source_url.as_deref(), Some("https://x.org/a"));
+        assert_eq!(first.thumbnail_url.as_deref(), Some("https://api/t/a"));
+        assert_eq!(first.width, Some(800));
+        assert_eq!(images[1].license.as_deref(), Some("CC0 1.0"));
+        assert_eq!(images[1].creator, None);
+        assert_eq!(images[1].title, None);
+        assert_eq!(parse_openverse(&json!({})).len() + parse_openverse(&Value::Null).len(), 0);
+    }
+
+    #[test]
+    fn commons_maps_pages_in_search_order_strips_html_and_skips_non_bitmaps() {
+        let images = parse_commons(&json!({ "query": { "pages": {
+            "2": { "index": 2, "title": "File:Second.png", "imageinfo": [{ "url": "https://u/2.png", "mime": "image/png", "width": 900, "height": 900, "descriptionurl": "https://c/2", "extmetadata": {} }] },
+            "1": { "index": 1, "title": "File:First.jpg", "imageinfo": [{ "url": "https://u/1.jpg", "thumburl": "https://u/t/1.jpg", "mime": "image/jpeg", "width": 3000, "height": 2000, "descriptionurl": "https://c/1",
+                "extmetadata": { "Artist": { "value": "<a href=\"x\">Jane &amp; Joe</a>" }, "LicenseShortName": { "value": "CC BY-SA 4.0" }, "LicenseUrl": { "value": "https://cc/by-sa" } } }] },
+            "3": { "index": 3, "title": "File:Drawing.svg", "imageinfo": [{ "url": "https://u/3.svg", "mime": "image/svg+xml" }] }
+        } } }));
+        let urls: Vec<&str> = images.iter().map(|i| i.image_url.as_str()).collect();
+        assert_eq!(urls, vec!["https://u/1.jpg", "https://u/2.png"]);
+        assert_eq!(images[0].provider_id, "wikimedia");
+        assert_eq!(images[0].creator.as_deref(), Some("Jane & Joe"));
+        assert_eq!(images[0].license.as_deref(), Some("CC BY-SA 4.0"));
+        assert_eq!(images[0].title.as_deref(), Some("First.jpg"));
+        assert_eq!(images[0].thumbnail_url.as_deref(), Some("https://u/t/1.jpg"));
+        assert!(parse_commons(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn plain_text_removes_markup() {
+        assert_eq!(plain_text(Some("<b>a</b>  &lt;b&gt;")).as_deref(), Some("a <b>"));
+    }
+
+    #[test]
+    fn licence_rank_covers_all_licence_names() {
+        for (license, rank) in [("CC0 1.0", 3), ("PDM 1.0", 3), ("Public domain", 3), ("CC BY 4.0", 2), ("CC BY-SA 3.0", 2), ("CC BY-NC 4.0", 0), ("CC BY-ND 2.0", 0), ("All rights reserved", 0)] {
+            assert_eq!(license_rank(Some(license)), rank, "{license}");
+        }
+        assert_eq!(license_rank(None), 0);
+    }
+
+    #[test]
+    fn unsuitable_candidates_are_dropped() {
+        let ranked = rank_candidates(&[
+            raw("CC BY 4.0", Some(1200), Some(800), "https://x/a.svg"),
+            raw("CC BY 4.0", Some(1200), Some(800), "https://x/a.gif"),
+            raw("CC BY 4.0", Some(200), Some(150), "https://x/small.jpg"),
+            raw("CC BY-NC 4.0", Some(1200), Some(800), "https://x/nc.jpg"),
+            raw("CC BY 4.0", Some(1200), Some(800), "https://x/ok.jpg"),
+        ]);
+        let urls: Vec<&str> = ranked.iter().map(|i| i.image_url.as_str()).collect();
+        assert_eq!(urls, vec!["https://x/ok.jpg"]);
+    }
+
+    #[test]
+    fn public_domain_and_landscape_come_first_provider_order_breaks_ties() {
+        let ranked = rank_candidates(&[
+            raw("CC BY 4.0", Some(800), Some(1600), "https://x/portrait.jpg"),
+            raw("CC BY 4.0", Some(1200), Some(800), "https://x/by1.jpg"),
+            raw("CC0 1.0", Some(1200), Some(800), "https://x/cc0.jpg"),
+            raw("CC BY 4.0", Some(1200), Some(800), "https://x/by2.jpg"),
+        ]);
+        let urls: Vec<&str> = ranked.iter().map(|i| i.image_url.as_str()).collect();
+        assert_eq!(urls, vec!["https://x/cc0.jpg", "https://x/by1.jpg", "https://x/by2.jpg", "https://x/portrait.jpg"]);
+    }
+
+    #[test]
+    fn file_name_is_safe_for_jpeg_extension_variants() {
+        let url = reqwest::Url::parse("https://x.org/a/Helm%20Typ%201.jpeg?x=1").unwrap();
+        assert_eq!(image_file_name(&url, "image/jpeg"), "Helm_Typ_1.jpeg");
     }
 }

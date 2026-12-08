@@ -408,6 +408,15 @@ describe('MP-Feuer: background run in parts', () => {
     EIN_PERS: ['1', '2', '3', '4'].flatMap((n) => [crewRow(`TA${n}`, `T${n}`, 'P-A'), crewRow(`TB${n}`, `T${n}`, 'P-B')]),
   });
   const FILE: [Buffer, string] = [archive, 'MPTRA_05_2026-10-25-074935_Abt._Musterstadt.zip'];
+  // Against Rust the part size and a pause before each part are start variables; in the Nest process they are hooks.
+  const rust = process.env['FORGA_TEST_BACKEND'] === 'rust';
+  const setPartSize = (size: number, delayMs = 0) => {
+    if (!rust) return void (mp.runs().partSize = size);
+    if (size === 2000) delete process.env['FORGA_MP_FEUER_PART_SIZE'];
+    else process.env['FORGA_MP_FEUER_PART_SIZE'] = String(size);
+    if (delayMs) process.env['FORGA_MP_FEUER_PART_DELAY_MS'] = String(delayMs);
+    else delete process.env['FORGA_MP_FEUER_PART_DELAY_MS'];
+  };
 
   it('keeps the rows of an incident in one part and shows the progress', async () => {
     await post('/incidents/keywords/templates/bw', {}).expect(201);
@@ -416,37 +425,53 @@ describe('MP-Feuer: background run in parts', () => {
     await mp.dryRun(persons.id);
     await mp.apply(persons.id);
 
-    mp.runs().partSize = 4;
+    setPartSize(4, rust ? 150 : 0);
     const seen: string[] = [];
-    mp.runs().beforePart = async ({ part, parts }) => {
-      // Polled like the UI does every 2 seconds.
-      const current = (await get(`/mp-feuer/runs/${run.id}`).expect(200)).body as MpFeuerRun;
-      seen.push(`${current.status} ${current.progress?.part}/${current.progress?.parts} ${part}/${parts}`);
-    };
+    if (!rust) {
+      mp.runs().beforePart = async ({ part, parts }) => {
+        // Polled like the UI does every 2 seconds.
+        const current = (await get(`/mp-feuer/runs/${run.id}`).expect(200)).body as MpFeuerRun;
+        seen.push(`${current.status} ${current.progress?.part}/${current.progress?.parts} ${part}/${parts}`);
+      };
+    }
     const run = await mp.upload([FILE]);
     await mp.select(run.id, { datasets: onlyIncidents(run) });
+    // Against Rust the progress is polled while the run is paused before each part.
+    const state = { polling: rust };
+    const poller = (async () => {
+      while (state.polling) {
+        const current = (await get(`/mp-feuer/runs/${run.id}`).expect(200)).body as MpFeuerRun;
+        if (current.status === 'dry-running' && current.progress) seen.push(`${current.status} ${current.progress.part}/${current.progress.parts}`);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    })();
     const checked = await mp.dryRun(run.id);
+    state.polling = false;
+    await poller;
     expect(checked.datasets.find((d) => d.profile === 'incidents.personnel')).toMatchObject({ parts: 4, partsDone: 4, counts: { create: 12, error: 0 } });
-    expect(seen).toEqual(['dry-running 1/4 1/4', 'dry-running 2/4 2/4', 'dry-running 3/4 3/4', 'dry-running 4/4 4/4']);
+    if (rust) expect([...new Set(seen)]).toEqual(['dry-running 1/4', 'dry-running 2/4', 'dry-running 3/4', 'dry-running 4/4']);
+    else expect(seen).toEqual(['dry-running 1/4 1/4', 'dry-running 2/4 2/4', 'dry-running 3/4 3/4', 'dry-running 4/4 4/4']);
     mp.runs().beforePart = undefined;
-    mp.runs().partSize = 2000;
+    setPartSize(2000);
     await del(`/mp-feuer/runs/${run.id}`).expect(204);
   });
 
   it('runs one run at a time, stops after the current part on request and lets a new run complete the rest', async () => {
-    mp.runs().partSize = 3;
+    setPartSize(3, rust ? 600 : 0);
     let release!: () => void;
     const blocked = new Promise<void>((resolve) => (release = resolve));
     const run = await mp.upload([FILE]);
     const other = await mp.upload([FILE]);
     await mp.select(run.id, { datasets: onlyIncidents(run) });
     await mp.dryRun(run.id);
-    mp.runs().beforePart = async ({ part }) => {
-      if (part === 2) await blocked;
-    };
+    if (!rust) {
+      mp.runs().beforePart = async ({ part }) => {
+        if (part === 2) await blocked;
+      };
+    }
     await post(`/mp-feuer/runs/${run.id}/apply`, {}).expect(202);
     // Wait until the second part waits.
-    for (let i = 0; i < 100 && (await mp.get(run.id)).progress?.part !== 2; i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 300 && (await mp.get(run.id)).progress?.part !== 2; i++) await new Promise((r) => setTimeout(r, 20));
     expect((await post(`/mp-feuer/runs/${other.id}/dry-run`, {}).expect(409)).body.code).toBe('mp-feuer.runActive');
     expect((await post(`/mp-feuer/runs/${run.id}/cancel`, {}).expect(202)).body).toMatchObject({ status: 'applying', cancelRequested: true });
     release();
@@ -456,6 +481,7 @@ describe('MP-Feuer: background run in parts', () => {
     expect((await audit('mp-feuer.run-cancelled'))[0].details).toMatchObject({ runId: run.id });
     expect((await get('/incidents/incidents?from=2025-08-01&to=2025-08-01')).body).toHaveLength(2);
     mp.runs().beforePart = undefined;
+    setPartSize(3);
 
     // The finished parts stay; a new run with the same files completes the rest without duplicating.
     await mp.select(other.id, { datasets: onlyIncidents(other) });
@@ -463,7 +489,7 @@ describe('MP-Feuer: background run in parts', () => {
     const completed = await mp.apply(other.id);
     expect(countsOf(completed, 'incidents.personnel')).toMatchObject({ create: 6, update: 6, error: 0 });
     expect((await get('/incidents/incidents?from=2025-08-01&to=2025-08-01')).body).toHaveLength(4);
-    mp.runs().partSize = 2000;
+    setPartSize(2000);
   });
 
   it('takes over only incidents from the chosen date on and remembers the date', async () => {

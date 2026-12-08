@@ -101,3 +101,69 @@ pub fn assert_version(current: i32, expected: Option<i32>) -> Result<(), ForgaEr
         _ => Ok(()),
     }
 }
+
+/// A user without any permission, for unit tests.
+#[cfg(test)]
+pub(crate) fn tests_support_user() -> AuthedUser {
+    AuthedUser {
+        id: uuid::Uuid::nil(),
+        username: "user".into(),
+        display_name: "User".into(),
+        person_id: None,
+        language: "de".into(),
+        email: None,
+        receive_digest: false,
+        hidden_tasks: Value::Null,
+        permissions: std::collections::HashMap::new(),
+        elevated_until: None,
+        session_persistent: false,
+        mfa_enrolled: false,
+        password_hash_present: false,
+        oidc_subject: None,
+        locked_permissions: std::collections::HashMap::new(),
+        session_id: None,
+        idle_minutes: None,
+        impersonator: None,
+        via_token: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user(grants: &[(&str, Value)], locked: &[(&str, Value)]) -> AuthedUser {
+        let mut user = tests_support_user();
+        user.permissions = grants.iter().map(|(p, g)| (p.to_string(), g.clone())).collect();
+        user.locked_permissions = locked.iter().map(|(p, g)| (p.to_string(), g.clone())).collect();
+        user
+    }
+
+    #[test]
+    fn can_checks_departments() {
+        let u = user(&[("masterdata.persons.read", serde_json::json!(["ahornfeld"]))], &[]);
+        assert!(can_anywhere(&u, "masterdata.persons.read"));
+        assert!(can_in(&u, "masterdata.persons.read", "ahornfeld"));
+        assert!(!can_in(&u, "masterdata.persons.read", "weidenhain"));
+        assert!(!can_anywhere(&u, "incidents.reports.release"));
+        assert!(!is_brigade(&u, "masterdata.persons.read"));
+    }
+
+    #[test]
+    fn brigade_wide_grants_allow_every_department() {
+        let u = user(&[("masterdata.persons.read", serde_json::json!("brigade"))], &[]);
+        assert!(can_in(&u, "masterdata.persons.read", "weidenhain"));
+        assert!(is_brigade(&u, "masterdata.persons.read"));
+        assert!(!can_in(&u, "incidents.reports.release", "weidenhain"));
+    }
+
+    #[test]
+    fn permissions_waiting_for_the_step_up_are_missing_but_held() {
+        let u = user(&[("masterdata.persons.read", serde_json::json!("brigade"))], &[("masterdata.persons.sensitive", serde_json::json!(["ahornfeld"]))]);
+        assert!(!can_anywhere(&u, "masterdata.persons.sensitive"));
+        assert_eq!(grant(&u, "masterdata.persons.sensitive"), None);
+        assert!(holds(&u, "masterdata.persons.sensitive"));
+        assert!(holds(&u, "masterdata.persons.read"));
+        assert!(!holds(&u, "incidents.reports.release"));
+    }
+}

@@ -24,6 +24,25 @@ pub fn routes(auth: AuthState) -> Router {
 }
 
 #[cfg(test)]
+mod kiosk_guard_tests {
+    /// Nest `StepUpCheck`: public (kiosk) endpoints have no user session and cannot ask for the second factor, so they
+    /// must not require a permission with step-up. The Rust kiosk authenticates by the device only; no handler of the
+    /// kiosk may look at a user session, a permission or a step-up.
+    #[test]
+    fn kiosk_endpoints_require_no_user_permission_and_no_step_up() {
+        for (file, source) in [
+            ("kiosk/mod.rs", include_str!("kiosk/mod.rs")),
+            ("kiosk/service.rs", include_str!("kiosk/service.rs")),
+            ("kiosk/terminal_auth.rs", include_str!("kiosk/terminal_auth.rs")),
+        ] {
+            for forbidden in ["require_permission", "require_user", "step_up", "is_step_up_permission", "can_in(", "AuthedUser"] {
+                assert!(!source.contains(forbidden), "{file} uses {forbidden}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod router_tests {
     use std::collections::HashSet;
     use std::sync::Arc;

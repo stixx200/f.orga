@@ -1862,6 +1862,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn counts_the_entries_of_a_section() {
+        let blocks = vec![
+            PersonDataBlock::Fields { title: None, rows: vec![("a".into(), "b".into())] },
+            PersonDataBlock::Table { title: None, columns: vec!["a".into()], rows: vec![vec!["1".into()], vec!["2".into()]], summary: vec![] },
+            PersonDataBlock::Text { title: None, text: "c".into() },
+        ];
+        assert_eq!(section_entries(&blocks), 4);
+    }
+
+    #[test]
     fn consent_keys() {
         assert!(key_is_valid("photos-public-relations"));
         assert!(!key_is_valid("a"));

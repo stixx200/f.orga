@@ -70,16 +70,25 @@ pub fn otpauth_uri(issuer: &str, account: &str, secret: &str) -> String {
     )
 }
 
+/// JavaScript `encodeURIComponent` (the label of the address).
 fn urlencoding_path(value: &str) -> String {
-    // Nest uses `encodeURIComponent` for the label path segment.
-    urlencoding_query(value)
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
+/// `URLSearchParams` (application/x-www-form-urlencoded): a space becomes `+`.
 fn urlencoding_query(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => out.push(b as char),
+            b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -162,12 +171,70 @@ pub fn verify_totp(secret: &str, code: &str, at_ms: u64, last_step: Option<i64>)
 mod tests {
     use super::*;
 
+    const SECRET: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // ASCII "12345678901234567890"
+
+    /// RFC 6238, Appendix B (SHA-1): the last six digits of the eight-digit test values.
     #[test]
-    fn rfc6238_vector() {
-        // Nest tests use secret "12345678901234567890" as ASCII in some vectors;
-        // here we only check roundtrip encode path with a known base32.
-        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // "12345678901234567890"
-        let at = 59_000u64;
-        assert_eq!(totp(secret, at).as_deref(), Some("287082"));
+    fn matches_the_rfc6238_vectors() {
+        for (seconds, expected) in [
+            (59u64, "287082"),
+            (1_111_111_109, "081804"),
+            (1_111_111_111, "050471"),
+            (1_234_567_890, "005924"),
+            (2_000_000_000, "279037"),
+            (20_000_000_000, "353130"),
+        ] {
+            assert_eq!(totp(SECRET, seconds * 1000).as_deref(), Some(expected), "at {seconds} s");
+        }
+    }
+
+    #[test]
+    fn base32_round_trips_the_secret() {
+        let seed = b"12345678901234567890";
+        assert_eq!(base32_encode(seed), SECRET);
+        assert_eq!(base32_decode(SECRET).as_deref(), Some(&seed[..]));
+    }
+
+    #[test]
+    fn accepts_one_time_step_of_clock_difference_and_refuses_older_ones() {
+        let now = 1_111_111_111_000u64;
+        let step = time_step(now);
+        let code = |at: u64| totp(SECRET, at).unwrap();
+        assert_eq!(verify_totp(SECRET, &code(now), now, None), Some(step));
+        assert_eq!(verify_totp(SECRET, &code(now - 30_000), now, None), Some(step - 1));
+        assert_eq!(verify_totp(SECRET, &code(now + 30_000), now, None), Some(step + 1));
+        assert_eq!(verify_totp(SECRET, &code(now - 60_000), now, None), None);
+        assert_eq!(verify_totp(SECRET, "12345", now, None), None);
+    }
+
+    #[test]
+    fn refuses_a_code_of_a_time_step_that_was_already_used() {
+        let now = 1_234_567_890_000u64;
+        let code = totp(SECRET, now).unwrap();
+        let step = verify_totp(SECRET, &code, now, None).expect("first use");
+        assert_eq!(verify_totp(SECRET, &code, now, Some(step as i64)), None);
+    }
+
+    #[test]
+    fn builds_the_address_for_authenticator_apps() {
+        assert_eq!(
+            otpauth_uri("f.orga FF Musterstadt", "admin", "ABC"),
+            "otpauth://totp/f.orga%20FF%20Musterstadt%3Aadmin?secret=ABC&issuer=f.orga+FF+Musterstadt&algorithm=SHA1&digits=6&period=30"
+        );
+    }
+
+    #[test]
+    fn creates_ten_distinct_recovery_codes_hashed_independent_of_case_and_dashes() {
+        let codes = generate_recovery_codes(10);
+        assert_eq!(codes.len(), 10);
+        let distinct: std::collections::HashSet<_> = codes.iter().collect();
+        assert_eq!(distinct.len(), 10);
+        for code in &codes {
+            let bytes = code.as_bytes();
+            assert_eq!(bytes.len(), 9);
+            assert_eq!(bytes[4], b'-');
+            assert!(code.chars().filter(|c| *c != '-').all(|c| c.is_ascii_uppercase() && c != 'I' && c != 'O' || c.is_ascii_digit() && c != '0' && c != '1'));
+        }
+        assert_eq!(hash_recovery_code(&codes[0]), hash_recovery_code(&codes[0].to_lowercase().replace('-', " ")));
     }
 }

@@ -56,20 +56,38 @@ pub fn register<F, Fut>(
     Fut: Future<Output = ApiResult<HashMap<String, Value>>> + Send + 'static,
 {
     if let Ok(mut map) = registry().write() {
-        if map.contains_key(kind) {
+        if !insert_kind(&mut map, kind, keys, actions, uuid, resolve) {
             tracing::warn!(kind, "audit reference kind already registered");
-            return;
         }
-        map.insert(
-            kind,
-            Kind {
-                keys: keys.to_vec(),
-                actions: actions.map(|a| a.to_vec()),
-                uuid,
-                resolve: Arc::new(move |auth, user, ids| Box::pin(resolve(auth, user, ids))),
-            },
-        );
     }
+}
+
+/// Adds a kind to a registry map; `false` (and nothing changed) if the kind is already there.
+fn insert_kind<F, Fut>(
+    map: &mut HashMap<&'static str, Kind>,
+    kind: &'static str,
+    keys: &'static [&'static str],
+    actions: Option<&'static [&'static str]>,
+    uuid: bool,
+    resolve: F,
+) -> bool
+where
+    F: Fn(AuthState, AuthedUser, Vec<String>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ApiResult<HashMap<String, Value>>> + Send + 'static,
+{
+    if map.contains_key(kind) {
+        return false;
+    }
+    map.insert(
+        kind,
+        Kind {
+            keys: keys.to_vec(),
+            actions: actions.map(|a| a.to_vec()),
+            uuid,
+            resolve: Arc::new(move |auth, user, ids| Box::pin(resolve(auth, user, ids))),
+        },
+    );
+    true
 }
 
 fn kind_of<'a>(
@@ -147,7 +165,15 @@ pub async fn resolve(
             crate::error::ForgaError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal.error")
         })?
         .clone();
+    resolve_in(&snapshot, auth, user, entries).await
+}
 
+async fn resolve_in(
+    snapshot: &HashMap<&'static str, Kind>,
+    auth: &AuthState,
+    user: &AuthedUser,
+    entries: &[(String, Value)],
+) -> ApiResult<Vec<Map<String, Value>>> {
     let mut found: Vec<HashMap<String, &'static str>> =
         entries.iter().map(|_| HashMap::new()).collect();
     let mut ids_by_kind: HashMap<&'static str, HashSet<String>> = HashMap::new();
@@ -157,7 +183,7 @@ pub async fn resolve(
             details,
             None,
             action,
-            &snapshot,
+            snapshot,
             &mut found[index],
             &mut ids_by_kind,
         );
@@ -395,4 +421,200 @@ fn module_name(id: &str) -> Option<Value> {
         _ => return None,
     };
     Some(json!({ "de": de, "en": en }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::db::Db;
+    use std::sync::Mutex;
+
+    const P1: &str = "01a18304-b483-76b0-aeb6-5d355279ca35";
+    const P2: &str = "01a18304-b483-76b0-aeb6-5d355279ca36";
+    const GONE: &str = "01a18304-b483-76b0-aeb6-5d355279ca37";
+    const L1: &str = "01a18304-b483-76b0-aeb6-5d355279ca38";
+
+    type Calls = Arc<Mutex<Vec<Vec<String>>>>;
+
+    fn state() -> (AuthState, AuthedUser) {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(200))
+            .connect_lazy("postgres://forga:forga@127.0.0.1:1/forga")
+            .expect("lazy pool");
+        let config = Config {
+            database_url: String::new(),
+            stage: "test".into(),
+            public_url: None,
+            trust_proxy: None,
+            secure_cookies: false,
+            secret_key: None,
+            setup_token: None,
+            listen: String::new(),
+            rust_modules: Default::default(),
+            login_lock: false,
+        };
+        let user = AuthedUser {
+            id: Uuid::nil(),
+            username: "user".into(),
+            display_name: "User".into(),
+            person_id: None,
+            language: "de".into(),
+            email: None,
+            receive_digest: false,
+            hidden_tasks: Value::Null,
+            permissions: HashMap::new(),
+            elevated_until: None,
+            session_persistent: false,
+            mfa_enrolled: false,
+            password_hash_present: false,
+            oidc_subject: None,
+            locked_permissions: HashMap::new(),
+            session_id: None,
+            idle_minutes: None,
+            impersonator: None,
+            via_token: false,
+        };
+        (AuthState { db: Db { pool }, config: Arc::new(config) }, user)
+    }
+
+    /// The registry of the Nest spec: persons, core lists (`lists.`, no UUIDs) and promotion lists (`promotions.`).
+    fn setup(person_calls: Calls, fail_persons: bool) -> (HashMap<&'static str, Kind>, Calls, Calls) {
+        let mut map = HashMap::new();
+        let list_calls: Calls = Arc::default();
+        let promotion_calls: Calls = Arc::default();
+        let calls = person_calls.clone();
+        insert_kind(&mut map, "masterdata.person", &["personId", "previousPersonId"], None, true, move |_, _, ids| {
+            let calls = calls.clone();
+            async move {
+                calls.lock().unwrap().push(ids.clone());
+                if fail_persons {
+                    return Err(crate::error::ForgaError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal.error"));
+                }
+                Ok(ids
+                    .into_iter()
+                    .filter(|id| id != GONE)
+                    .map(|id| {
+                        let label = if id == P1 { "Muster, Max" } else { "Beispiel, Eva" };
+                        let to = format!("/masterdata/persons/{id}");
+                        (id, json!({ "label": label, "to": to }))
+                    })
+                    .collect())
+            }
+        });
+        let calls = list_calls.clone();
+        insert_kind(&mut map, "core.list", &["listId"], Some(&["lists."]), false, move |_, _, ids| {
+            let calls = calls.clone();
+            async move {
+                calls.lock().unwrap().push(ids.clone());
+                Ok(ids.into_iter().map(|id| (id, json!({ "label": { "de": "Liste", "en": "List" } }))).collect())
+            }
+        });
+        let calls = promotion_calls.clone();
+        insert_kind(&mut map, "promotions.list", &["listId"], Some(&["promotions."]), true, move |_, _, ids| {
+            let calls = calls.clone();
+            async move {
+                calls.lock().unwrap().push(ids.clone());
+                Ok(ids.into_iter().map(|id| (id, json!({ "label": "Beförderungen 2026" }))).collect())
+            }
+        });
+        (map, list_calls, promotion_calls)
+    }
+
+    fn entry(action: &str, details: Value) -> (String, Value) {
+        (action.to_string(), details)
+    }
+
+    #[tokio::test]
+    async fn resolves_all_entries_of_a_page_with_one_call_per_kind() {
+        let person_calls: Calls = Arc::default();
+        let (map, _, _) = setup(person_calls.clone(), false);
+        let (auth, user) = state();
+        let result = resolve_in(
+            &map,
+            &auth,
+            &user,
+            &[
+                entry("data.person-exported", json!({ "personId": P1 })),
+                entry("users.person-linked", json!({ "personId": P2, "previousPersonId": P1 })),
+                entry("promotions.list-executed", json!({ "promotions": [{ "personId": P2, "rank": "OFM" }] })),
+            ],
+        )
+        .await
+        .unwrap();
+        let calls = person_calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let mut ids = calls[0].clone();
+        ids.sort();
+        assert_eq!(ids, vec![P1.to_string(), P2.to_string()]);
+        assert_eq!(result[0][P1], json!({ "kind": "masterdata.person", "label": "Muster, Max", "to": format!("/masterdata/persons/{P1}") }));
+        let mut keys: Vec<&String> = result[1].keys().collect();
+        keys.sort();
+        assert_eq!(keys, vec![P1, P2]);
+        assert_eq!(result[2][P2]["label"], "Beispiel, Eva");
+    }
+
+    #[tokio::test]
+    async fn reports_ids_the_resolver_does_not_know_as_deleted() {
+        let (map, _, _) = setup(Arc::default(), false);
+        let (auth, user) = state();
+        let result = resolve_in(&map, &auth, &user, &[entry("data.person-exported", json!({ "personId": GONE }))]).await.unwrap();
+        assert_eq!(result[0][GONE], json!({ "kind": "masterdata.person", "label": null }));
+    }
+
+    #[tokio::test]
+    async fn prefers_the_kind_limited_to_the_action_and_skips_values_that_are_no_uuid() {
+        let (map, list_calls, promotion_calls) = setup(Arc::default(), false);
+        let (auth, user) = state();
+        let result = resolve_in(
+            &map,
+            &auth,
+            &user,
+            &[
+                entry("lists.exported", json!({ "listId": "masterdata.persons" })),
+                entry("promotions.list-decided", json!({ "listId": L1 })),
+                entry("promotions.list-decided", json!({ "listId": "not-a-uuid" })),
+                entry("other.action", json!({ "listId": L1 })),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(*list_calls.lock().unwrap(), vec![vec!["masterdata.persons".to_string()]]);
+        assert_eq!(*promotion_calls.lock().unwrap(), vec![vec![L1.to_string()]]);
+        assert_eq!(result[0]["masterdata.persons"]["kind"], "core.list");
+        assert_eq!(result[1][L1]["kind"], "promotions.list");
+        assert!(result[2].is_empty());
+        assert!(result[3].is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolves_attachment_owners_by_their_kind() {
+        let (map, _, _) = setup(Arc::default(), false);
+        let (auth, user) = state();
+        let result = resolve_in(
+            &map,
+            &auth,
+            &user,
+            &[entry("attachments.added", json!({ "ownerType": "masterdata.person", "ownerId": P1, "fileName": "a.pdf" }))],
+        )
+        .await
+        .unwrap();
+        assert_eq!(result[0][P1]["label"], "Muster, Max");
+    }
+
+    #[tokio::test]
+    async fn leaves_the_ids_of_a_failing_resolver_unresolved() {
+        let (map, _, _) = setup(Arc::default(), true);
+        let (auth, user) = state();
+        let result = resolve_in(&map, &auth, &user, &[entry("data.person-exported", json!({ "personId": P1 }))]).await.unwrap();
+        assert!(result[0].is_empty());
+    }
+
+    #[test]
+    fn a_kind_registered_twice_does_not_replace_the_first() {
+        let (mut map, _, _) = setup(Arc::default(), false);
+        let added = insert_kind(&mut map, "masterdata.person", &["personId"], None, true, |_, _, _| async { Ok(HashMap::new()) });
+        assert!(!added);
+        assert_eq!(map["masterdata.person"].keys, vec!["personId", "previousPersonId"]);
+    }
 }

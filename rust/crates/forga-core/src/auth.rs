@@ -1778,6 +1778,57 @@ mod tests {
         assert!(!grant_covered(None, &json!(["d1"])));
     }
 
+    fn assign(patterns: &[&str], department: Option<&str>) -> RoleGrantInput {
+        RoleGrantInput {
+            permissions: patterns.iter().map(|p| p.to_string()).collect(),
+            permissions_all_departments: vec![],
+            department_id: department.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn assignments_without_department_grant_brigade_wide() {
+        let grants = grants_from_assignments(&[assign(&["*"], None)], &HashMap::new());
+        assert!(!grants.is_empty());
+        assert!(grants.values().all(|g| g == "brigade"));
+        assert_eq!(grants.get("incidents.reports.delete"), Some(&json!("brigade")));
+    }
+
+    #[test]
+    fn an_explicit_permission_stays_out_of_a_module_wildcard() {
+        let wildcard = grants_from_assignments(&[assign(&["incidents.*"], None)], &HashMap::new());
+        assert!(wildcard.contains_key("incidents.reports.release"));
+        assert!(!wildcard.contains_key("incidents.reports.delete"));
+        let exact = grants_from_assignments(&[assign(&["incidents.reports.delete"], None)], &HashMap::new());
+        assert_eq!(exact.get("incidents.reports.delete"), Some(&json!("brigade")));
+    }
+
+    #[test]
+    fn departments_are_collected_and_brigade_only_permissions_are_ignored_for_department_assignments() {
+        let grants = grants_from_assignments(
+            &[assign(&["masterdata.*"], Some("weidenhain")), assign(&["masterdata.persons.read"], Some("ahornfeld"))],
+            &HashMap::new(),
+        );
+        assert_eq!(grants["masterdata.persons.read"], json!(["weidenhain", "ahornfeld"]));
+        assert!(!grants.contains_key("masterdata.catalogs.manage"));
+    }
+
+    #[test]
+    fn a_brigade_wide_assignment_wins_over_department_assignments_in_any_order() {
+        let department = assign(&["masterdata.persons.read"], Some("ahornfeld"));
+        let brigade = assign(&["masterdata.persons.read"], None);
+        let subs = HashMap::new();
+        assert_eq!(grants_from_assignments(&[department.clone(), brigade.clone()], &subs)["masterdata.persons.read"], json!("brigade"));
+        assert_eq!(grants_from_assignments(&[brigade, department], &subs)["masterdata.persons.read"], json!("brigade"));
+    }
+
+    #[test]
+    fn a_department_assignment_extends_to_the_departments_below_it() {
+        let below = HashMap::from([("musterstadt".to_string(), vec!["musterstadt".to_string(), "jugend".to_string(), "alters".to_string()])]);
+        let grants = grants_from_assignments(&[assign(&["masterdata.persons.read"], Some("musterstadt"))], &below);
+        assert_eq!(grants["masterdata.persons.read"], json!(["musterstadt", "jugend", "alters"]));
+    }
+
     #[test]
     fn privileged_means_step_up_permission() {
         let admin = vec!["core.users.manage".to_string()];
