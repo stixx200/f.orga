@@ -212,11 +212,11 @@ Optional: Unter „Verwaltung → Datensicherung“ richtet ein Administrator mi
 - Die Datenbankrolle der Anwendung (`forga_app`, siehe [Datenbankrolle der Anwendung](#datenbankrolle-der-anwendung)) legt für die Wiederherstellung eine neue Datenbank an und benennt Datenbanken um; dafür hat sie `CREATEDB` und besitzt die Datenbank. Ohne `CREATEDB` stellt das Modul in die laufende Datenbank in einer Transaktion wieder her.
 - Vor jeder Wiederherstellung (auch der Probe beim Prüfen) liest das Modul das Inhaltsverzeichnis des Abzugs (`pg_restore --list`) und stellt nur wieder her, wenn es ausschließlich Schemas, Tabellen mit Daten, Sequenzen, Vorgabewerte, Constraints und Indizes in Schemas von f.orga enthält; Funktionen, Trigger, Erweiterungen, Rollen, Rechte oder Systemschemas ergeben `backup.dumpForbidden`. Wiederhergestellt wird mit `--no-owner --no-privileges`.
 
-Eine Sicherung ist eine Datei `forga-<instanz>-JJJJ-MM-TT_HHMM.forgabackup` mit Datenbank (`pg_dump`, alle Schemas) und einer lesbaren Kopie der Einstellungen ohne Geheimnisse, verschlüsselt mit der Passphrase. Ohne f.orga, z. B. auf einem anderen Rechner mit dem Repository:
+Eine Sicherung ist eine Datei `forga-<instanz>-JJJJ-MM-TT_HHMM.forgabackup` mit Datenbank (`pg_dump`, alle Schemas) und einer lesbaren Kopie der Einstellungen ohne Geheimnisse, verschlüsselt mit der Passphrase. Ohne laufendes f.orga liest das Binär des Servers die Datei, z. B. auf einem anderen Rechner (`cargo build --release -p forga-server` im Ordner `rust`) oder im Container (`docker compose run --rm --no-deps -v "$PWD":/work -w /work forga forga-server backup …`). Es braucht weder Datenbank noch Server-Schlüssel; die Passphrase kommt aus `FORGA_BACKUP_PASSPHRASE` oder wird abgefragt, alle Prüfsummen werden geprüft:
 
 ```bash
-pnpm run backup -- info forga-real-2026-10-28_0230.forgabackup
-FORGA_BACKUP_PASSPHRASE=… pnpm run backup -- decrypt forga-real-2026-10-28_0230.forgabackup./entpackt
+forga-server backup info forga-real-2026-10-28_0230.forgabackup
+FORGA_BACKUP_PASSPHRASE=… forga-server backup decrypt forga-real-2026-10-28_0230.forgabackup./entpackt
 createdb forga && pg_restore --no-owner --dbname forga./entpackt/database.dump
 ```
 

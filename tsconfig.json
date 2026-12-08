@@ -10,9 +10,6 @@
       "path": "./libs/core/core-contracts"
     },
     {
-      "path": "./libs/core/core-api"
-    },
-    {
       "path": "./libs/web/web-sdk"
     },
     {
@@ -25,16 +22,7 @@
       "path": "./modules/incidents/incidents-contracts"
     },
     {
-      "path": "./modules/masterdata/masterdata-api"
-    },
-    {
-      "path": "./modules/incidents/incidents-api"
-    },
-    {
       "path": "./modules/respiratory-protection/respiratory-protection-contracts"
-    },
-    {
-      "path": "./modules/respiratory-protection/respiratory-protection-api"
     },
     {
       "path": "./modules/cost-recovery/cost-recovery-contracts"
@@ -43,13 +31,7 @@
       "path": "./modules/compensation/compensation-contracts"
     },
     {
-      "path": "./modules/cost-recovery/cost-recovery-api"
-    },
-    {
       "path": "./modules/promotions/promotions-contracts"
-    },
-    {
-      "path": "./modules/compensation/compensation-api"
     },
     {
       "path": "./modules/equipment/equipment-contracts"
@@ -58,55 +40,25 @@
       "path": "./modules/training/training-contracts"
     },
     {
-      "path": "./modules/promotions/promotions-api"
-    },
-    {
-      "path": "./modules/equipment/equipment-api"
-    },
-    {
-      "path": "./modules/training/training-api"
-    },
-    {
       "path": "./modules/clothing/clothing-contracts"
-    },
-    {
-      "path": "./modules/clothing/clothing-api"
     },
     {
       "path": "./modules/duty-officer/duty-officer-contracts"
     },
     {
-      "path": "./modules/duty-officer/duty-officer-api"
-    },
-    {
       "path": "./modules/info-terminal/info-terminal-contracts"
-    },
-    {
-      "path": "./modules/info-terminal/info-terminal-api"
     },
     {
       "path": "./modules/mp-feuer/mp-feuer-contracts"
     },
     {
-      "path": "./modules/mp-feuer/mp-feuer-api"
-    },
-    {
       "path": "./modules/backup/backup-contracts"
-    },
-    {
-      "path": "./modules/backup/backup-api"
     },
     {
       "path": "./modules/privacy/privacy-contracts"
     },
     {
-      "path": "./modules/privacy/privacy-api"
-    },
-    {
       "path": "./modules/personal/personal-contracts"
-    },
-    {
-      "path": "./modules/personal/personal-api"
     }
   ],
   "compilerOptions": {}

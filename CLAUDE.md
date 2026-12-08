@@ -14,13 +14,13 @@
 - **Modul-IDs:** `core`, `masterdata`, `incidents`, `training`, `respiratory-protection`, `compensation`, `equipment`, `cost-recovery`, `promotions`, `clothing`, `duty-officer`, `info-terminal`, `mp-feuer`, `backup`, `privacy`, `personal`.
   - Die ID ist Präfix der Berechtigungen und der API-Pfade (`/api/<id>/…`).
   - Das Datenbankschema heißt wie die ID, mit `_` statt `-`.
-- **Modulgrenzen:** Module importieren voneinander nur `*-contracts`-Pakete. Verträge (Zod) liegen in `*-contracts` und werden von Backend und Frontend genutzt. Geprüft wird das mit `tools/module-boundaries.mjs` über die Nx-Tags `scope:*` und `type:*`.
-- **ESM:** Backend-Bibliotheken sind ESM (`nodenext`). Relative Importe enden auf `.js`.
-- **Historie:** Neue Entitäten werden im Modul unter `historized` gemeldet, damit die Historie entsteht.
-- **Migrationen:** Das Schema des Rust-Servers liegt in nummerierten SQL-Dateien (`rust/crates/forga-core/migrations`: `0001_baseline.sql`, danach `0002_…`); der Migrator (`migrate.rs`) spielt sie beim Start ein. Jede Schemaänderung ist eine neue Datei (von Hand, `0001` nie ändern) und in `MIGRATIONS` eingetragen.
-  - Solange der Nest-Server im Repository steht, gilt zusätzlich die alte Regel für seine Entitäten: bis zum ersten Release nur eine `initial` je Modul, nach Änderungen an Entitäten `pnpm run migration:reset` und die Entwicklungsdatenbank neu anlegen (danach `pnpm run seed`), Nest-Migrationen nie von Hand. `tools/schema-diff.sh` (CI) prüft, dass beide Wege dasselbe Schema ergeben.
-  - Mit dem Entfernen des Nest-Servers entfällt dieser zweite Teil.
-- **Vor jedem Commit:** `pnpm run check` (Lint, Modulgrenzen, Typprüfung, Unit- und Integrationstests, Build).
+- **Modulgrenzen:** Das Backend ist der Rust-Server (`rust/`, ein Crate je Modul). TypeScript gibt es für Frontend, Verträge und Werkzeuge. Module importieren voneinander nur `*-contracts`-Pakete. Verträge (Zod) liegen in `*-contracts` und werden vom Frontend und von den Integrationstests genutzt. Geprüft wird das mit `tools/module-boundaries.mjs` über die Nx-Tags `scope:*` und `type:*`.
+- **ESM:** Die `*-contracts`-Bibliotheken sind ESM (`nodenext`). Relative Importe enden auf `.js`.
+- **Historie:** Jede Änderung an einer historisierten Tabelle schreibt im Rust-Modul über `forga_core::history::record_created`/`record_updated`/`record_deleted` in derselben Transaktion einen Eintrag nach `core.history`. Neue historisierte Tabellen meldet das Modul mit `history_api::register_permission` in seinem `register_history()`, damit der Verlauf lesbar wird.
+- **Migrationen:** Rust besitzt das Schema. Es liegt in nummerierten SQL-Dateien (`rust/crates/forga-core/migrations`: `0001_baseline.sql`, danach `0002_…`); der Migrator (`migrate.rs`) spielt sie beim Start ein und führt die Versionen in `public.forga_schema_migrations`.
+  - Jede Schemaänderung ist eine neue Datei, von Hand geschrieben und in `MIGRATIONS` (`migrate.rs`) eingetragen. `0001` und jede ausgelieferte Datei werden nie geändert (Prüfsumme).
+  - Entwicklungsdatenbank zurücksetzen: Datenbank neu anlegen (`docker compose -f docker/compose.dev.yml down -v`), Server starten (der Migrator baut das Schema), danach `pnpm run seed`.
+- **Vor jedem Commit:** `pnpm run check` (Lint, Modulgrenzen, Typprüfung, Unit- und Integrationstests, Build) und für Änderungen in `rust/` zusätzlich `cargo test --locked` im Ordner `rust`.
 
 <!-- nx configuration start-->
 <!-- Leave the start & end comments to automatically receive updates. -->

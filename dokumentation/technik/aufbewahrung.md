@@ -1,6 +1,6 @@
 # Aufbewahrungsplan
 
-Je Datenkategorie eine Aufbewahrungsfrist ab einem Ereignis und eine Aktion nach Ablauf, darunter „dem Archiv anbieten“ (Landesarchivgesetz Baden-Württemberg). Code: `libs/core/core-api/src/lib/retention/`, Verträge in `libs/core/core-contracts/src/lib/retention.ts`, Kategorien in den Modulen (`*.retention.ts`). Oberfläche: „Verwaltung → Einstellungen → Aufbewahrung“ (`RetentionSettings`, `/admin/settings?tab=retention`) und „Verwaltung → Aussonderung“ (`/admin/retention`, `RetentionPage`). Offene Punkte: [#91](https://github.com/stixx200/f.orga/issues/91).
+Je Datenkategorie eine Aufbewahrungsfrist ab einem Ereignis und eine Aktion nach Ablauf, darunter „dem Archiv anbieten“ (Landesarchivgesetz Baden-Württemberg). Code: `rust/crates/forga-core/src/retention*.rs`, Verträge in `libs/core/core-contracts/src/lib/retention.ts`, Kategorien in den Modulen (`*.retention.ts`). Oberfläche: „Verwaltung → Einstellungen → Aufbewahrung“ (`RetentionSettings`, `/admin/settings?tab=retention`) und „Verwaltung → Aussonderung“ (`/admin/retention`, `RetentionPage`). Offene Punkte: [#91](https://github.com/stixx200/f.orga/issues/91).
 
 ## Grundsatz
 
