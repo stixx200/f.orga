@@ -125,11 +125,14 @@ describe.skipIf(!enabled)('sign-in with Active Directory', () => {
     await login(ADMIN.username, ADMIN.password).expect(200);
   });
 
-  it('with the mode "all" every account without administrative rights is verified by the directory', async () => {
+  it('with the mode "all" every account except administrators is verified by the directory', async () => {
     await put('/core/settings/directory', settings({ mode: 'all' })).expect(200);
     await login('lokal', 'lokales-passwort-2').expect(401);
     // The administrator keeps signing in with the local password.
     await login(ADMIN.username, ADMIN.password).expect(200);
+    // The users list shows the same: the administrator (`*`) is excluded.
+    const listed = (await get('/core/users').expect(200)).body as { username: string; directory?: boolean; directoryAllowed?: boolean }[];
+    expect(listed.find((u) => u.username === ADMIN.username)).toMatchObject({ directory: false, directoryAllowed: false });
     await put('/core/settings/directory', settings({ users: [userId] })).expect(200);
     void otherId;
   });

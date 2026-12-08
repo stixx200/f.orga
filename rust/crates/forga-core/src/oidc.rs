@@ -1,7 +1,7 @@
 //! Sign-in with an OpenID Connect provider (Nest `oidc.ts`): authorization code flow with PKCE, state and nonce.
 //!
 //! Only existing, active users can sign in. The first sign-in links the account by verified e-mail address, except for
-//! privileged accounts and with `matchBy: username`: these accounts are linked manually from the profile.
+//! administrator accounts (`core.*` rights) and with `matchBy: username`: these accounts are linked manually from the profile.
 //! Pending sign-ins are kept in memory (one server instance, 10 minutes), like in Nest.
 
 use std::collections::HashMap;
@@ -574,7 +574,7 @@ impl OidcState {
                 if !active {
                     return Err("auth.oidcUnknownUser".into());
                 }
-                // Privileged accounts are never linked automatically: a matching e-mail address at the provider
+                // Administrator accounts are never linked automatically: a matching e-mail address at the provider
                 // must not be enough to take them over. Their owners link them from the profile.
                 let grants = auth.held_permissions(*candidate).await.map_err(|_| "auth.oidcFailed".to_string())?;
                 if is_administrator_account(&grants) {

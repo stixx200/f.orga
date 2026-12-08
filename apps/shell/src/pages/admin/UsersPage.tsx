@@ -122,6 +122,10 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
   const rolePending = Boolean(roleId) && !draft.roles.some((r) => r.roleId === roleId && (r.departmentId ?? '') === departmentId);
   // Saving an existing account that had roles with none left: confirm first.
   const removesAllRoles = Boolean(user && user.roles.length > 0 && draft.roles.length === 0);
+  // The account loses a role with rights to administer f.orga (patterns `*` or `core.…`): the AD hint is relevant then only.
+  const draftLosesAdministrator = Boolean(
+    user?.roles.some((assignment) => roles.find((r) => r.id === assignment.roleId)?.permissions.some((p) => p === '*' || p.startsWith('core.'))),
+  );
   const tooShort = draft.username.trim().length < 3;
   const foundName = found?.displayName || found?.username || '';
   const lookupProblem = found?.found ? (found.disabled ? 'users.lookupDisabled' : found.inGroup === false ? 'users.lookupNotInGroup' : null) : null;
@@ -242,13 +246,19 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
             </Group>
           ))}
           <Group align="end" gap="xs" wrap="nowrap">
-            <Select label={t('users.role')} data={roles.map((r) => ({ value: r.id, label: localized(r.name) }))} value={roleId} onChange={setRoleId} style={{ flex: 1 }} />
+            <Select label={t('users.role')} data={roles.map((r) => ({ value: r.id, label: localized(r.name) }))} value={roleId} onChange={setRoleId} clearable style={{ flex: 1 }} />
             <Select label={t('users.area')} data={departmentOptions} value={departmentId} onChange={(value) => setDepartmentId(value ?? '')} allowDeselect={false} style={{ flex: 1 }} />
           </Group>
           <Button
             variant="outline"
             disabled={!roleId || draft.roles.some((r) => r.roleId === roleId && (r.departmentId ?? '') === departmentId)}
-            onClick={() => roleId && set('roles', [...draft.roles, { roleId, departmentId: departmentId || null }])}
+            onClick={() => {
+              if (!roleId) return;
+              set('roles', [...draft.roles, { roleId, departmentId: departmentId || null }]);
+              // The add row starts empty again: a role that was added (and maybe removed later) is not "pending".
+              setRoleId(null);
+              setDepartmentId('');
+            }}
           >
             {t('users.assignRole')}
           </Button>
@@ -297,7 +307,7 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
         opened={confirmNoRoles}
         onClose={() => setConfirmNoRoles(false)}
         title={t('users.noRolesTitle')}
-        description={draft.directory && !user?.directory ? t('users.noRolesDirectoryText') : t('users.noRolesText')}
+        description={draft.directory && !(user?.directory ?? false) && draftLosesAdministrator ? t('users.noRolesDirectoryText') : t('users.noRolesText')}
         confirmLabel={t('users.noRolesConfirm')}
         loading={save.isPending}
         onConfirm={() => {

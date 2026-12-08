@@ -731,7 +731,7 @@ mod tests {
         let listed = settings(json!({ "enabled": true, "urls": ["ldaps://dc1"], "domain": "E", "users": [id.to_string()] }));
         assert!(listed.binds_account(id, false));
         assert!(!listed.binds_account(other, false));
-        // Accounts with administrative rights stay local, also when they are in the list.
+        // Administrator accounts stay local, also when they are in the list.
         assert!(!listed.binds_account(id, true));
         let all = settings(json!({ "enabled": true, "urls": ["ldaps://dc1"], "domain": "E", "mode": "all" }));
         assert!(all.binds_account(other, false));
