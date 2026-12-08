@@ -5,13 +5,17 @@
   schema-normalize.py compare    cleaned and sorted statement by statement: two schemas that are equal give equal output
 
 Removed in both modes: psql meta commands (\\restrict, \\unrestrict), the session settings of the dump header
-(SET ..., set_config('search_path', ...): the statements are fully qualified), comments, and the bookkeeping tables of the
+(SET ..., set_config('search_path', ...): the statements are fully qualified), comments, owners and privileges (ALTER ... OWNER TO,
+GRANT, REVOKE), and the bookkeeping tables of the
 migrators (public.forga_migrations of the Node server, public.forga_schema_migrations of the Rust server).
 """
 import re
 import sys
 
 BOOKKEEPING = re.compile(r"\bpublic\.forga_(schema_)?migrations(_id_seq)?\b")
+# Owners and privileges are no structure: a dump taken without --no-owner/--no-privileges (the production dump) carries
+# them, and on a database the application role creates everything belongs to that role anyway.
+OWNERSHIP = re.compile(r"^(ALTER\b.*\bOWNER TO\b|GRANT\b|REVOKE\b|ALTER DEFAULT PRIVILEGES\b)", re.DOTALL)
 
 
 def statements(text: str) -> list[str]:
@@ -37,6 +41,8 @@ def statements(text: str) -> list[str]:
 
 def keep(statement: str) -> bool:
     if statement.startswith("SET ") or "set_config(" in statement:
+        return False
+    if OWNERSHIP.match(statement):
         return False
     return not BOOKKEEPING.search(statement)
 
