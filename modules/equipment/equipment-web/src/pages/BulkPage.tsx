@@ -36,7 +36,7 @@ export function BulkPage() {
   const { data: persons = [] } = usePersons();
   // Category, filters and the chosen inspection stay when the user opens an item and comes back. The selection does not: a
   // booking applies to what was ticked just now.
-  const [stored, setStored, resetStored, storedChanged, applyStored] = useStoredFilters('equipment.bulk', { categoryKey: null as string | null, query: '', dueOnly: false, departmentId: null as string | null, location: null as string | null, kind: null as string | null });
+  const [stored, setStored, resetStored, storedChanged, applyStored] = useStoredFilters('equipment.bulk', { categoryKey: null as string | null, query: '', dueOnly: false, departmentId: null as string | null, location: null as string | null, kind: null as string | null }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v) }));
   const { categoryKey, query, dueOnly, departmentId, location, kind } = stored;
   const [selected, setSelected] = useState<string[]>([]);
   const deferredQuery = useDeferredValue(query);

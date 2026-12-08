@@ -27,7 +27,7 @@ export function ItemsPage() {
   const { data: departments = [] } = useDepartments();
   const { data: types = [] } = useTypes();
   // The filters stay when the user opens an item and comes back.
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('equipment.items', { q: '', categoryKey: null as string | null, typeKey: null as string | null, departmentId: null as string | null, status: null as string | null, due: null as string | null, location: null as string | null });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('equipment.items', { q: '', categoryKey: null as string | null, typeKey: null as string | null, departmentId: null as string | null, status: null as string | null, due: null as string | null, location: null as string | null }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v), status: (v) => v === null || ['ready', 'in-inspection', 'defective', 'in-repair', 'retired'].includes(v), due: (v) => v === null || v === 'overdue' || v === 'soon', categoryKey: (v) => v === null || categories.length === 0 || categories.some((c) => c.key === v), typeKey: (v) => v === null || types.length === 0 || types.some((x) => x.key === v) }));
   const { q, categoryKey, typeKey, departmentId, status, due, location } = filters;
   const setQ = (value: string) => setFilters({ q: value });
   const setCategoryKey = (value: string | null) => setFilters({ categoryKey: value });

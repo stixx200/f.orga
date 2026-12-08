@@ -32,7 +32,7 @@ export function DriverLicensesPage() {
   const { data: overview, isLoading } = useLicenseOverview();
   const { data: departments = [] } = useDepartments();
   const qualificationName = useCatalogNames('qualification');
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.driver-licenses', { view: 'all' as View, query: '', departmentId: null as string | null, method: null as string | null });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.driver-licenses', { view: 'all' as View, query: '', departmentId: null as string | null, method: null as string | null }, () => ({ view: (v) => VIEWS.includes(v), departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v) }));
   const { view, query, departmentId, method } = filters;
   const setView = (value: View) => setFilters({ view: value });
   const setQuery = (value: string) => setFilters({ query: value });

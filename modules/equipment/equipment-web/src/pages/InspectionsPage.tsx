@@ -24,7 +24,7 @@ export function InspectionsPage() {
   const { data: departments = [] } = useDepartments();
   // The filters stay when the user opens an item and comes back; `until` is `'default'` until the date was changed.
   // A date chosen on an earlier day starts over with the default (the days of the period move on).
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('equipment.due', { departmentId: null as string | null, until: 'default' as string | null, untilChosenOn: null as string | null, grouped: true });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('equipment.due', { departmentId: null as string | null, until: 'default' as string | null, untilChosenOn: null as string | null, grouped: true }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v) }));
   const { departmentId, grouped } = filters;
   const until = filters.until === 'default' ? soon : filters.until;
   const today = localDate();

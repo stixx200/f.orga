@@ -1,5 +1,5 @@
-import { addSavedFilter, findByName, MAX_FILTER_NAME_LENGTH, MAX_SAVED_FILTERS, parseSavedFilters, readSavedFilters, removeSavedFilter, savedFiltersKey, writeSavedFilters, type SavedFilter } from './saved-filters';
-import { mergeFilters } from './stored-filters';
+import { addSavedFilter, findByName, MAX_FILTER_NAME_LENGTH, MAX_SAVED_FILTERS, parseSavedFilters, readSavedFilters, removeSavedFilter, savedFiltersKey, savedFiltersKeyFor, writeSavedFilters, type SavedFilter } from './saved-filters';
+import { mergeFilters, resolveValidators } from './stored-filters';
 
 const NOW = new Date('2026-12-08T10:00:00Z');
 
@@ -134,5 +134,70 @@ describe('mergeFilters', () => {
 
   it('returns the defaults without values', () => {
     expect(mergeFilters(defaults, null)).toEqual(defaults);
+  });
+});
+
+describe('saved filters of a user on a page', () => {
+  const page = 'equipment.items';
+  const keyOf = (user: string, p = page) => savedFiltersKeyFor(user, p)!;
+
+  it('has no key without a user, so nothing is shared in a common bucket', () => {
+    expect(savedFiltersKeyFor(undefined, page)).toBeNull();
+    expect(savedFiltersKeyFor(null, page)).toBeNull();
+    expect(savedFiltersKeyFor('', page)).toBeNull();
+  });
+
+  it('keeps the filters of two users and of two pages apart', () => {
+    const storage = memoryStorage();
+    writeSavedFilters(storage, keyOf('u1'), [filter('A')]);
+    writeSavedFilters(storage, keyOf('u2'), [filter('B')]);
+    writeSavedFilters(storage, keyOf('u1', 'incidents.list'), [filter('C')]);
+    expect(readSavedFilters(storage, keyOf('u1')).map((f) => f.name)).toEqual(['A']);
+    expect(readSavedFilters(storage, keyOf('u2')).map((f) => f.name)).toEqual(['B']);
+    expect(readSavedFilters(storage, keyOf('u1', 'incidents.list')).map((f) => f.name)).toEqual(['C']);
+  });
+
+  it('saves, removes and restores: the restored values are the saved ones', () => {
+    const storage = memoryStorage();
+    const key = savedFiltersKeyFor('u1', page)!;
+    const saved = addSavedFilter([], 'Hoses', { q: 'hose', departmentId: 'd1' }, { id: 'x' });
+    if (!saved.ok) throw new Error('not saved');
+    writeSavedFilters(storage, key, saved.filters);
+    const [loaded] = readSavedFilters(storage, key);
+    expect(mergeFilters({ q: '', departmentId: null as string | null }, loaded!.values)).toEqual({ q: 'hose', departmentId: 'd1' });
+    writeSavedFilters(storage, key, removeSavedFilter(readSavedFilters(storage, key), 'x'));
+    expect(readSavedFilters(storage, key)).toEqual([]);
+    expect(storage.getItem(key)).toBeNull();
+  });
+
+  it('sees a filter that another tab saved when the list is read again', () => {
+    const storage = memoryStorage();
+    const key = savedFiltersKeyFor('u1', page)!;
+    expect(readSavedFilters(storage, key)).toEqual([]);
+    writeSavedFilters(storage, key, [filter('From another tab')]);
+    expect(readSavedFilters(storage, key).map((f) => f.name)).toEqual(['From another tab']);
+  });
+});
+
+describe('restoring values that no longer exist', () => {
+  const defaults = { view: 'all', departmentId: null as string | null, q: '' };
+  const valid = { view: (v: string) => ['all', 'mine'].includes(v), departmentId: (v: string | null) => v === null || v === 'd1' };
+
+  it('replaces a value of an old enum and a deleted department by the default', () => {
+    expect(mergeFilters(defaults, { view: 'old', departmentId: 'gone', q: 'x' }, valid)).toEqual({ view: 'all', departmentId: null, q: 'x' });
+  });
+
+  it('keeps valid values', () => {
+    expect(mergeFilters(defaults, { view: 'mine', departmentId: 'd1' }, valid)).toEqual({ view: 'mine', departmentId: 'd1', q: '' });
+  });
+
+  it('treats a check that throws as invalid', () => {
+    expect(mergeFilters(defaults, { view: 'mine' }, { view: () => { throw new Error('no data'); } })).toEqual(defaults);
+  });
+
+  it('takes the checks from a function, and has none when that function fails', () => {
+    expect(resolveValidators(() => valid)).toBe(valid);
+    expect(resolveValidators(() => { throw new ReferenceError('before initialization'); })).toBeUndefined();
+    expect(resolveValidators(undefined)).toBeUndefined();
   });
 });

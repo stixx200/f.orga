@@ -20,6 +20,11 @@ export function savedFiltersKey(userId: string, pageKey: string): string {
   return `${PREFIX}${userId}:${pageKey}`;
 }
 
+/** The storage key for the user of the session, or `null` while there is none: without a user nothing is saved or read. */
+export function savedFiltersKeyFor(userId: string | null | undefined, pageKey: string): string | null {
+  return userId ? savedFiltersKey(userId, pageKey) : null;
+}
+
 /** The browser's local storage, or `null` where it is missing or blocked (private window, blocked site data). */
 export function localStorageOrNull(): Storage | null {
   try {
@@ -115,17 +120,22 @@ export function removeSavedFilter(filters: SavedFilter[], id: string): SavedFilt
  * page): they stay across sessions and logouts and are not shared with other browsers or users.
  */
 export function useSavedFilters(pageKey: string) {
-  const userId = useSession().data?.user.id ?? 'anonymous';
-  const key = savedFiltersKey(userId, pageKey);
+  // Without a user (the session is not loaded) nothing is read or saved: there is no shared bucket.
+  const userId = useSession().data?.user.id ?? null;
+  const key = savedFiltersKeyFor(userId, pageKey);
+  const read = (k: string | null) => (k ? readSavedFilters(localStorageOrNull(), k) : []);
   // The list belongs to the key (the user is known only once the session is loaded): when the key changes, it is read again.
-  const [stored, setStored] = useState(() => ({ key, filters: readSavedFilters(localStorageOrNull(), key) }));
-  if (stored.key !== key) setStored({ key, filters: readSavedFilters(localStorageOrNull(), key) });
+  const [stored, setStored] = useState(() => ({ key, filters: read(key) }));
+  if (stored.key !== key) setStored({ key, filters: read(key) });
   const filters = stored.key === key ? stored.filters : [];
   const setFilters = useCallback((next: SavedFilter[]) => setStored({ key, filters: next }), [key]);
+  /** Reads the list again, e.g. when the menu opens: another tab may have saved or removed a filter. */
+  const reload = useCallback(() => setStored({ key, filters: key ? readSavedFilters(localStorageOrNull(), key) : [] }), [key]);
 
   const save = useCallback(
     (name: string, values: Record<string, unknown>, overwrite = false): SaveResult | { ok: false; error: 'storage' } => {
       const storage = localStorageOrNull();
+      if (!key) return { ok: false, error: 'storage' };
       // Read again: another tab may have saved a filter meanwhile.
       const result = addSavedFilter(readSavedFilters(storage, key), name, values, { overwrite });
       if (!result.ok) return result;
@@ -138,6 +148,7 @@ export function useSavedFilters(pageKey: string) {
 
   const remove = useCallback(
     (id: string) => {
+      if (!key) return;
       const storage = localStorageOrNull();
       const next = removeSavedFilter(readSavedFilters(storage, key), id);
       writeSavedFilters(storage, key, next);
@@ -146,5 +157,5 @@ export function useSavedFilters(pageKey: string) {
     [key, setFilters],
   );
 
-  return { filters, save, remove, available: localStorageOrNull() !== null };
+  return { filters, save, remove, reload, available: key !== null && localStorageOrNull() !== null };
 }

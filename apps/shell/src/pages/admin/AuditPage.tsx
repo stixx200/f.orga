@@ -184,7 +184,7 @@ function AuditLogView() {
   const { t, i18n } = useTranslation('shell');
   const texts = useAuditTexts();
   // The filters stay when the user comes back; an action in the address (a link from a task) wins over the stored one.
-  const [stored, setStored, resetStored, storedChanged, applyStored] = useStoredFilters('core.audit', { limit: '200', query: '', from: null as string | null, to: null as string | null, userId: null as string | null, action: null as string | null });
+  const [stored, setStored, resetStored, storedChanged, applyStored] = useStoredFilters('core.audit', { limit: '200', query: '', from: null as string | null, to: null as string | null, userId: null as string | null, action: null as string | null }, { limit: (v) => ['200', '500', '1000'].includes(v) });
   const { limit, query, from, to, userId, action } = stored;
   const setLimit = (value: string) => setStored({ limit: value });
   const setQuery = (value: string) => setStored({ query: value });

@@ -16,7 +16,7 @@ export function ItemsPage() {
   const navigate = useNavigate();
   const localized = useLocalized();
   const session = useSession().data;
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('clothing.items', { view: 'stock' as View, articleKeys: [] as string[], sizes: [] as string[], query: '' });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('clothing.items', { view: 'stock' as View, articleKeys: [] as string[], sizes: [] as string[], query: '' }, { view: (v) => ['stock', 'issued', 'retired', 'all'].includes(v) });
   const { view, articleKeys, sizes, query } = filters;
   const setView = (value: View) => setFilters({ view: value });
   const setArticleKeys = (value: string[]) => setFilters({ articleKeys: value });

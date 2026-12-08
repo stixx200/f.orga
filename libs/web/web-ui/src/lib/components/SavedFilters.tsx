@@ -1,6 +1,6 @@
-import { ActionIcon, Button, Group, Popover, Stack, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Button, Group, Popover, Stack, Text, TextInput, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { IconCheck, IconFilterOff, IconSettings, IconTrash } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { findByName, MAX_FILTER_NAME_LENGTH, MAX_SAVED_FILTERS, sameJson, useSavedFilters, useTranslation, type SavedFilter } from '@forga/web-sdk';
 import { notifySuccess } from './useAction';
 
@@ -25,12 +25,24 @@ export function SavedFilters({
   onApply: (values: Record<string, unknown>) => void;
 }) {
   const { t } = useTranslation('common');
-  const { filters, save, remove, available } = useSavedFilters(pageKey);
+  const { filters, save, remove, reload, available } = useSavedFilters(pageKey);
+  const keep = useRef<HTMLButtonElement>(null);
   const [opened, setOpened] = useState(false);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
+
+  // The question to remove a filter starts on "keep", so Enter or Space never removes by accident.
+  useEffect(() => {
+    if (asking) keep.current?.focus();
+  }, [asking]);
+
+  const open = () => {
+    // Another tab may have saved or removed filters meanwhile.
+    reload();
+    setOpened(true);
+  };
 
   const close = () => {
     setOpened(false);
@@ -67,10 +79,10 @@ export function SavedFilters({
           <IconFilterOff size={18} />
         </ActionIcon>
       </Tooltip>
-      <Popover opened={opened} onChange={(next) => (next ? setOpened(true) : close())} position="bottom-end" width={340} shadow="md" withArrow trapFocus returnFocus>
+      <Popover opened={opened} onChange={(next) => (next ? open() : close())} position="bottom-end" width={340} shadow="md" withArrow trapFocus returnFocus>
         <Popover.Target>
           <Tooltip label={t('filters.saved')} withArrow disabled={opened}>
-            <ActionIcon variant="subtle" color={filters.length > 0 ? 'brand' : 'gray'} size="lg" aria-label={t('filters.saved')} aria-haspopup="dialog" aria-expanded={opened} onClick={() => (opened ? close() : setOpened(true))}>
+            <ActionIcon variant="subtle" color={filters.length > 0 ? 'brand' : 'gray'} size="lg" aria-label={t('filters.saved')} aria-haspopup="dialog" aria-expanded={opened} onClick={() => (opened ? close() : open())}>
               <IconSettings size={18} />
             </ActionIcon>
           </Tooltip>
@@ -90,14 +102,19 @@ export function SavedFilters({
                         <>
                           <Text size="sm" style={{ flex: 1, minWidth: 0 }} lineClamp={2}>{t('filters.removeAsk', { name: filter.name })}</Text>
                           <Button size="compact-xs" color="red" onClick={() => { remove(filter.id); setAsking(null); notifySuccess(t('filters.removed', { name: filter.name })); }}>{t('filters.removeYes')}</Button>
-                          <Button size="compact-xs" variant="default" onClick={() => setAsking(null)}>{t('filters.removeNo')}</Button>
+                          <Button ref={keep} size="compact-xs" variant="default" onClick={() => setAsking(null)}>{t('filters.removeNo')}</Button>
                         </>
                       ) : (
                         <>
                           <UnstyledButton onClick={() => apply(filter)} aria-label={t('filters.apply', { name: filter.name })} style={{ flex: 1, minWidth: 0, padding: '6px 8px', borderRadius: 4 }}>
                             <Group gap={6} wrap="nowrap">
                               <Text size="sm" fw={current ? 700 : 500} truncate>{filter.name}</Text>
-                              {current && <IconCheck size={14} aria-label={t('filters.isCurrent')} />}
+                              {current && (
+                                <>
+                                  <IconCheck size={14} aria-hidden />
+                                  <VisuallyHidden>{t('filters.isCurrent')}</VisuallyHidden>
+                                </>
+                              )}
                             </Group>
                           </UnstyledButton>
                           <Tooltip label={t('filters.remove', { name: filter.name })} withArrow>

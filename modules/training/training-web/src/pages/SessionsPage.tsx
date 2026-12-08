@@ -120,7 +120,7 @@ export function SessionsPage() {
   const { data: types = [] } = useTypes();
   const [month, setMonth] = useState(() => new Date());
   // Department, type and category stay when the user opens a session and comes back.
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('training.sessions', { departmentId: null as string | null, type: null as string | null, category: null as SessionCategory | null });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('training.sessions', { departmentId: null as string | null, type: null as string | null, category: null as SessionCategory | null }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v), category: (v) => v === null || ['training', 'special-service', 'other'].includes(v) }));
   const { departmentId, type, category } = filters;
   const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
   const setType = (value: string | null) => setFilters({ type: value });

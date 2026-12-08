@@ -18,7 +18,7 @@ export function NoticesPage() {
   const offense = useOffenseName();
   const { data: settings } = useCostSettings();
   const [thisYear] = useState(() => new Date().getFullYear());
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('cost-recovery.notices', { year: String(thisYear) as string | null, status: null as string | null, q: '', overdue: false, refund: false });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('cost-recovery.notices', { year: String(thisYear) as string | null, status: null as string | null, q: '', overdue: false, refund: false }, { status: (v) => v === null || STATUSES.includes(v as NoticeStatus), year: (v) => v === null || /^\d{4}$/.test(v) });
   const { year, status, q, overdue, refund } = filters;
   const setYear = (value: string | null) => setFilters({ year: value });
   const setStatus = (value: string | null) => setFilters({ status: value });

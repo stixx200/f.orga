@@ -25,7 +25,8 @@ export function IncidentsPage() {
   const [params, setParams] = useSearchParams();
   const [thisYear] = useState(() => String(new Date().getFullYear()));
   // The filters stay when the user opens a report and comes back; `?view=` and `?year=` (links from elsewhere) win.
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' });
+  const { data: departments = [] } = useDepartments();
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' }, () => ({ view: (v) => VIEWS.includes(v), departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v), year: (v) => /^\d{4}$/.test(String(v)) }));
   useEffect(() => {
     const linked = params.get('view');
     const linkedYear = params.get('year');
@@ -59,7 +60,6 @@ export function IncidentsPage() {
   }, [incidents, query, view]);
   const years = Array.from({ length: 4 }, (_, i) => String(Number(thisYear) - i));
   // All departments the user may read, not only those of the incidents already filtered.
-  const { data: departments = [] } = useDepartments();
   const departmentOptions = departments
     .filter((d) => session?.permissions[RELEASE] === 'brigade' || can(session, READ, d.id))
     .map((d) => ({ value: d.id, label: d.name }));

@@ -31,7 +31,8 @@ export function PersonsPage() {
   const [search, setSearchParams] = useSearchParams();
   const initialQuery = search.get('q') ?? '';
   // The filters stay when the user opens a person and comes back; a search from outside (`?q=`) starts a new search.
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false });
+  const { data: departments = [] } = useDepartments();
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false }, () => ({ statuses: (v) => v.every((s) => (STATUSES as readonly string[]).includes(s)), chosenDepartments: (v) => v === null || departments.length === 0 || v.every((id) => departments.some((d) => d.id === id)) }));
   useEffect(() => {
     if (!initialQuery) return;
     setFilters({ statuses: STATUSES.filter((s) => s !== 'left'), query: initialQuery, chosenDepartments: [], groupIds: [], qualifications: [], ranks: [], certificates: false });
@@ -57,7 +58,6 @@ export function PersonsPage() {
     return own?.length ? own : Array.isArray(grant) ? grant : [];
   }, [persons, session]);
   const departmentIds = chosenDepartments ?? ownDepartments;
-  const { data: departments = [] } = useDepartments();
   const { data: qualificationEntries = [] } = useCatalog('qualification');
   const { data: rankEntries = [] } = useCatalog('rank');
   const rankName = useCatalogNames('rank');

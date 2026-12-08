@@ -18,7 +18,7 @@ export function VehiclesPage() {
   const { data: departments = [] } = useDepartments();
   const { data: stations = [] } = useStations();
   const { data: types = [] } = useCatalog('vehicle-type');
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.vehicles', { query: '', view: 'in-service' as 'in-service' | 'all' });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.vehicles', { query: '', view: 'in-service' as 'in-service' | 'all' }, { view: (v) => v === 'in-service' || v === 'all' });
   const { query, view } = filters;
   const setQuery = (value: string) => setFilters({ query: value });
   const setView = (value: 'in-service' | 'all') => setFilters({ view: value });

@@ -72,13 +72,13 @@ function ReceiptDialog({ rows, onClose }: { rows: StockRow[]; onClose: () => voi
 export function StockPage() {
   const { t } = useTranslation('clothing');
   const session = useSession().data;
-  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('clothing.stock', { departmentId: null as string | null, reorderOnly: false });
+  const { data: departments = [] } = useDepartments();
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('clothing.stock', { departmentId: null as string | null, reorderOnly: false }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v) }));
   const { departmentId, reorderOnly } = filters;
   const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
   const setReorderOnly = (value: boolean) => setFilters({ reorderOnly: value });
   const [receiving, setReceiving] = useState(false);
   const { data: rows = [], isLoading } = useStock(departmentId ?? undefined);
-  const { data: departments = [] } = useDepartments();
   const articleName = useArticleName();
   const shown = rows.filter((r) => !reorderOnly || r.reorder);
   return (
