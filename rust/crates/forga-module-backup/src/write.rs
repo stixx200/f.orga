@@ -1247,6 +1247,38 @@ mod tests {
     }
 
     #[test]
+    fn target_folder_accepts_folders_below_the_root_only() {
+        assert_eq!(resolve_target("/backups", "forga").unwrap(), PathBuf::from("/backups/forga"));
+        assert_eq!(resolve_target("/backups/", "real/daily").unwrap(), PathBuf::from("/backups/real/daily"));
+        for bad in ["", " ", "..", "../etc", "a/../../etc", "/etc", "C:\\temp", ".", "./", "a/.."] {
+            assert_eq!(resolve_target("/backups", bad), Err("backup.pathOutsideRoot"), "{bad:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn target_folder_refuses_links_pointing_outside_the_root() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(base.path().join("outside")).unwrap();
+        std::os::unix::fs::symlink(base.path().join("outside"), root.join("escape")).unwrap();
+        let root = root.to_str().unwrap();
+        assert_eq!(ensure_target(root, "escape").await, Err("backup.pathOutsideRoot"));
+        assert_eq!(ensure_target(root, "escape/deeper").await, Err("backup.pathOutsideRoot"));
+        assert!(!base.path().join("outside/deeper").exists(), "nothing is created behind the link");
+        assert!(ensure_target(root, "forga/real").await.unwrap().ends_with("root/forga/real"));
+    }
+
+    #[test]
+    fn only_plain_backup_file_names_are_accepted() {
+        assert!(is_backup_file_name("forga-real-2026-10-28_0230.forgabackup"));
+        for bad in ["../x.forgabackup", ".hidden.forgabackup", "a/b.forgabackup", "dump.sql", "x.forgabackup.part"] {
+            assert!(!is_backup_file_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn backup_file_names() {
         assert!(is_backup_file_name("forga-real-2026-10-28_0230.forgabackup"));
         assert!(!is_backup_file_name(".hidden.forgabackup"));

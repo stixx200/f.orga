@@ -363,19 +363,21 @@ pub fn forbidden_entries(output: &str) -> Vec<String> {
         }
         let trimmed = line.trim();
         // Nest: /^\d+; \d+ \d+ (.+)$/
+        let digits = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
         let rest = {
             let parts: Vec<_> = trimmed.splitn(2, "; ").collect();
-            if parts.len() != 2 {
-                forbidden.push(trimmed.to_string());
-                if forbidden.len() >= 20 {
-                    break;
+            let mut it = parts.get(1).map(|p| p.splitn(3, ' ')).into_iter().flatten();
+            let (first, second, rest) = (it.next(), it.next(), it.next());
+            match (parts.len() == 2 && digits(parts[0]), first, second, rest) {
+                (true, Some(a), Some(b), Some(rest)) if digits(a) && digits(b) && !rest.is_empty() => rest,
+                _ => {
+                    forbidden.push(trimmed.to_string());
+                    if forbidden.len() >= 20 {
+                        break;
+                    }
+                    continue;
                 }
-                continue;
             }
-            let mut it = parts[1].splitn(3, ' ');
-            let _owner = it.next();
-            let _oid = it.next();
-            it.next().unwrap_or("")
         };
         let kind = ALLOWED_KINDS.iter().find(|k| rest.starts_with(&format!("{} ", k)));
         let Some(kind) = kind else {
@@ -449,5 +451,84 @@ mod tests {
         assert_eq!(env.password, "s@cret");
         assert_eq!(env.database, "forga");
         assert_eq!(env.sslmode.as_deref(), Some("disable"));
+    }
+
+    const LIST: &str = ";\n; Archive created at 2026-10-29 17:00:00 UTC\n\
+6; 2615 4168061 SCHEMA - core forga\n\
+245; 1259 4168180 SEQUENCE core privacy_notice_version_seq forga\n\
+4535; 0 0 SEQUENCE OWNED BY core privacy_notice_version_seq forga\n\
+231; 1259 4168053 SEQUENCE public forga_migrations_id_seq forga\n\
+3689; 2604 4168184 DEFAULT core privacy_notice version forga\n\
+300; 1259 4168070 TABLE core user forga\n\
+4400; 0 4168070 TABLE DATA core user forga\n\
+4538; 0 0 SEQUENCE SET core privacy_notice_version_seq forga\n\
+4000; 2606 4168300 CONSTRAINT core user user_pkey forga\n\
+4100; 1259 4168400 INDEX core session_expires_at_index forga\n\
+4200; 2606 4168500 FK CONSTRAINT core role_assignment role_assignment_user_id_foreign forga\n";
+
+    #[test]
+    fn accepts_the_table_of_contents_of_a_dump_of_forga() {
+        assert!(forbidden_entries(LIST).is_empty());
+    }
+
+    #[test]
+    fn refuses_functions_triggers_extensions_privileges_and_system_schemas() {
+        let evil = [
+            "500; 1255 4169000 FUNCTION public run(text) forga",
+            "501; 2620 4169001 TRIGGER core user audit forga",
+            "502; 3079 4169002 EXTENSION - plpython3u",
+            "503; 0 0 ACL core TABLE user forga",
+            "504; 3466 4169003 EVENT TRIGGER - takeover forga",
+            "505; 2615 4169004 SCHEMA - pg_temp_9 forga",
+            "506; 1259 4169005 TABLE pg_catalog pg_authid forga",
+        ];
+        assert_eq!(forbidden_entries(&format!("{LIST}{}\n", evil.join("\n"))), evil);
+        // Lines that are no entry of the table of contents at all are refused as well.
+        assert_eq!(forbidden_entries("abc; 1 2 TABLE DATA core user forga\n"), ["abc; 1 2 TABLE DATA core user forga"]);
+    }
+
+    /// A tool that reads only the beginning of its input and ends, like `pg_restore --list` after the table of contents.
+    async fn early_exit() -> tokio::process::Child {
+        use std::process::Stdio;
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", "head -c 1 > /dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // Give the tool the byte it reads, then wait until it has ended.
+        tokio::io::AsyncWriteExt::write_all(&mut stdin, b"x").await.unwrap();
+        child.wait().await.unwrap();
+        child.stdin = Some(stdin);
+        child
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn drops_the_rest_when_the_tool_ends_early_and_that_is_tolerated() {
+        let mut child = early_exit().await;
+        let mut stdin = child.stdin.take().unwrap();
+        let chunk = vec![1u8; 1024 * 1024];
+        for _ in 0..64 {
+            write_stdin(&mut stdin, &chunk, true).await.unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fails_when_the_tool_ends_early_and_that_is_not_tolerated() {
+        let mut child = early_exit().await;
+        let mut stdin = child.stdin.take().unwrap();
+        let chunk = vec![1u8; 1024 * 1024];
+        let mut failed = false;
+        for _ in 0..64 {
+            if write_stdin(&mut stdin, &chunk, false).await.is_err() {
+                failed = true;
+                break;
+            }
+        }
+        assert!(failed);
     }
 }

@@ -1020,4 +1020,62 @@ mod tests {
         assert_eq!(add_months("2026-01-31", 1).as_deref(), Some("2026-02-28"));
         assert_eq!(add_months("2026-11-15", 3).as_deref(), Some("2027-02-15"));
     }
+
+    /// Names of the BW template entries of a kind, like the import builds them (key, German and English name, abbreviation).
+    fn template_names(kind: &str) -> Vec<(String, Vec<String>)> {
+        let template: Vec<Value> = serde_json::from_str(include_str!("bw_catalog_template.json")).unwrap();
+        template
+            .iter()
+            .filter(|e| e["kind"] == kind)
+            .map(|e| {
+                let key = e["key"].as_str().unwrap().to_string();
+                let names: Vec<String> = [
+                    e["key"].as_str().unwrap_or(""),
+                    e["name"]["de"].as_str().unwrap_or(""),
+                    e["name"]["en"].as_str().unwrap_or(""),
+                    e["attributes"]["abbreviation"].as_str().unwrap_or(""),
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+                let names = names.into_iter().filter(|n| !n.is_empty()).collect();
+                (key, names)
+            })
+            .collect()
+    }
+
+    fn key_of(kind: &str, text: &str) -> Option<String> {
+        let entries = template_names(kind);
+        let refs: Vec<&[String]> = entries.iter().map(|(_, n)| n.as_slice()).collect();
+        match_catalog(&refs, text).map(|i| entries[i].0.clone())
+    }
+
+    #[test]
+    fn matches_ranks_without_gender_forms() {
+        assert_eq!(key_of("rank", "Feuerwehrmann").as_deref(), Some("fm"));
+        assert_eq!(key_of("rank", "Oberlöschmeister").as_deref(), Some("olm"));
+        assert_eq!(key_of("rank", "HBM").as_deref(), Some("hbm"));
+    }
+
+    #[test]
+    fn matches_course_names_of_mp_feuer() {
+        assert_eq!(key_of("qualification", "Truppführer, Lehrgang auf Kreisebene").as_deref(), Some("squad-leader"));
+        assert_eq!(key_of("qualification", "Atemschutzgeräteträger, Lehrgang auf Kre").as_deref(), Some("breathing-apparatus"));
+        assert_eq!(key_of("qualification", "Maschinist, Lehrgang auf Kreisebene").as_deref(), Some("machinist"));
+        assert_eq!(key_of("qualification", "Gruppenführer").as_deref(), Some("group-leader"));
+    }
+
+    #[test]
+    fn matches_honors_by_their_words() {
+        assert_eq!(key_of("honor", "Feuerwehr-Ehrenzeichen in Silber").as_deref(), Some("state-honor-silver"));
+        assert_eq!(key_of("honor", "Feuerwehr-Ehrenzeichen in Gold").as_deref(), Some("state-honor-gold"));
+    }
+
+    #[test]
+    fn leaves_ambiguous_and_unknown_names_open() {
+        assert_eq!(key_of("qualification", "Truppmann, Lehrgang auf Kreisebene"), None);
+        assert_eq!(key_of("qualification", "Motorsägen-Grundlehrgang"), None);
+        assert_eq!(key_of("rank", ""), None);
+    }
 }
+

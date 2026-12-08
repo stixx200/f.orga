@@ -495,6 +495,39 @@ pub async fn module_gate_middleware(
 }
 
 #[cfg(test)]
+mod manifest_tests {
+    use super::MANIFESTS;
+    use std::collections::HashSet;
+
+    /// Nest `sortModules` checks the installed modules at startup; the Rust table is static, so the same rules hold
+    /// as an invariant of the table.
+    #[test]
+    fn requirements_are_installed_ids_are_unique_and_the_order_has_no_cycle() {
+        let ids: Vec<&str> = MANIFESTS.iter().map(|m| m.id).collect();
+        let unique: HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "module ids are unique");
+        assert!(!unique.contains("core"), "core is reserved");
+        for module in MANIFESTS {
+            assert!(
+                module.id.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && module.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+                "{} is a valid module id",
+                module.id
+            );
+            for required in module.requires {
+                assert!(unique.contains(required), "{} requires {required}, which is not installed", module.id);
+            }
+        }
+        // Loading order: every module after its requirements (Kahn's algorithm; leftovers would be a cycle).
+        let mut loaded: HashSet<&str> = HashSet::new();
+        while loaded.len() < MANIFESTS.len() {
+            let ready: Vec<&str> = MANIFESTS.iter().filter(|m| !loaded.contains(m.id) && m.requires.iter().all(|r| loaded.contains(r))).map(|m| m.id).collect();
+            assert!(!ready.is_empty(), "cyclic module requirements");
+            loaded.extend(ready);
+        }
+    }
+}
+
+#[cfg(test)]
 mod gate_tests {
     use serde_json::Value;
 

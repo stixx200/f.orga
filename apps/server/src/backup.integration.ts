@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EntityManager } from '@mikro-orm/core';
 import { MailService } from '@forga/core-api';
 import { BackupScheduler, newHeader, RestoreService, writeBackupFile } from '@forga/backup-api';
 import { type TestApp, setUp, startTestApp, UI, TOKEN_FIELDS } from './testing/test-app';
@@ -86,6 +87,26 @@ afterAll(async () => {
   delete process.env.FORGA_BACKUP_ROOT;
 });
 
+const waitFor = async <T>(what: () => Promise<T | null | undefined | false>, seconds = 30): Promise<T> => {
+  for (let i = 0; i < seconds * 5; i++) {
+    const found = await what();
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error('the scheduled backup did not happen');
+};
+
+const schedulerOn = (on: boolean) => {
+  if (on) {
+    process.env.FORGA_RUST_BACKUP_SCHEDULER = 'on';
+    process.env.FORGA_BACKUP_SCHEDULER_TICK_MS = '300';
+  } else {
+    delete process.env.FORGA_RUST_BACKUP_SCHEDULER;
+    delete process.env.FORGA_BACKUP_SCHEDULER_TICK_MS;
+  }
+};
+
+const dueNow = () => new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(Date.now() - 60_000));
 describe('backup', { timeout: 120_000 }, () => {
   it('needs backup.manage and is never available to API tokens', async () => {
     const role = await post('/core/roles', { name: 'Leser', permissions: ['core.audit.read'] }).expect(201);
@@ -254,6 +275,56 @@ describe('backup', { timeout: 120_000 }, () => {
     expect(failed).toMatchObject({ trigger: 'scheduled', status: 'failed' });
     const mails = test.app.get(MailService).sent.slice(sent);
     expect(mails.map((m) => m.to)).toEqual(['it@example.org']);
+    expect(mails[0].subject).toContain('Datensicherung fehlgeschlagen');
+    const tasks = await get('/core/tasks').expect(200);
+    expect(tasks.body.map((t: { module: string; kind: string }) => `${t.module}:${t.kind}`)).toContain('backup:failed');
+    const status = await get('/backup/status').expect(200);
+    expect(status.body.warnings).toEqual(expect.arrayContaining(['backup.lastFailed', 'backup.targetNotWritable']));
+    expect((await post('/backup/backups', {}).expect(400)).body.code).toBe('backup.targetNotWritable');
+    await put('/backup/settings', settings()).expect(200);
+    await backupNow();
+    expect((await get('/core/tasks').expect(200)).body.some((t: { module: string }) => t.module === 'backup')).toBe(false);
+  });
+
+  // The scheduler of the Rust server: started with FORGA_BACKUP_SCHEDULER=on and a short tick; the schedule is "a minute ago".
+
+  it.runIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('runs the scheduled backup once when due and applies the retention (Rust scheduler)', async () => {
+    await put('/backup/settings', settings({ schedule: { mode: 'daily', time: dueNow() }, keepCount: 1, keepDays: 0, verifyAfterBackup: false })).expect(200);
+    schedulerOn(true);
+    const scheduled = async () => ((await get('/backup/backups').expect(200)).body as Entry[]).filter((e) => e.trigger === 'scheduled');
+    const run = await waitFor(async () => (await scheduled()).find((e) => e.status === 'ok'));
+    expect(run).toMatchObject({ trigger: 'scheduled', status: 'ok' });
+    // Due once a day: later ticks do not start another one.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(await scheduled()).toHaveLength(1);
+    schedulerOn(false);
+    // keepCount 1, keepDays 0: the first backup is gone.
+    expect(existsSync(join(root, 'forga', first.fileName!))).toBe(false);
+    const list = (await get('/backup/backups').expect(200)).body as Entry[];
+    expect(list.map((e) => e.trigger)).toEqual(['scheduled']);
+    const audit = await get('/core/audit?action=backup.pruned').expect(200);
+    expect(audit.body[0].details.files).toEqual([first.fileName]);
+    await put('/backup/settings', settings()).expect(200);
+  });
+
+  it.runIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('reports a failed backup by task and e-mail (Rust scheduler)', async () => {
+    await put('/core/settings/smtp', { host: 'smtp.example.org', sender: 'forga@example.org' }).expect(200);
+    const role = await post('/core/roles', { name: 'Sicherung melden', permissions: ['backup.notify'] }).expect(201);
+    await post('/core/users', { username: 'it-betreuer', displayName: 'IT-Betreuer', email: 'it@example.org', password: 'it-passwort-123', roles: [{ roleId: role.body.id, departmentId: null }] }).expect(201);
+    // A file where the target folder should be: the target is not writable. A new day for the scheduler: forget the run of the test before.
+    writeFileSync(join(root, 'blocked'), 'x');
+    await test.app.get(EntityManager).fork().getConnection().execute(`delete from "backup"."run" where "trigger" = 'scheduled'`);
+    await put('/backup/settings', settings({ targetPath: 'blocked', schedule: { mode: 'daily', time: dueNow() } })).expect(200);
+    // The mailbox of the Rust server is in memory and starts empty with the restart for the scheduler.
+    schedulerOn(true);
+    const failed = await waitFor(async () => ((await get('/backup/backups').expect(200)).body as Entry[]).find((e) => e.trigger === 'scheduled' && e.status === 'failed'));
+    expect(failed).toMatchObject({ trigger: 'scheduled', status: 'failed' });
+    const mails = await waitFor(async () => {
+      const found = test.app.get(MailService).sent.filter((m) => m.to === 'it@example.org');
+      return found.length ? found : null;
+    });
+    schedulerOn(false);
+    expect(mails).toHaveLength(1);
     expect(mails[0].subject).toContain('Datensicherung fehlgeschlagen');
     const tasks = await get('/core/tasks').expect(200);
     expect(tasks.body.map((t: { module: string; kind: string }) => `${t.module}:${t.kind}`)).toContain('backup:failed');

@@ -1318,4 +1318,46 @@ mod tests {
         assert_eq!(license["classes"][0]["expiresOn"], Value::Null);
         assert_eq!(license["expiryToVerify"], json!(true));
     }
+
+    #[test]
+    fn adds_months_and_keeps_the_day() {
+        assert_eq!(add_months("2026-03-15", 12).as_deref(), Some("2027-03-15"));
+        assert_eq!(add_months("2026-11-30", 3).as_deref(), Some("2027-02-28"));
+    }
+
+    #[test]
+    fn add_months_clamps_to_the_end_of_the_month() {
+        assert_eq!(add_months("2026-01-31", 1).as_deref(), Some("2026-02-28"));
+        assert_eq!(add_months("2027-12-31", 2).as_deref(), Some("2028-02-29"));
+    }
+
+    #[test]
+    fn age_on_counts_full_years() {
+        assert_eq!(age_on("2008-10-23", "2026-10-22"), 17);
+        assert_eq!(age_on("2008-10-23", "2026-10-23"), 18);
+        assert_eq!(age_on("1961-02-28", "2026-02-27"), 64);
+    }
+
+    #[test]
+    fn old_driver_license_values_are_read_in_the_new_form() {
+        assert_eq!(
+            read_driver_license(&json!({ "classes": ["B", "ce"], "expiresOn": "2030-01-01", "lastCheckedOn": "2024-05-01" })),
+            json!({
+                "classes": [{ "class": "B", "expiresOn": null }, { "class": "CE", "expiresOn": "2030-01-01" }],
+                "documentExpiresOn": null,
+                "lastCheckedOn": "2024-05-01",
+                "lastCheckMethod": "legacy",
+                "legacyCheckedOn": "2024-05-01",
+                "expiryToVerify": true,
+            })
+        );
+        let only_b = read_driver_license(&json!({ "classes": ["B"], "expiresOn": "2030-01-01", "lastCheckedOn": null }));
+        assert_eq!(only_b["classes"], json!([{ "class": "B", "expiresOn": null }]));
+        assert_eq!(only_b["documentExpiresOn"], json!("2030-01-01"));
+        assert_eq!(only_b["expiryToVerify"], json!(false));
+        let empty = read_driver_license(&Value::Null);
+        assert_eq!(empty["classes"], json!([]));
+        assert_eq!(empty["lastCheckedOn"], Value::Null);
+    }
 }
+

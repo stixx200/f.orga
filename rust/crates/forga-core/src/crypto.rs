@@ -124,4 +124,32 @@ mod tests {
         assert_eq!(stored[0], 1);
         assert_eq!(decrypt_bytes(&stored, &key).as_deref(), Some(b"%PDF-access".as_ref()));
     }
+
+    #[test]
+    fn files_are_encrypted_and_wrong_key_or_damaged_data_fails() {
+        let key = [11u8; 32];
+        let stored = encrypt_bytes(b"%PDF-1.7 Inhalt", &key).unwrap();
+        assert!(!String::from_utf8_lossy(&stored).contains("PDF"));
+        assert_eq!(decrypt_bytes(&stored, &key).as_deref(), Some(b"%PDF-1.7 Inhalt".as_ref()));
+        assert_eq!(decrypt_bytes(&stored, &[12u8; 32]), None);
+        assert_eq!(decrypt_bytes(b"kaputt", &key), None);
+    }
+
+    #[test]
+    fn stored_secrets_of_another_key_or_damaged_cannot_be_read() {
+        let stored = encrypt_secret("fit_secret", &[1u8; 32]).unwrap();
+        assert!(!stored.contains("fit_secret"));
+        assert_eq!(decrypt_secret(&stored, &[1u8; 32]).as_deref(), Some("fit_secret"));
+        assert_eq!(decrypt_secret(&stored, &[2u8; 32]), None);
+        assert_eq!(decrypt_secret("damaged", &[1u8; 32]), None);
+    }
+
+    #[test]
+    fn server_key_needs_32_bytes_in_base64() {
+        use base64::engine::general_purpose::STANDARD;
+        assert_eq!(server_key(None), None);
+        assert_eq!(server_key(Some("")), None);
+        assert_eq!(server_key(Some(&STANDARD.encode([7u8; 16]))), None);
+        assert_eq!(server_key(Some(&STANDARD.encode([7u8; 32]))), Some([7u8; 32]));
+    }
 }

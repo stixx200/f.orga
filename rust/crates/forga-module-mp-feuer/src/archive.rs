@@ -118,13 +118,23 @@ impl TransferArchive {
         files: &[(String, Vec<u8>)],
         read: impl FnOnce(&[TransferArchive]) -> T,
     ) -> Result<T, TransferError> {
+        Self::open_all_with(files, read, PER_ARCHIVE, TOTAL_LIMIT)
+    }
+
+    /// `open_all` with explicit limits for the unpacked size of one archive and of all archives together.
+    pub fn open_all_with<T>(
+        files: &[(String, Vec<u8>)],
+        read: impl FnOnce(&[TransferArchive]) -> T,
+        per_archive: u64,
+        total_limit: u64,
+    ) -> Result<T, TransferError> {
         let dir = tempfile::tempdir().map_err(|_| TransferError::new("mp-feuer.archiveUnreadable", ""))?;
         let mut archives = Vec::new();
         let mut total = 0u64;
         let result = (|| {
             for (index, (name, data)) in files.iter().enumerate() {
                 let path = dir.path().join(format!("{index}.db"));
-                let max = PER_ARCHIVE.min(TOTAL_LIMIT.saturating_sub(total));
+                let max = per_archive.min(total_limit.saturating_sub(total));
                 let (info, size) = unpack(data, &path, max, name)?;
                 if !info.to_lowercase().contains("type=transfer") {
                     return Err(TransferError::new("mp-feuer.archiveUnreadable", name.clone()));
@@ -276,6 +286,28 @@ pub fn transfer_flag(value: Option<&str>) -> String {
 }
 
 #[cfg(test)]
+impl TransferArchive {
+    /// An in-memory archive with the given tables (all columns text), for reader tests.
+    pub(crate) fn from_tables(key: &str, label: &str, tables: &[(&str, Vec<HashMap<String, String>>)]) -> Self {
+        let db = Connection::open_in_memory().unwrap();
+        for (table, rows) in tables {
+            let mut columns: Vec<&String> = rows.iter().flat_map(|r| r.keys()).collect();
+            columns.sort();
+            columns.dedup();
+            let list = columns.iter().map(|c| format!("\"{c}\" TEXT")).collect::<Vec<_>>().join(", ");
+            db.execute_batch(&format!("create table {table} ({})", if list.is_empty() { "\"_\" TEXT".to_string() } else { list })).unwrap();
+            for row in rows {
+                let names = columns.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
+                let marks = vec!["?"; columns.len()].join(", ");
+                let values: Vec<Option<&String>> = columns.iter().map(|c| row.get(*c)).collect();
+                db.execute(&format!("insert into {table} ({names}) values ({marks})"), rusqlite::params_from_iter(values)).unwrap();
+            }
+        }
+        Self { key: key.into(), file_name: format!("{key}.zip"), label: label.into(), db }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -286,4 +318,103 @@ mod tests {
         assert_eq!(stamp, "20261025074935");
         assert_eq!(label, "Abt. Musterstadt");
     }
+
+    const INFO: &str = "[content]\r\ntype=transfer\r\nencrypted=0\r\n";
+    const PER_ARCHIVE_TEST: u64 = 1024 * 1024;
+    const TOTAL_TEST: u64 = 1536 * 1024;
+
+    fn database() -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transfer.db");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("create table PER_STAMM (PER_ID TEXT); insert into PER_STAMM values ('P1')").unwrap();
+        db.close().unwrap();
+        fs::read(path).unwrap()
+    }
+
+    fn zip(entries: &[(&str, &[u8])], compress: bool) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let method = if compress { zip::CompressionMethod::Deflated } else { zip::CompressionMethod::Stored };
+        for (name, data) in entries {
+            writer.start_file(*name, zip::write::SimpleFileOptions::default().compression_method(method)).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn open(files: &[(&str, Vec<u8>)]) -> Result<Vec<(String, usize)>, TransferError> {
+        let files: Vec<(String, Vec<u8>)> = files.iter().map(|(n, d)| (n.to_string(), d.clone())).collect();
+        TransferArchive::open_all_with(
+            &files,
+            |archives| archives.iter().map(|a| (a.label.clone(), a.query("select * from PER_STAMM").len())).collect(),
+            PER_ARCHIVE_TEST,
+            TOTAL_TEST,
+        )
+    }
+
+    fn failure(result: Result<Vec<(String, usize)>, TransferError>) -> &'static str {
+        result.err().expect("expected an error").code
+    }
+
+    #[test]
+    fn reads_the_database_of_a_transfer_archive() {
+        let archive = zip(&[("MPTRA.IFO", INFO.as_bytes()), ("transfer.db", &database())], true);
+        let read = open(&[("MPTRA_01_2026-10-25-074935_Abt._Musterstadt.zip", archive)]).unwrap();
+        assert_eq!(read, vec![("Abt. Musterstadt".to_string(), 1)]);
+    }
+
+    #[test]
+    fn stops_unpacking_a_database_larger_than_the_limit() {
+        // 2 MB of zeros compress to a few kB.
+        let zeros = vec![0u8; 2 * 1024 * 1024];
+        let bomb = zip(&[("MPTRA.IFO", INFO.as_bytes()), ("transfer.db", &zeros)], true);
+        assert!(bomb.len() < 20_000);
+        assert_eq!(failure(open(&[("bomb.zip", bomb)])), "mp-feuer.archiveTooLarge");
+    }
+
+    #[test]
+    fn limits_the_unpacked_size_of_all_archives_together() {
+        let zeros = vec![0u8; 900 * 1024];
+        let part = zip(&[("MPTRA.IFO", INFO.as_bytes()), ("transfer.db", &zeros)], false);
+        assert_eq!(failure(open(&[("a.zip", part.clone()), ("b.zip", part)])), "mp-feuer.archiveTooLarge");
+    }
+
+    #[test]
+    fn rejects_other_files() {
+        assert_eq!(failure(open(&[("x.zip", b"kein zip".to_vec())])), "mp-feuer.archiveUnreadable");
+        let without_info = zip(&[("transfer.db", &database())], true);
+        assert_eq!(failure(open(&[("x.zip", without_info)])), "mp-feuer.archiveUnreadable");
+    }
+
+    #[test]
+    fn rejects_encrypted_archives() {
+        let encrypted = zip(&[("MPTRA.IFO", b"[content]\r\ntype=transfer\r\nencrypted=1\r\n"), ("transfer.db", &database())], true);
+        assert_eq!(failure(open(&[("x.zip", encrypted)])), "mp-feuer.archiveEncrypted");
+    }
+
+    #[test]
+    fn reads_number_time_and_unit_of_both_name_formats() {
+        assert_eq!(
+            transfer_file_name("MPTRA_01_2026-10-25-074935_Abt._Musterstadt.zip", 0),
+            ("01".into(), "20261025074935".into(), "Abt. Musterstadt".into())
+        );
+        assert_eq!(
+            transfer_file_name("MPTRA_90_20261026_1840_Gesamtfeuerwehr.zip", 0),
+            ("90".into(), "202610261840".into(), "Gesamtfeuerwehr".into())
+        );
+        assert_eq!(transfer_file_name("export.zip", 2), ("3".into(), String::new(), "export".into()));
+    }
+
+    #[test]
+    fn keeps_the_newest_file_of_an_archive_number() {
+        let files = [
+            "MPTRA_02_20261026_1834_Abt. Ahornfeld.zip",
+            "MPTRA_02_20261019_1902_Abt. Ahornfeld.zip",
+            "MPTRA_01_20261019_1900_Abt. Musterstadt.zip",
+        ];
+        let (kept, superseded) = newest_files(&files, |f| f);
+        assert_eq!(kept, vec![0, 2]);
+        assert_eq!(superseded.get(&0), Some(&vec![1]));
+    }
 }
+

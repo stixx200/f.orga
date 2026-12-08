@@ -395,4 +395,144 @@ mod tests {
         assert_eq!(map.get("F7:D"), Some(&1));
         assert_eq!(map.get("F10:D"), Some(&2));
     }
+
+    fn department(id: &str, department_type: &str, special_tasks: &[&str]) -> DepartmentIn {
+        DepartmentIn {
+            id: id.into(),
+            department_type: department_type.into(),
+            special_tasks: special_tasks.iter().map(|t| t.to_string()).collect(),
+            statistics_relevant: true,
+        }
+    }
+
+    fn member(department_ids: &[&str], status: &str) -> MemberIn {
+        MemberIn {
+            department_ids: department_ids.iter().map(|d| d.to_string()).collect(),
+            status: status.into(),
+            gender: "male".into(),
+            employment: "volunteer".into(),
+            musician: false,
+            qualifications: vec![],
+            driver_license_classes: vec![],
+        }
+    }
+
+    fn stats(extra: Value) -> Value {
+        let mut base = serde_json::json!({
+            "ownMunicipality": true, "mainType": "fire", "fireSize": null, "technicalCategory": null, "falseAlarmType": null,
+            "disasterPreAlarm": false, "disasterOperation": false, "rescued": 0, "rescuedSmokeInhalation": 0, "dead": 0,
+            "vehicleFire": false, "trafficAccident": false, "animalsRescued": 0,
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            base[key] = value.clone();
+        }
+        base
+    }
+
+    fn vehicle(category: &str, commissioned_on: Option<&str>, decommissioned_on: Option<&str>) -> VehicleIn {
+        VehicleIn {
+            statistics_category: category.into(),
+            status: "in-service".into(),
+            commissioned_on: commissioned_on.map(String::from),
+            decommissioned_on: decommissioned_on.map(String::from),
+        }
+    }
+
+    fn input() -> StatisticsInput {
+        StatisticsInput {
+            reference_date: "2026-12-31".into(),
+            departments: vec![
+                department("musterstadt", "operational", &["height-rescue"]),
+                department("ahornfeld", "operational", &[]),
+                department("jf", "youth", &[]),
+                department("alt", "veterans", &[]),
+            ],
+            station_count: 6,
+            permanently_staffed_stations: 0,
+            members: vec![],
+            vehicles: vec![],
+            incidents: vec![],
+            own_casualties: vec![],
+            training_casualties: vec![],
+        }
+    }
+
+    fn as_map(values: Vec<ComputedValue>) -> HashMap<String, i64> {
+        values.into_iter().map(|v| (format!("{}:{}", v.question, v.column), v.value)).collect()
+    }
+
+    fn expected(pairs: &[(&str, i64)]) -> HashMap<String, i64> {
+        pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+    }
+
+    #[test]
+    fn counts_organisation_and_members_per_column() {
+        let mut first = member(&["musterstadt"], "active");
+        first.gender = "female".into();
+        first.qualifications = vec!["breathing-apparatus".into(), "group-leader".into()];
+        first.driver_license_classes = vec!["B".into(), "CE".into()];
+        let mut second = member(&["musterstadt", "ahornfeld"], "probation");
+        second.employment = "career-intermediate".into();
+        second.musician = true;
+        let mut youth = member(&["jf"], "youth");
+        youth.gender = "female".into();
+        let values = as_map(compute_annual_statistics(&StatisticsInput {
+            members: vec![first, second, member(&["ahornfeld"], "passive"), youth, member(&["alt"], "veterans")],
+            ..input()
+        }));
+        assert_eq!(
+            values,
+            expected(&[
+                ("F2:D", 2), ("F2:F", 1), ("F2:G", 1), ("F7:D", 1), ("F10:D", 6),
+                ("F13:D", 2), ("F14:D", 1), ("F17:D", 1), ("F19:D", 1), ("F20:D", 1), ("F21:D", 1), ("F22:D", 1), ("F24:D", 1),
+                ("F12:F", 1), ("F19:F", 1), ("F12:G", 1),
+            ])
+        );
+    }
+
+    #[test]
+    fn counts_incidents_of_the_own_municipality_by_type_and_category_and_assistance_elsewhere_separately() {
+        use serde_json::json;
+        let values = as_map(compute_annual_statistics(&StatisticsInput {
+            incidents: vec![
+                stats(json!({ "fireSize": "small-b", "rescued": 2, "rescuedSmokeInhalation": 1 })),
+                stats(json!({ "fireSize": "medium", "vehicleFire": true, "dead": 1 })),
+                stats(json!({ "ownMunicipality": false, "fireSize": "large" })),
+                stats(json!({ "mainType": "technical-assistance", "technicalCategory": "rescue-persons", "rescued": 1, "trafficAccident": true })),
+                stats(json!({ "mainType": "technical-assistance", "technicalCategory": "oil-trace", "ownMunicipality": false })),
+                stats(json!({ "mainType": "false-alarm", "falseAlarmType": "fire-alarm-system" })),
+                stats(json!({ "mainType": "other" })),
+            ],
+            own_casualties: vec![CasualtyIn { department_type: "operational".into(), injured: true, killed: false }],
+            ..input()
+        }));
+        for (key, value) in [
+            ("F26:D", 1), ("F28:D", 2), ("F30:D", 1), ("F31:D", 1), ("F33:D", 1), ("F34:D", 1),
+            ("F37:D", 1), ("F38:D", 1), ("F50:D", 1), ("F51:D", 1), ("F54:D", 1),
+            ("F55:D", 2), ("F57:D", 1), ("F58:D", 1), ("F59:D", 1), ("F60:D", 1),
+        ] {
+            assert_eq!(values.get(key), Some(&value), "{key}");
+        }
+        assert_eq!(values.get("F32:D"), None);
+        assert_eq!(values.get("F40:D"), None);
+    }
+
+    #[test]
+    fn counts_vehicles_in_service_on_the_reference_date() {
+        let values = as_map(compute_annual_statistics(&StatisticsInput {
+            vehicles: vec![vehicle("F70", None, None), vehicle("F70", None, None), vehicle("F65", None, Some("2026-06-30")), vehicle("F107", Some("2027-01-15"), None)],
+            ..input()
+        }));
+        assert_eq!(values.get("F70:D"), Some(&2));
+        assert_eq!(values.get("F65:D"), None);
+        assert_eq!(values.get("F107:D"), None);
+    }
+
+    #[test]
+    fn reports_sums_that_do_not_add_up() {
+        let values: HashMap<&str, i64> = HashMap::from([("F28:D", 3), ("F29:D", 1), ("F30:D", 1), ("F55:D", 1), ("F57:D", 2)]);
+        let checks = check_annual_statistics(&|key| values.get(key).copied().unwrap_or(0));
+        let failed: Vec<&str> = checks.iter().filter(|c| !c.ok).map(|c| c.code.as_str()).collect();
+        assert_eq!(failed, ["statistics.fireSizes", "statistics.rescuedSmoke"]);
+    }
 }

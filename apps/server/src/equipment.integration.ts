@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DigestService, DomainEvents, MailService } from '@forga/core-api';
+import { DomainEvents, MailService } from '@forga/core-api';
 import { EQUIPMENT_EVENTS } from '@forga/equipment-contracts';
 import { INCIDENTS_EVENTS, type ReportReleasedEvent } from '@forga/incidents-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
@@ -474,7 +474,7 @@ describe('equipment', () => {
   });
 
   it('groups the deadlines of items by category and vehicle in the weekly e-mail', async () => {
-    await test.app.get(DigestService).send(today, { resend: true });
+    await post('/core/tasks/digest', {}).expect(200);
     const mail = test.app.get(MailService).sent.filter((m) => m.to === 'gw@example.org').at(-1)!;
     // A heading per category and vehicle, the deadlines indented below it.
     expect(mail.text).toMatch(/\n[^\n]+ · Florian Musterstadt 1\/44:\n {2}- /);

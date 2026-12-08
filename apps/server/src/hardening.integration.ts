@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EntityManager } from '@mikro-orm/core';
 import {
-  Attachments,
   RateLimitEntity,
   RetentionRegistry,
   Session,
@@ -556,12 +555,17 @@ describe('locked accounts without person (L21)', () => {
 
 describe('attachments (L27)', () => {
   it('removes the metadata of photos and limits the number per record', async () => {
-    test.app
-      .get(Attachments)
-      .register('test.photo', {
-        read: async () => true,
-        write: async () => true,
-      });
+    // A real type (photos of a report, default limit of 50 per record): no type registered in the test process.
+    await post('/incidents/keywords/templates/bw', {}).expect(201);
+    const incident = (
+      await post('/incidents/incidents', {
+        dispatchNumber: 'F-1',
+        alarmKeyword: 'B2',
+        alarmedAt: new Date().toISOString(),
+        departmentIds: [ids.department],
+      }).expect(201)
+    ).body as { reports: { id: string }[] };
+    const record = `type=incidents.report&id=${incident.reports[0].id}`;
     const exif = Buffer.concat([
       Buffer.from('Exif\0\0MM\0*\0\0\0\x08\0\0', 'latin1'),
       Buffer.from('GPS 48.77 9.18', 'latin1'),
@@ -575,7 +579,7 @@ describe('attachments (L27)', () => {
       Buffer.from([0xff, 0xda, 0, 4, 1, 2, 0xff, 0xd9]),
     ]);
     const uploaded = await test.http
-      .post('/api/core/attachments?type=test.photo&id=record-1')
+      .post(`/api/core/attachments?${record}`)
       .set('Cookie', admin)
       .set(UI)
       .attach('file', photo, {
@@ -597,13 +601,13 @@ describe('attachments (L27)', () => {
     const tiny = Buffer.from([0xff, 0xd8, 0xff, 0xda, 0, 4, 1, 2, 0xff, 0xd9]);
     for (let i = 0; i < 49; i++)
       await test.http
-        .post('/api/core/attachments?type=test.photo&id=record-1')
+        .post(`/api/core/attachments?${record}`)
         .set('Cookie', admin)
         .set(UI)
         .attach('file', tiny, { filename: 'f.jpg', contentType: 'image/jpeg' })
         .expect(201);
     const over = await test.http
-      .post('/api/core/attachments?type=test.photo&id=record-1')
+      .post(`/api/core/attachments?${record}`)
       .set('Cookie', admin)
       .set(UI)
       .attach('file', tiny, { filename: 'f.jpg', contentType: 'image/jpeg' })

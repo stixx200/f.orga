@@ -1222,20 +1222,7 @@ fn render_xlsx(data: &ListData, language: &str) -> Result<Vec<u8>, rust_xlsxwrit
         .iter()
         .map(|k| if k == "__signature" { 14.0 * 2.5 } else { 14.0 })
         .collect();
-    // Nest `sheetName`: strip Excel-illegal chars, collapse spaces, trim leading/trailing `'`.
-    let sheet_name: String = data
-        .title
-        .chars()
-        .map(|c| match c {
-            '*' | '?' | ':' | '\\' | '/' | '[' | ']' => ' ',
-            other => other,
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let sheet_name = sheet_name.trim_matches('\'').chars().take(31).collect::<String>();
-    let sheet_name = sheet_name.trim().to_string();
+    let sheet_name = sheet_name(&data.title);
     let subtitle = data.subtitle.clone().unwrap_or_else(|| {
         if language == "en" {
             "Created on".into()
@@ -1269,11 +1256,7 @@ fn render_xlsx(data: &ListData, language: &str) -> Result<Vec<u8>, rust_xlsxwrit
         })
         .unwrap_or_default();
     crate::documents::render_styled_workbook(&[crate::documents::StyledSheet {
-        name: if sheet_name.is_empty() {
-            "Liste".into()
-        } else {
-            sheet_name
-        },
+        name: sheet_name,
         title: data.title.clone(),
         subtitle,
         headers: labels,
@@ -1283,6 +1266,28 @@ fn render_xlsx(data: &ListData, language: &str) -> Result<Vec<u8>, rust_xlsxwrit
         footer,
         numeric,
     }])
+}
+
+/// Nest `sheetName`: name of the worksheet from the title. Excel allows at most 31 characters and none of
+/// `* ? : \ / [ ]`, and no apostrophe at the start or end; empty becomes `Liste`.
+fn sheet_name(title: &str) -> String {
+    let name: String = title
+        .chars()
+        .map(|c| match c {
+            '*' | '?' | ':' | '\\' | '/' | '[' | ']' => ' ',
+            other => other,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let name: String = name.trim_matches('\'').chars().take(31).collect();
+    let name = name.trim();
+    if name.is_empty() {
+        "Liste".into()
+    } else {
+        name.to_string()
+    }
 }
 
 fn render_pdf(data: &ListData, language: &str) -> Vec<u8> {
@@ -1389,6 +1394,22 @@ mod tests {
     fn format_locale_number_groups_thousands() {
         assert_eq!(format_locale_number(&Number::from(1_000_000), "de"), "1.000.000");
         assert_eq!(format_locale_number(&Number::from(1_000_000), "en"), "1,000,000");
+    }
+
+    #[test]
+    fn csv_text_keeps_formula_like_text_as_text_but_leaves_numbers_alone() {
+        assert_eq!(csv_text(&json!("=HYPERLINK(\"x\")"), "=HYPERLINK(\"x\")"), "'=HYPERLINK(\"x\")");
+        assert_eq!(csv_text(&json!("@SUM(A1)"), "@SUM(A1)"), "'@SUM(A1)");
+        assert_eq!(csv_text(&json!(-12.5), "-12,50"), "-12,50");
+        assert_eq!(csv_text(&json!("Müller"), "Müller"), "Müller");
+    }
+
+    #[test]
+    fn sheet_name_leaves_out_characters_excel_does_not_allow_and_keeps_at_most_31() {
+        assert_eq!(sheet_name("Führerscheinkontrollen: Nachweis für die Gemeinde"), "Führerscheinkontrollen Nachweis");
+        assert_eq!(sheet_name("'Liste [A/B]?'"), "Liste A B");
+        assert_eq!(sheet_name("Telefonliste"), "Telefonliste");
+        assert_eq!(sheet_name(" : "), "Liste");
     }
 
     #[test]

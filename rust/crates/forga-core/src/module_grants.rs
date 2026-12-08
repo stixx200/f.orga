@@ -195,6 +195,17 @@ mod tests {
     }
 
     #[test]
+    fn leaves_recording_evidence_and_its_deadlines_out_of_the_respiratory_commander_template() {
+        let respiratory = module_grants().get("respiratory-protection").expect("respiratory-protection");
+        let commander: Vec<&str> = respiratory
+            .iter()
+            .filter(|t| t.key == "commander")
+            .flat_map(|t| t.permissions.iter().map(String::as_str))
+            .collect();
+        assert_eq!(commander, vec!["respiratory-protection.read"]);
+    }
+
+    #[test]
     fn merge_unique_keeps_order_and_skips_duplicates() {
         let merged = merge_unique(
             &[String::from("a"), String::from("b")],

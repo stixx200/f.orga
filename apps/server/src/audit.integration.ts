@@ -66,7 +66,8 @@ describe('readable audit log', () => {
     expect(deleted.references[gone]).toEqual({ kind: 'masterdata.person', label: null });
   });
 
-  it('resolves the references of a whole page with one query per kind', async () => {
+  // Counts calls of a resolver in the Nest process (spy); against Rust the references of a page are one SQL query per kind by construction.
+  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('resolves the references of a whole page with one query per kind', async () => {
     const registry = test.app.get(AuditReferenceRegistry) as unknown as { kinds: Map<string, AuditReferenceKind> };
     const kind = registry.kinds.get('masterdata.person')!;
     const original = kind.resolve;

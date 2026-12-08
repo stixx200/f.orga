@@ -1549,6 +1549,17 @@ mod tests {
     }
 
     #[test]
+    fn reads_german_and_iso_date_times_and_converts_them_in_berlin() {
+        let local = |text: &str| parse_local_datetime(text).map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string());
+        assert_eq!(local("21.10.2026 13:05").as_deref(), Some("2026-10-21T13:05:00"));
+        assert_eq!(local("2026-10-21T13:05:00").as_deref(), Some("2026-10-21T13:05:00"));
+        assert_eq!(local("21.10.2026").as_deref(), Some("2026-10-21T00:00:00"));
+        assert_eq!(local("gestern"), None);
+        assert_eq!(time("2026-10-21T13:05:00").unwrap().to_rfc3339(), "2026-10-21T11:05:00+00:00");
+        assert_eq!(time("2026-12-21T13:05:00").unwrap().to_rfc3339(), "2026-12-21T12:05:00+00:00");
+    }
+
+    #[test]
     fn normalizes_names_and_flags() {
         assert_eq!(normalize_name("Abt. Muster-Stadt"), "musterstadt");
         assert_eq!(normalize_name("Abteilung Süd"), "süd");
@@ -1601,5 +1612,45 @@ mod tests {
         assert_eq!(mem.vehicles[at].alarmed_at, None);
         assert_eq!(mem.vehicles[at].returned_at, time("2026-07-01 12:00"));
         assert_eq!(mem.vehicles[at].kilometres, Some(14));
+    }
+
+    #[test]
+    fn reads_statistics_codes_and_names_of_the_state_template() {
+        let (stats, message) = statistics_of(&values(&[("mainType", "fire"), ("fireSize", "Kleinbrand A")]));
+        assert!(message.is_none());
+        let stats = stats.unwrap();
+        assert_eq!((stats["mainType"].as_str(), stats["fireSize"].as_str(), stats["ownMunicipality"].as_bool()), (Some("fire"), Some("small-a"), Some(true)));
+        let (technical, message) = statistics_of(&values(&[
+            ("mainType", "Technische Hilfe"), ("technicalCategory", "rescue-persons"), ("rescued", "2"), ("trafficAccident", "ja"), ("ownMunicipality", "nein"),
+        ]));
+        assert!(message.is_none());
+        let technical = technical.unwrap();
+        assert_eq!(technical["mainType"], "technical-assistance");
+        assert_eq!(technical["technicalCategory"], "rescue-persons");
+        assert_eq!(technical["rescued"], 2);
+        assert_eq!(technical["trafficAccident"], true);
+        assert_eq!(technical["ownMunicipality"], false);
+        let alarm = statistics_of(&values(&[("mainType", "false-alarm"), ("falseAlarmType", "Brandmeldeanlage")])).0.unwrap();
+        assert_eq!(alarm["falseAlarmType"], "fire-alarm-system");
+    }
+
+    #[test]
+    fn has_no_statistics_without_main_type_and_reports_unknown_or_incomplete_ones() {
+        assert_eq!(statistics_of(&values(&[])), (None, None));
+        let (_, message) = statistics_of(&values(&[("mainType", "Brand")]));
+        assert_eq!(message.unwrap(), json!({ "code": "incidents.import.invalidStatistics", "params": { "field": "fireSize", "value": "" } }));
+        let (_, message) = statistics_of(&values(&[("mainType", "Weltraum")]));
+        assert_eq!(message.unwrap(), json!({ "code": "incidents.import.invalidStatistics", "params": { "field": "mainType", "value": "Weltraum" } }));
+        let (_, message) = statistics_of(&values(&[("mainType", "other"), ("dead", "viele")]));
+        assert_eq!(message.unwrap()["params"]["field"], "dead");
+    }
+
+    #[test]
+    fn reads_release_status_from_codes_names_and_texts() {
+        assert_eq!(status_of("released-billing"), "released-billing");
+        assert_eq!(status_of("Freigabe Entschädigung"), "released-compensation");
+        assert_eq!(status_of("zur Abrechnung freigegeben"), "released-billing");
+        assert_eq!(status_of("noch nicht abrechnen"), "draft");
+        assert_eq!(status_of(""), "draft");
     }
 }

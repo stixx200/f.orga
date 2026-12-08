@@ -1598,7 +1598,6 @@ Seiten mit gespeicherten Filtern (Seitenschlüssel): Geräte (`equipment.items`)
 
 **PDF-Rahmen** (`lists/renderers.ts`): Listen und Briefe haben denselben Seitenkopf nach Stil.md (Wappen links, daneben der Name der Feuerwehr in der Dienstfarbe und der Titel, darunter eine Linie in `#8C1D18`; Briefe mit hinterlegtem Briefkopf zeigen stattdessen diesen) und dieselbe Fußzeile (Linie, Anschrift und Kontakt der Feuerwehr, Seite x/y, Erstellungszeit). Tabellen: Kopf weiß auf `#8C1D18` in Großbuchstaben mit Innenabstand (`pdfHeaderCell`), nur waagrechte Linien, Zebrastreifen (`PDF_TABLE_LAYOUT`). Die Spaltenbreiten der Listen ergeben sich aus dem Inhalt (`columnWidths`): jede Spalte bekommt mindestens ihr längstes Wort und die Überschrift, so dass nichts mitten im Wort umbricht; der Rest verteilt sich auf Spalten mit langen Texten. `POST /api/core/settings/smtp/test` schickt eine Test-E-Mail an den angemeldeten Benutzer.
 
-**OpenAPI.** Unter `/api/docs` steht die Beschreibung aller Endpunkte (`@nestjs/swagger`), als JSON unter `/api/docs/openapi.json`, nur für angemeldete Benutzer und API-Tokens. Die Schemas der Request-Bodies stehen in den Zod-Verträgen der `*-contracts`-Pakete und sind dort noch nicht abgebildet.
 
 ### Seiten der Shell
 

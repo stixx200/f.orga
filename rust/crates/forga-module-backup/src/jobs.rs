@@ -220,12 +220,19 @@ fn berlin_parts(now: DateTime<Utc>) -> (String, String, u32) {
     )
 }
 
-/// Instant of a local date and time in Europe/Berlin.
+/// Instant of a local date and time in Europe/Berlin (Nest `berlinTime`). Two rounds settle the offset also around the
+/// change of summer time, so a time that does not exist (02:30 on the day the clocks go forward) or exists twice
+/// still gives one instant and the backup is not skipped that day.
 fn berlin_at(date: &str, time: &str) -> Option<DateTime<Utc>> {
     let day = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
     let clock = NaiveTime::parse_from_str(time, "%H:%M").ok()?;
-    let naive = day.and_time(clock);
-    Berlin.from_local_datetime(&naive).single().map(|t| t.with_timezone(&Utc))
+    let wanted = day.and_time(clock);
+    let mut guess = Utc.from_utc_datetime(&wanted);
+    for _ in 0..2 {
+        let local = guess.with_timezone(&Berlin).naive_local();
+        guess += wanted - local;
+    }
+    Some(guess)
 }
 
 /// Once per Berlin calendar day: real-data wipe on test stage; restore-DB cleanup when the scheduler is on.
@@ -347,6 +354,50 @@ mod tests {
         assert!(!is_due(sunday, "weekdays", "02:30", None));
         let monday = Utc.with_ymd_and_hms(2026, 11, 23, 1, 35, 0).unwrap();
         assert!(is_due(monday, "weekdays", "02:30", None));
+    }
+
+    fn utc(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn converts_berlin_local_time_also_in_summer_time() {
+        assert_eq!(berlin_at("2026-01-15", "02:30").unwrap(), utc("2026-01-15T01:30:00Z"));
+        assert_eq!(berlin_at("2026-07-15", "02:30").unwrap(), utc("2026-07-15T00:30:00Z"));
+    }
+
+    #[test]
+    fn a_time_inside_the_change_of_summer_time_still_gives_an_instant() {
+        // 2026-03-29: 02:30 does not exist (clocks go from 02:00 to 03:00); 2026-10-25: 02:30 exists twice.
+        assert_eq!(berlin_at("2026-03-29", "02:30").unwrap(), utc("2026-03-29T01:30:00Z"));
+        assert!(berlin_at("2026-10-25", "02:30").is_some());
+        let sunday = utc("2026-03-29T01:45:00Z");
+        assert!(is_due(sunday, "daily", "02:30", None));
+        assert_eq!(next_scheduled(utc("2026-03-28T20:00:00Z"), "daily", "02:30", None), Some(utc("2026-03-29T01:30:00Z")));
+    }
+
+    #[test]
+    fn is_due_once_per_day_after_the_time() {
+        let at = utc("2026-01-15T01:30:00Z");
+        assert!(!is_due(utc("2026-01-15T01:29:00Z"), "daily", "02:30", None));
+        assert!(is_due(utc("2026-01-15T01:31:00Z"), "daily", "02:30", None));
+        assert!(!is_due(utc("2026-01-15T01:45:00Z"), "daily", "02:30", Some(at)));
+        assert!(is_due(utc("2026-01-15T01:45:00Z"), "daily", "02:30", Some(utc("2026-01-14T01:30:00Z"))));
+        // Missed by more than 12 hours: wait for the next day.
+        assert!(!is_due(utc("2026-01-15T14:00:00Z"), "daily", "02:30", None));
+        assert!(!is_due(utc("2026-01-15T01:31:00Z"), "off", "02:30", None));
+    }
+
+    #[test]
+    fn the_weekday_schedule_skips_weekends() {
+        // 2026-01-17 is a Saturday.
+        assert!(!is_due(utc("2026-01-17T01:31:00Z"), "weekdays", "02:30", None));
+        assert_eq!(next_scheduled(utc("2026-01-17T01:31:00Z"), "weekdays", "02:30", None), Some(utc("2026-01-19T01:30:00Z")));
+        assert_eq!(
+            next_scheduled(utc("2026-01-15T01:45:00Z"), "daily", "02:30", Some(utc("2026-01-15T01:30:00Z"))),
+            Some(utc("2026-01-16T01:30:00Z"))
+        );
+        assert_eq!(next_scheduled(utc("2026-01-15T01:45:00Z"), "off", "02:30", None), None);
     }
 
     #[test]

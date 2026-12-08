@@ -401,7 +401,7 @@ async fn license_deadlines(db: Db, as_of: String) -> anyhow::Result<Vec<Deadline
         let id: Uuid = r.get("id");
         let id_str = id.to_string();
         let status: String = r.get("status");
-        let license: Value = r.get("driver_license");
+        let license: Value = crate::persons_write::read_driver_license(&r.get::<Value, _>("driver_license"));
         let first: String = r.get("first_name");
         let last: String = r.get("last_name");
         let label = format!("{last}, {first}");
