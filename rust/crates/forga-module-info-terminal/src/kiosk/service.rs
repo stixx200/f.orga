@@ -2168,42 +2168,12 @@ pub async fn driver_license(auth: &AuthState, terminal: &Terminal, body: Value) 
         })
     });
 
-    let settings_val: Value = sqlx::query_scalar("select value from core.setting where section = 'masterdata.driverLicense'")
-        .fetch_optional(pool)
-        .await?
-        .unwrap_or_else(|| json!({}));
-    let self_checks = self_check_enabled(pool).await;
-    let in_person_every = settings_val.get("inPersonEveryMonths").and_then(Value::as_i64).unwrap_or(12) as i32;
+    // Nest `licenseStatus().selfCheck` / `inPersonDueOn`, computed by the master data module.
+    let (state, in_person_due_on) = forga_core::license_lookup::self_check(pool, &person_id.to_string())
+        .await
+        .unwrap_or_else(|| ("off".to_string(), None));
+    let self_checks = state != "off";
     let today = berlin_today();
-    let last_in_person: Option<String> = sqlx::query_scalar(
-        r#"select checked_on::text from masterdata.driver_license_check
-           where person_id = $1 and cancelled_at is null and method = 'in-person'
-           order by checked_on desc limit 1"#,
-    )
-    .bind(person_id)
-    .fetch_optional(pool)
-    .await?;
-    let in_person_due_on = if self_checks {
-        last_in_person.as_deref().and_then(|d| add_months_str(d, in_person_every))
-    } else {
-        None
-    };
-    let original_due = last_in_person.is_none()
-        || in_person_due_on.as_deref().is_some_and(|d| d <= today.as_str())
-        || sqlx::query_scalar::<_, bool>(
-            "select exists(select 1 from masterdata.driver_license_request where person_id = $1 and completed_by_check_id is null and withdrawn_at is null)",
-        )
-        .bind(person_id)
-        .fetch_optional(pool)
-        .await?
-        .unwrap_or(false);
-    let state = if !self_checks {
-        "off"
-    } else if original_due {
-        "in-person"
-    } else {
-        "allowed"
-    };
 
     let view = json!({
         "firstName": token.get::<String, _>("first_name"),
@@ -2338,28 +2308,3 @@ async fn refresh_person_last_check(
     }
     Ok(license)
 }
-
-fn add_months_str(date: &str, months: i32) -> Option<String> {
-    let d = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-    let mut y = d.year();
-    let mut m = d.month() as i32 + months;
-    while m > 12 {
-        m -= 12;
-        y += 1;
-    }
-    while m < 1 {
-        m += 12;
-        y -= 1;
-    }
-    let day = d.day().min(days_in_month(y, m as u32));
-    chrono::NaiveDate::from_ymd_opt(y, m as u32, day).map(|d| d.format("%Y-%m-%d").to_string())
-}
-
-fn days_in_month(year: i32, month: u32) -> u32 {
-    let (ny, nm) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
-    chrono::NaiveDate::from_ymd_opt(ny, nm, 1)
-        .map(|n| (n - chrono::Duration::days(1)).day())
-        .unwrap_or(28)
-}
-
-use chrono::Datelike;

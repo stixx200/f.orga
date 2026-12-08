@@ -1547,3 +1547,38 @@ async fn discard_check_in(
     tx.commit().await?;
     reply(StatusCode::OK, dto)
 }
+
+#[cfg(test)]
+mod berlin_time_tests {
+    use super::*;
+
+    fn iso(at: DateTime<Utc>) -> String {
+        at.to_rfc3339_opts(SecondsFormat::Millis, true)
+    }
+
+    fn day(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn local_times_are_interpreted_in_europe_berlin_including_summer_time() {
+        let local = |text: &str| NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S").unwrap();
+        assert_eq!(iso(berlin_time(local("2026-10-21T13:05:00"))), "2026-10-21T11:05:00.000Z");
+        assert_eq!(iso(berlin_time(local("2026-12-21T13:05:00"))), "2026-12-21T12:05:00.000Z");
+    }
+
+    #[test]
+    fn days_start_and_end_in_german_time_also_across_daylight_saving_changes() {
+        assert_eq!(iso(day_start(day("2026-07-01"))), "2026-06-30T22:00:00.000Z");
+        assert_eq!(iso(day_start(day("2026-01-01"))), "2025-12-31T23:00:00.000Z");
+        assert_eq!(iso(day_after(day("2026-10-24"))), "2026-10-24T22:00:00.000Z");
+        assert_eq!(iso(day_after(day("2026-10-25"))), "2026-10-25T23:00:00.000Z");
+    }
+
+    #[test]
+    fn a_weekly_session_keeps_its_local_time_across_the_change_to_winter_time() {
+        // Friday 23 Oct 2026 19:00 CEST -> Friday 30 Oct 2026 19:00 CET.
+        let start = DateTime::parse_from_rfc3339("2026-10-23T17:00:00Z").unwrap().with_timezone(&Utc);
+        assert_eq!(iso(add_berlin_days(start, 7)), "2026-10-30T18:00:00.000Z");
+    }
+}

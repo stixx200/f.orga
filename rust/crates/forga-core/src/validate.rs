@@ -124,3 +124,22 @@ pub fn check_key(path: &str, value: &str) -> ApiResult<()> {
         Err(invalid(path, "Invalid string: must match pattern /^[a-z0-9][a-z0-9-]*$/"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn iso(at: chrono::DateTime<Utc>) -> String {
+        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    }
+
+    #[test]
+    fn berlin_days_start_and_end_in_german_time_also_across_daylight_saving_changes() {
+        assert_eq!(iso(berlin_day_start("2026-07-01").unwrap()), "2026-06-30T22:00:00.000Z");
+        assert_eq!(iso(berlin_day_start("2026-01-01").unwrap()), "2025-12-31T23:00:00.000Z");
+        assert_eq!(iso(berlin_day_end("2026-12-31").unwrap()), "2026-12-31T22:59:59.999Z");
+        // The day before and the day of the change to winter time (2026-10-25): the end of the 24th is 22:00 UTC.
+        assert_eq!(iso(berlin_day_end("2026-10-24").unwrap()), "2026-10-24T21:59:59.999Z");
+        assert_eq!(iso(berlin_day_end("2026-10-25").unwrap()), "2026-10-25T22:59:59.999Z");
+    }
+}

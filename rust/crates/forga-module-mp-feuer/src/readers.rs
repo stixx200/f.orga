@@ -1059,7 +1059,7 @@ mod tests {
     #[test]
     fn follows_the_javascript_details_of_the_key_and_counts() {
         // `/^#\w*\s*/`: only a prefix at the very start counts; `\w` is ASCII.
-        assert!(columns(" #L Mittelbrände", "", "", "", "").is_empty());
+        assert!(columns(" #L Sonstige Einsätze", "", "", "", "").is_empty());
         // A number without a category still falls through to the "Überland" test.
         assert_eq!(of(&columns("#L TH9 Überlandhilfe", "", "", "", ""), "ownMunicipality"), "nein");
         assert!(columns("#L TH9", "", "", "", "").is_empty());

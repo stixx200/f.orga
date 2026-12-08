@@ -642,6 +642,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn can_anything_in_counts_held_permissions_of_the_module() {
+        let mut user = crate::access::tests_support_user();
+        assert!(!can_anything_in(&user, "masterdata"));
+        user.permissions.insert("masterdata.persons.read".into(), json!("brigade"));
+        assert!(can_anything_in(&user, "masterdata"));
+        assert!(!can_anything_in(&user, "incidents"));
+        user.locked_permissions.insert("incidents.injuries.read".into(), json!(["a"]));
+        assert!(can_anything_in(&user, "incidents"));
+        // `masterdata` must not match a module that merely starts with the same letters.
+        assert!(!can_anything_in(&user, "master"));
+    }
+
+    #[test]
     fn search_words_splits_names_in_any_order() {
         assert_eq!(search_words("Funke, Felix"), vec!["Funke", "Felix"]);
         assert_eq!(search_words("  Felix   Funke "), vec!["Felix", "Funke"]);

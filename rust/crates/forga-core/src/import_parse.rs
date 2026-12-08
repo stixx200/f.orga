@@ -405,6 +405,24 @@ mod tests {
     }
 
     #[test]
+    fn the_unpacked_size_of_a_real_excel_file_is_read_and_the_file_is_parsed() {
+        let sheet = crate::documents::StyledSheet {
+            name: "A".into(),
+            title: "t".into(),
+            subtitle: "s".into(),
+            headers: vec!["x".into()],
+            rows: vec![vec!["y".into()]],
+            widths: vec![10.0],
+            numeric: vec![],
+            purpose: None,
+            footer: None,
+        };
+        let bytes = crate::documents::render_styled_workbook(&[sheet]).unwrap();
+        assert!(zip_unpacked_size(&bytes).unwrap() > bytes.len() as u64);
+        assert!(parse_xlsx(&bytes).is_ok());
+    }
+
+    #[test]
     fn refuses_a_zip_bomb_before_unpacking() {
         let bomb = stored_zip("xl/sheet.xml", (MAX_UNPACKED_XLSX + 1) as u32);
         assert_eq!(parse_xlsx(&bomb).err(), Some("imports.fileTooLarge"));

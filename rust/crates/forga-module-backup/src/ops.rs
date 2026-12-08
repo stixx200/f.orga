@@ -50,11 +50,15 @@ const SECRET_FIELDS: &[(&str, &[&str])] = &[
 pub fn backup_file_name(instance: &str, at: DateTime<Utc>) -> String {
     let local = at.with_timezone(&Berlin);
     let slug = {
-        let s: String = instance
-            .to_lowercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
+        // Every run of other characters becomes one `-` (Nest: `/[^a-z0-9]+/g`).
+        let mut s = String::new();
+        for c in instance.to_lowercase().chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                s.push(c);
+            } else if !s.ends_with('-') {
+                s.push('-');
+            }
+        }
         let trimmed = s.trim_matches('-');
         if trimmed.is_empty() {
             "forga".into()
@@ -427,6 +431,23 @@ async fn create_inner(
     outcome
 }
 
+/// Backups to delete (indexes into `candidates`: start and `keep_until`): all except the newest `keep_count`, those of
+/// the last `keep_days` days and those whose `keep_until` has not passed yet (Nest `selectForPruning`).
+fn select_for_pruning(candidates: &[(DateTime<Utc>, Option<DateTime<Utc>>)], now: DateTime<Utc>, keep_count: i64, keep_days: i64) -> Vec<usize> {
+    let limit = now - chrono::TimeDelta::days(keep_days);
+    let mut newest_first: Vec<usize> = (0..candidates.len()).collect();
+    newest_first.sort_by(|a, b| candidates[*b].0.cmp(&candidates[*a].0));
+    newest_first
+        .into_iter()
+        .enumerate()
+        .filter(|(rank, index)| {
+            let (started, keep_until) = candidates[*index];
+            (*rank as i64) >= keep_count && started < limit && !keep_until.is_some_and(|k| k > now)
+        })
+        .map(|(_, index)| index)
+        .collect()
+}
+
 async fn prune(pool: &PgPool, loaded: &Loaded, target: &Path) -> Result<(), BackupError> {
     let keep_count = loaded.settings["keepCount"].as_i64().unwrap_or(14);
     let keep_days = loaded.settings["keepDays"].as_i64().unwrap_or(30);
@@ -443,14 +464,10 @@ async fn prune(pool: &PgPool, loaded: &Loaded, target: &Path) -> Result<(), Back
     .await
     .map_err(|e| BackupError::new("backup.failed", Some(e.to_string())))?;
 
-    let limit = now - chrono::TimeDelta::days(keep_days);
+    let candidates: Vec<(DateTime<Utc>, Option<DateTime<Utc>>)> = rows.iter().map(|row| (row.get("started_at"), row.get("keep_until"))).collect();
     let mut pruned_names = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        let started: DateTime<Utc> = row.get("started_at");
-        let keep_until: Option<DateTime<Utc>> = row.get("keep_until");
-        if (index as i64) < keep_count || started >= limit || keep_until.is_some_and(|k| k > now) {
-            continue;
-        }
+    for index in select_for_pruning(&candidates, now, keep_count, keep_days) {
+        let row = &rows[index];
         let id: Uuid = row.get("id");
         let file_name: String = row.get("file_name");
         let _ = tokio::fs::remove_file(target.join(&file_name)).await;
@@ -757,4 +774,41 @@ async fn opened_read_n<R: tokio::io::AsyncRead + Unpin>(
 
 pub async fn read_manifest_value(path: &Path, passphrase: Option<&str>) -> Result<Value, BackupError> {
     read_manifest(path, passphrase).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-10-28T12:00:00Z").unwrap().with_timezone(&Utc)
+    }
+
+    fn day(n: i64) -> DateTime<Utc> {
+        now() - chrono::TimeDelta::days(n)
+    }
+
+    #[test]
+    fn names_files_by_instance_and_local_time() {
+        let at = DateTime::parse_from_rfc3339("2026-07-15T00:30:00Z").unwrap().with_timezone(&Utc);
+        assert_eq!(backup_file_name("Real", at), "forga-real-2026-07-15_0230.forgabackup");
+        assert_eq!(backup_file_name("Meine  Wehr (Test)", at), "forga-meine-wehr-test-2026-07-15_0230.forgabackup");
+        assert_eq!(backup_file_name("!!!", at), "forga-forga-2026-07-15_0230.forgabackup");
+    }
+
+    #[test]
+    fn retention_keeps_the_newest_n_and_all_of_the_last_d_days() {
+        let candidates: Vec<_> = (0..10).map(|i| (day(i * 2), None)).collect();
+        // Newest 3 (0, 2, 4 days old) and all younger than 7 days (also 6 days old) stay.
+        assert_eq!(select_for_pruning(&candidates, now(), 3, 7), vec![4, 5, 6, 7, 8, 9]);
+        assert!(select_for_pruning(&candidates, now(), 10, 0).is_empty());
+        assert_eq!(select_for_pruning(&candidates, now(), 1, 0).len(), 9);
+    }
+
+    #[test]
+    fn retention_keeps_safety_backups_until_their_date() {
+        let candidates = vec![(day(1), None), (day(20), Some(day(-10))), (day(40), Some(day(10)))];
+        // Index 2 ("expired") is the only one to delete.
+        assert_eq!(select_for_pruning(&candidates, now(), 1, 7), vec![2]);
+    }
 }

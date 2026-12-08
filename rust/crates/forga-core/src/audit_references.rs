@@ -489,7 +489,7 @@ mod tests {
             async move {
                 calls.lock().unwrap().push(ids.clone());
                 if fail_persons {
-                    return Err(ForgaError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal.error"));
+                    return Err(crate::error::ForgaError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal.error"));
                 }
                 Ok(ids
                     .into_iter()

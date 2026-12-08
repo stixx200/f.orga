@@ -594,4 +594,14 @@ mod tests {
         let now = Utc.with_ymd_and_hms(2026, 1, 10, 1, 0, 0).unwrap();
         assert_eq!(next_daily_berlin(now, 4), Utc.with_ymd_and_hms(2026, 1, 10, 3, 0, 0).unwrap());
     }
+
+    #[test]
+    fn next_refresh_runs_today_at_4_berlin_time_or_tomorrow_once_that_has_passed() {
+        // 2026-10-25 is the end of summer time: 4:00 is 03:00 UTC.
+        let at = |y, m, d, h, min| Utc.with_ymd_and_hms(y, m, d, h, min, 0).unwrap();
+        assert_eq!(next_daily_berlin(at(2026, 10, 25, 1, 30), 4), at(2026, 10, 25, 3, 0));
+        assert_eq!(next_daily_berlin(at(2026, 10, 25, 3, 0), 4), at(2026, 10, 26, 3, 0));
+        // Summer time: 4:00 is 02:00 UTC.
+        assert_eq!(next_daily_berlin(at(2026, 7, 1, 12, 0), 4), at(2026, 7, 2, 2, 0));
+    }
 }

@@ -758,6 +758,44 @@ mod tests {
     }
 
     #[test]
+    fn deadlines_about_restricted_persons_are_dropped_by_subject_type_and_person_id() {
+        let admin = user("masterdata.persons.write", json!("brigade"));
+        let restricted = HashSet::from(["p1".to_string()]);
+        let none = HashSet::new();
+        let about = |subject_type: &str, subject_id: &str, person_id: Option<&str>| {
+            let mut deadline = input("review:1", "2026-12-01");
+            deadline.permissions = vec!["masterdata.persons.write".into()];
+            deadline.department_ids.clear();
+            deadline.subject_type = subject_type.into();
+            deadline.subject_id = subject_id.into();
+            deadline.person_id = person_id.map(str::to_string);
+            batch(vec![deadline])
+        };
+        let found = |batches: &Vec<(String, Vec<DeadlineInput>)>, restricted: &HashSet<String>| deadlines_for_user(batches, &admin, "2026-11-25", restricted, &none).len();
+        assert_eq!(found(&about("masterdata.person", "p1", None), &restricted), 0);
+        assert_eq!(found(&about("core.me", "p1", None), &restricted), 0);
+        assert_eq!(found(&about("compensation.item", "i1", Some("p1")), &restricted), 0);
+        assert_eq!(found(&about("masterdata.person", "p2", None), &restricted), 1);
+        // Nobody is restricted while the restrictions do not apply (module `privacy` inactive): the caller passes none.
+        assert_eq!(found(&about("masterdata.person", "p1", None), &none), 1);
+    }
+
+    #[test]
+    fn users_with_any_of_several_permissions_are_responsible_each_deadline_once() {
+        let mut shared = input("review:1", "2026-12-01");
+        shared.permissions = vec!["incidents.reports.release".into(), "incidents.reports.review".into()];
+        shared.department_ids = vec!["a".into()];
+        let batches = batch(vec![shared]);
+        let none = HashSet::new();
+        let scope = |grants: &[(&str, Value)]| UserScope::from_held(grants.iter().map(|(p, g)| (p.to_string(), g.clone())).collect(), None);
+        let count = |user: &UserScope| deadlines_for_user(&batches, user, "2026-11-25", &none, &none).len();
+        assert_eq!(count(&scope(&[("incidents.reports.release", json!("brigade"))])), 1);
+        assert_eq!(count(&scope(&[("incidents.reports.review", json!(["a"]))])), 1);
+        assert_eq!(count(&scope(&[("incidents.reports.release", json!("brigade")), ("incidents.reports.review", json!("brigade"))])), 1);
+        assert_eq!(count(&scope(&[("incidents.reports.review", json!(["b"]))])), 0);
+    }
+
+    #[test]
     fn restricted_persons_inactive_modules_and_personal_deadlines_are_filtered() {
         let granted = user("respiratory-protection.evidence", json!("brigade"));
         let none = HashSet::new();

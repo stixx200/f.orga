@@ -87,6 +87,26 @@ afterAll(async () => {
   delete process.env.FORGA_BACKUP_ROOT;
 });
 
+const waitFor = async <T>(what: () => Promise<T | null | undefined | false>, seconds = 30): Promise<T> => {
+  for (let i = 0; i < seconds * 5; i++) {
+    const found = await what();
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error('the scheduled backup did not happen');
+};
+
+const schedulerOn = (on: boolean) => {
+  if (on) {
+    process.env.FORGA_RUST_BACKUP_SCHEDULER = 'on';
+    process.env.FORGA_BACKUP_SCHEDULER_TICK_MS = '300';
+  } else {
+    delete process.env.FORGA_RUST_BACKUP_SCHEDULER;
+    delete process.env.FORGA_BACKUP_SCHEDULER_TICK_MS;
+  }
+};
+
+const dueNow = () => new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(Date.now() - 60_000));
 describe('backup', { timeout: 120_000 }, () => {
   it('needs backup.manage and is never available to API tokens', async () => {
     const role = await post('/core/roles', { name: 'Leser', permissions: ['core.audit.read'] }).expect(201);
@@ -267,24 +287,6 @@ describe('backup', { timeout: 120_000 }, () => {
   });
 
   // The scheduler of the Rust server: started with FORGA_BACKUP_SCHEDULER=on and a short tick; the schedule is "a minute ago".
-  const dueNow = () => new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(Date.now() - 60_000));
-  const schedulerOn = (on: boolean) => {
-    if (on) {
-      process.env.FORGA_RUST_BACKUP_SCHEDULER = 'on';
-      process.env.FORGA_BACKUP_SCHEDULER_TICK_MS = '300';
-    } else {
-      delete process.env.FORGA_RUST_BACKUP_SCHEDULER;
-      delete process.env.FORGA_BACKUP_SCHEDULER_TICK_MS;
-    }
-  };
-  const waitFor = async <T>(what: () => Promise<T | null | undefined | false>, seconds = 30): Promise<T> => {
-    for (let i = 0; i < seconds * 5; i++) {
-      const found = await what();
-      if (found) return found;
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    throw new Error('the scheduled backup did not happen');
-  };
 
   it.runIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('runs the scheduled backup once when due and applies the retention (Rust scheduler)', async () => {
     await put('/backup/settings', settings({ schedule: { mode: 'daily', time: dueNow() }, keepCount: 1, keepDays: 0, verifyAfterBackup: false })).expect(200);

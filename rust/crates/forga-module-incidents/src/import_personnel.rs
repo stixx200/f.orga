@@ -1549,6 +1549,17 @@ mod tests {
     }
 
     #[test]
+    fn reads_german_and_iso_date_times_and_converts_them_in_berlin() {
+        let local = |text: &str| parse_local_datetime(text).map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string());
+        assert_eq!(local("21.10.2026 13:05").as_deref(), Some("2026-10-21T13:05:00"));
+        assert_eq!(local("2026-10-21T13:05:00").as_deref(), Some("2026-10-21T13:05:00"));
+        assert_eq!(local("21.10.2026").as_deref(), Some("2026-10-21T00:00:00"));
+        assert_eq!(local("gestern"), None);
+        assert_eq!(time("2026-10-21T13:05:00").unwrap().to_rfc3339(), "2026-10-21T11:05:00+00:00");
+        assert_eq!(time("2026-12-21T13:05:00").unwrap().to_rfc3339(), "2026-12-21T12:05:00+00:00");
+    }
+
+    #[test]
     fn normalizes_names_and_flags() {
         assert_eq!(normalize_name("Abt. Muster-Stadt"), "musterstadt");
         assert_eq!(normalize_name("Abteilung Süd"), "süd");

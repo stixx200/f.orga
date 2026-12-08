@@ -920,6 +920,7 @@ pub async fn read_manifest(path: &Path, passphrase: Option<&str>) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use tempfile::tempdir;
 
     const FAST: ScryptParams = ScryptParams {
@@ -1027,5 +1028,133 @@ mod tests {
         assert!(id.chars().all(|c| c.is_ascii_hexdigit()) && id.len() == 8);
         assert_eq!(passphrase_id(PASSPHRASE, FAST).unwrap(), id);
         assert_ne!(passphrase_id("eine-andere-passphrase", FAST).unwrap(), id);
+    }
+
+    // ----- cases of the Nest spec `backup-format.spec.ts` -----
+
+    use std::sync::{Arc, Mutex};
+
+    /// Collects an entry in memory so the content can be compared.
+    struct Shared(Arc<Mutex<Vec<u8>>>);
+
+    impl EntrySink for Shared {
+        fn write(&mut self, chunk: &[u8]) -> Result<(), BackupError> {
+            self.0.lock().unwrap().extend_from_slice(chunk);
+            Ok(())
+        }
+        fn end(&mut self) -> Result<(), BackupError> {
+            Ok(())
+        }
+    }
+
+    /// A dump larger than two frames.
+    fn big_dump() -> Vec<u8> {
+        use rand::RngCore;
+        let mut dump = vec![0u8; 2 * CHUNK_SIZE + 12345];
+        rand::thread_rng().fill_bytes(&mut dump);
+        dump
+    }
+
+    async fn write_sample(dir: &std::path::Path, name: &str, passphrase: Option<&str>, dump: &[u8]) -> PathBuf {
+        let path = dir.join(name);
+        let NewHeader { header, key } = new_header(fields(), passphrase, FAST).unwrap();
+        write_backup_file(
+            &path,
+            &header,
+            key,
+            vec![
+                ("manifest.json".into(), br#"{"format":1}"#.to_vec()),
+                ("database.dump".into(), dump.to_vec()),
+                ("settings.json".into(), b"{}".to_vec()),
+            ],
+        )
+        .await
+        .unwrap();
+        path
+    }
+
+    async fn read_all(path: &Path, passphrase: Option<&str>) -> Result<HashMap<String, Vec<u8>>, BackupError> {
+        let mut opened = open_backup_file(path, passphrase).await?;
+        let buffers: Arc<Mutex<HashMap<String, Arc<Mutex<Vec<u8>>>>>> = Arc::default();
+        let registry = buffers.clone();
+        read_payload(&mut opened, move |name| {
+            let buffer: Arc<Mutex<Vec<u8>>> = Arc::default();
+            registry.lock().unwrap().insert(name.to_string(), buffer.clone());
+            Ok(Box::new(Shared(buffer)) as Box<dyn EntrySink + Send>)
+        })
+        .await?;
+        let collected = buffers.lock().unwrap().iter().map(|(name, data)| (name.clone(), data.lock().unwrap().clone())).collect();
+        Ok(collected)
+    }
+
+    fn code_of<T>(result: Result<T, BackupError>) -> String {
+        match result {
+            Ok(_) => "none".into(),
+            Err(error) => error.code.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn round_trip_returns_the_dump_unchanged_and_hides_it_in_an_encrypted_file() {
+        let dir = tempdir().unwrap();
+        let dump = big_dump();
+        let encrypted = write_sample(dir.path(), "a.forgabackup", Some(PASSPHRASE), &dump).await;
+        assert!(tokio::fs::metadata(&encrypted).await.unwrap().len() > dump.len() as u64);
+        let entries = read_all(&encrypted, Some(PASSPHRASE)).await.unwrap();
+        assert_eq!(entries["database.dump"], dump);
+        assert_eq!(entries["settings.json"], b"{}");
+        assert!(!tokio::fs::read(&encrypted).await.unwrap().windows(64).any(|w| w == &dump[..64]));
+
+        let plain = write_sample(dir.path(), "b.forgabackup", None, &dump).await;
+        assert_eq!(read_all(&plain, None).await.unwrap()["database.dump"], dump);
+        assert!(open_backup_file(&plain, None).await.unwrap().header.encryption.is_none());
+    }
+
+    #[tokio::test]
+    async fn detects_changed_truncated_and_extended_files() {
+        let dir = tempdir().unwrap();
+        let dump = big_dump();
+        let path = write_sample(dir.path(), "d.forgabackup", Some(PASSPHRASE), &dump).await;
+        let original = tokio::fs::read(&path).await.unwrap();
+
+        let mut flipped = original.clone();
+        let middle = flipped.len() / 2;
+        flipped[middle] ^= 0x01;
+        tokio::fs::write(&path, &flipped).await.unwrap();
+        assert_eq!(code_of(read_all(&path, Some(PASSPHRASE)).await), "backup.corrupt");
+
+        tokio::fs::write(&path, &original[..original.len() - 100]).await.unwrap();
+        assert_eq!(code_of(read_all(&path, Some(PASSPHRASE)).await), "backup.corrupt");
+
+        tokio::fs::write(&path, [original.clone(), b"more".to_vec()].concat()).await.unwrap();
+        assert_eq!(code_of(read_all(&path, Some(PASSPHRASE)).await), "backup.corrupt");
+
+        // The header is bound to every frame: changing the instance in the plain header breaks the file.
+        let text = String::from_utf8_lossy(&original).replacen("\"instance\":\"test\"", "\"instance\":\"tost\"", 1);
+        assert_ne!(text.as_bytes(), original.as_slice(), "the header holds the instance");
+        let changed: Vec<u8> = text.chars().map(|c| c as u32 as u8).collect();
+        tokio::fs::write(&path, &changed).await.unwrap();
+        assert_eq!(code_of(read_all(&path, Some(PASSPHRASE)).await), "backup.corrupt");
+
+        tokio::fs::write(&path, &original).await.unwrap();
+        assert_eq!(read_all(&path, Some(PASSPHRASE)).await.unwrap()["database.dump"], dump);
+    }
+
+    #[tokio::test]
+    async fn detects_a_changed_unencrypted_file_by_the_checksums() {
+        let dir = tempdir().unwrap();
+        let path = write_sample(dir.path(), "e.forgabackup", None, &big_dump()).await;
+        let mut changed = tokio::fs::read(&path).await.unwrap();
+        let at = changed.len() - 2 * 1024;
+        changed[at] ^= 0x01;
+        tokio::fs::write(&path, &changed).await.unwrap();
+        assert_eq!(code_of(read_all(&path, None).await), "backup.corrupt");
+    }
+
+    #[test]
+    fn the_passphrase_fingerprint_is_eight_upper_case_hex_digits() {
+        let id = passphrase_id(PASSPHRASE, FAST).unwrap();
+        assert_eq!(id.len(), 8);
+        assert!(id.chars().all(|c| c.is_ascii_digit() || ('A'..='F').contains(&c)));
     }
 }
