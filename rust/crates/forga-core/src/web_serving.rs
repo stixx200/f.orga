@@ -1,4 +1,4 @@
-//! What Nest does around the API (`apps/server`: `ServeStaticModule`, `securityHeaders`, plugin frontends):
+//! What Nest does around the API (`apps/server`: `ServeStaticModule`, `securityHeaders`):
 //! the built frontends from `FORGA_WEB_DIR` (`shell` at `/`, `modules/<id>` at `/modules/<id>/`), the security headers
 //! on every response and the answer for unknown routes. Without `FORGA_WEB_DIR` only the API is served (development:
 //! the Vite server of the shell does the rest).

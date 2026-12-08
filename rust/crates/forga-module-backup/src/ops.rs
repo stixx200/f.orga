@@ -102,7 +102,7 @@ async fn build_manifest(
         .unwrap_or_else(forga_core::error::log_default);
     let modules: Vec<Value> = MODULE_IDS
         .iter()
-        .map(|id| json!({ "id": id, "version": APP_VERSION, "plugin": false }))
+        .map(|id| json!({ "id": id, "version": APP_VERSION }))
         .collect();
     let includes_settings = loaded.settings["include"]["settingsCopy"].as_bool().unwrap_or(true);
     Ok(json!({
@@ -120,7 +120,7 @@ async fn build_manifest(
             "dump": pg::client_version().await,
         },
         "counts": pg::current_counts(pool).await?,
-        "includes": { "plugins": false, "settings": includes_settings },
+        "includes": { "settings": includes_settings },
     }))
 }
 
@@ -661,9 +661,7 @@ pub fn compatibility(manifest: &Value) -> (bool, Vec<String>) {
         .flatten()
         .filter_map(|m| {
             let id = m.get("id").and_then(Value::as_str)?;
-            let plugin = m.get("plugin").and_then(Value::as_bool).unwrap_or(false);
-            let includes_plugins = manifest.pointer("/includes/plugins").and_then(Value::as_bool).unwrap_or(false);
-            if !installed.contains(id) && !(plugin && includes_plugins) {
+            if !installed.contains(id) {
                 Some(id.to_string())
             } else {
                 None
