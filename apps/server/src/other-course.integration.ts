@@ -36,7 +36,7 @@ beforeAll(async () => {
   ).body.id;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('collective course "other course"', () => {
   it('is a course of the BW template granting nothing, not a qualification', async () => {

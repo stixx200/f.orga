@@ -34,7 +34,7 @@ beforeAll(async () => {
   leader = await test.login({ username: 'gruppenfuehrer', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('clothing store', () => {
   it('adds the article template once; the catalog needs clothing.settings.manage brigade-wide', async () => {

@@ -1,8 +1,7 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
-import { ApiToken, AuditEntry, generateSecret, hashSecret, MailService, totp, User, UserMfa } from '@forga/core-api';
-import { ADMIN, setUp, startTestApp, type TestApp, UI, TOKEN_FIELDS } from './testing/test-app';
+import { ADMIN, hashSecret, setUp, startTestApp, type TestApp, UI, TOKEN_FIELDS } from './testing/test-app';
+import { generateSecret, totp } from './testing/totp';
 
 let test: TestApp;
 let http: TestApp['http'];
@@ -13,17 +12,15 @@ let adminCodes: string[] = [];
 const ids: Record<string, string> = {};
 const CLERK = { username: 'kasse', password: 'kasse-geheim-123' };
 
-const em = () => test.app.get(EntityManager).fork();
 /** A code of the current time step; forgets the last used step first, so tests do not wait for the next 30 seconds. */
 async function freshCode(username: string, secret: string): Promise<string> {
-  const user = await em().findOneOrFail(User, { username });
-  await em().nativeUpdate(UserMfa, { user }, { lastStep: null, failures: 0, lockedUntil: null, failureWindowStart: null });
+  await test.sql(`update core.user_mfa set last_step = null, failures = 0, locked_until = null, failure_window_start = null where user_id = (select id from core."user" where username = ?)`, [username]);
   return totp(secret);
 }
 const stepUp = (cookie: string, body: object) => http.post('/api/core/step-up').set('Cookie', cookie).set(UI).send(body);
 const endStepUp = (cookie: string) => http.post('/api/core/step-up/end').set('Cookie', cookie).set(UI).expect(204);
 const session = async (cookie: string) => (await http.get('/api/core/session').set('Cookie', cookie).expect(200)).body;
-const actions = async () => (await em().find(AuditEntry, {}, { orderBy: { timestamp: 'asc' } })).map((e) => e.action);
+const actions = async () => (await test.sql<{ action: string }>('select action from core.audit order by "timestamp" asc')).map((e) => e.action);
 
 /** Sets up the factor of the logged-in user; returns secret and recovery codes. */
 async function enrol(cookie: string, password: string): Promise<{ secret: string; codes: string[] }> {
@@ -54,7 +51,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   delete process.env['FORGA_SECRET_KEY'];
-  await test?.app.close();
+  await test?.close();
 });
 
 describe('step-up without a factor', () => {
@@ -87,9 +84,9 @@ describe('enrolment', () => {
     expect(Date.parse(confirmed.body.elevatedUntil) - Date.now()).toBeGreaterThan(29 * 60_000);
 
     // The secret is stored encrypted, the recovery codes as hashes only.
-    const stored = await em().findOneOrFail(UserMfa, { user: { username: 'admin' } });
+    const [stored] = await test.sql<{ secret: string; recovery_codes: string[] }>(`select secret, recovery_codes from core.user_mfa where user_id = (select id from core."user" where username = 'admin')`);
     expect(stored.secret).not.toContain(adminSecret);
-    expect(stored.recoveryCodes).not.toContain(adminCodes[0]);
+    expect(JSON.stringify(stored.recovery_codes)).not.toContain(adminCodes[0]);
     expect(JSON.stringify(await session(admin))).not.toContain(adminSecret);
 
     await http.get('/api/core/users').set('Cookie', admin).expect(200);
@@ -128,7 +125,7 @@ describe('step-up', () => {
     expect((await session(admin)).mfa.recoveryCodesLeft).toBe(9);
     await endStepUp(admin);
     expect((await stepUp(admin, { recoveryCode: adminCodes[0] }).expect(400)).body.code).toBe('auth.invalidCode');
-    const entry = (await em().find(AuditEntry, { action: 'auth.step-up' })).find((e) => e.details['factor'] === 'recovery-code');
+    const entry = (await test.sql<{ details: Record<string, unknown> }>(`select details from core.audit where action = 'auth.step-up'`)).find((e) => e.details['factor'] === 'recovery-code');
     expect(entry?.details).toMatchObject({ recoveryCodesLeft: 9 });
   });
 
@@ -140,8 +137,8 @@ describe('step-up', () => {
     expect((await stepUp(admin, { code: totp(adminSecret) }).expect(429)).body.code).toBe('auth.stepUpLocked');
     const other = await test.login(ADMIN, { elevated: false });
     await stepUp(other, { recoveryCode: adminCodes[1] }).expect(429);
-    const stored = await em().findOneOrFail(UserMfa, { user: { username: 'admin' } });
-    expect(stored.lockedUntil!.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
+    const [stored] = await test.sql<{ locked_until: Date }>(`select locked_until from core.user_mfa where user_id = (select id from core."user" where username = 'admin')`);
+    expect(stored.locked_until.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
     await stepUp(admin, { code: await freshCode('admin', adminSecret) }).expect(200);
   });
 
@@ -207,10 +204,8 @@ describe('API tokens', () => {
 
     // A token from before the update with such a scope.
     const plain = `forga_${generateSecret()}`;
-    const fork = em();
-    const user = fork.create(User, { username: 'api-token-alt', displayName: 'Alt', technical: true });
-    fork.create(ApiToken, { name: 'Alt', user, scopes: ['masterdata.persons.read', 'masterdata.persons.sensitive'], prefix: plain.slice(0, 12), hash: hashSecret(plain), createdAt: new Date() });
-    await fork.flush();
+    const technical = (await test.sql<{ id: string }>(`insert into core."user" (id, username, display_name, technical) values (gen_random_uuid(), 'api-token-alt', 'Alt', true) returning id`))[0].id;
+    await test.insert('core.api_token', { id: randomUUID(), name: 'Alt', userId: technical, scopes: ['masterdata.persons.read', 'masterdata.persons.sensitive'], prefix: plain.slice(0, 12), hash: hashSecret(plain), createdAt: new Date() });
     const tokens = (await http.get('/api/core/tokens').set('Cookie', admin).expect(200)).body as { name: string; inactiveScopes: string[] }[];
     expect(tokens.find((t) => t.name === 'Alt')?.inactiveScopes).toEqual(['masterdata.persons.sensitive']);
     const person = (await http.get(`/api/masterdata/persons/${ids.person}`).set('Authorization', `Bearer ${plain}`).expect(200)).body;
@@ -249,12 +244,12 @@ describe('reset by an administrator', () => {
     const adminId = (await session(admin)).user.id;
     expect((await http.delete(`/api/core/users/${adminId}/mfa`).set('Cookie', admin).set(UI).send({ reason: 'eigener' }).expect(403)).body.code).toBe('users.mfaResetSelf');
 
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const before = mail.sent.length;
     await http.delete(`/api/core/users/${ids.clerk}/mfa`).set('Cookie', admin).set(UI).send({ reason: 'Telefon verloren' }).expect(204);
     await http.get('/api/core/session').set('Cookie', clerk).expect(401);
     expect(mail.sent.slice(before)).toEqual([expect.objectContaining({ to: 'kasse@example.org', subject: 'f.orga: Zweiter Faktor zurückgesetzt' })]);
-    const entry = await em().findOneOrFail(AuditEntry, { action: 'auth.mfa-reset' });
+    const entry = (await test.sql<{ details: unknown }>(`select details from core.audit where action = 'auth.mfa-reset'`))[0];
     expect(entry.details).toEqual({ userId: ids.clerk, reason: 'Telefon verloren' });
     const again = await test.login(CLERK, { elevated: false });
     expect((await session(again)).mfa.enrolled).toBe(false);

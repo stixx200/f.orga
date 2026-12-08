@@ -1,6 +1,4 @@
-import { EntityManager } from '@mikro-orm/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AuditEntry, DigestService, MailService, PasswordResetService, User } from '@forga/core-api';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -25,7 +23,7 @@ beforeAll(async () => {
   ids.musterstadt = (await post('/masterdata/departments', { name: 'Abteilung Musterstadt', shortName: 'Musterstadt', type: 'operational' }).expect(201)).body.id;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('import', () => {
   const csv = [
@@ -130,8 +128,6 @@ describe('lists', () => {
 // The respiratory protection module judges wearers by the real date, so the dates of these tests follow it.
 const today = new Date().toLocaleDateString('sv', { timeZone: 'Europe/Berlin' });
 const plusDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-const thisMonday = plusDays(today, -((new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7));
-const berlin = (date: string, hour: number) => new Date(`${date}T${String(hour).padStart(2, '0')}:00:00${new Date(`${date}T12:00:00Z`).toLocaleString('en', { timeZone: 'Europe/Berlin', timeZoneName: 'short' }).includes('GMT+2') ? '+02:00' : '+01:00'}`);
 
 describe('deadlines and digest', () => {
   it('computes deadlines from the data and mails the weekly digest', async () => {
@@ -154,7 +150,7 @@ describe('deadlines and digest', () => {
     expect(tasks.some((t) => t.subject.label === 'Alt, Karl')).toBe(false);
 
     // No e-mail address: no digest.
-    expect(await test.app.get(DigestService).send(today)).toBe(0);
+    expect((await post('/core/tasks/digest', {}).expect(200)).body.sent).toBe(0);
     const session = (await get('/core/session')).body;
     const { roles } = (await get(`/core/users/${session.user.id}`)).body;
     await test.http
@@ -165,7 +161,7 @@ describe('deadlines and digest', () => {
       .expect(200);
     const sent = await post('/core/tasks/digest', {}).expect(200);
     expect(sent.body.sent).toBe(1);
-    const mail = test.app.get(MailService).sent.at(-1)!;
+    const mail = test.mail.sent.at(-1)!;
     expect(mail).toMatchObject({ to: 'admin@example.org', subject: `f.orga: ${all.length} Frist(en)` });
     expect(mail.text).toContain('Qualifikation läuft ab: Atemschutzgeräteträger – Keller, Jonas');
 
@@ -173,39 +169,22 @@ describe('deadlines and digest', () => {
     await test.http.put('/api/core/profile').set('Cookie', admin).set(UI).send({ language: 'en', receiveDigest: false }).expect(200);
     expect((await post('/core/tasks/digest', {}).expect(200)).body.sent).toBe(0);
   });
-
-  // Runs the Nest scheduler in process (DigestService, audit table of the Nest process): not transferable to the Rust server.
-  it.skip('sends the scheduled digest only once on the configured weekday', async () => {
-    await test.http.put('/api/core/profile').set('Cookie', admin).set(UI).send({ language: 'en', receiveDigest: true }).expect(200);
-    const digest = test.app.get(DigestService);
-    // POST /digest in the previous test records the digest and its e-mails for Berlin "today"; when that is this Monday, clear them so the schedule can run.
-    await test.app.get(EntityManager).fork().nativeDelete(AuditEntry, { action: { $in: ['reminders.digest-sent', 'reminders.digest-mail'] } });
-    const monday = berlin(thisMonday, 8);
-    expect(await digest.sendIfScheduled(berlin(plusDays(thisMonday, 1), 8))).toBeNull();
-    expect(await digest.sendIfScheduled(berlin(thisMonday, 6))).toBeNull();
-    expect(await digest.sendIfScheduled(monday)).toBe(1);
-    expect(await digest.sendIfScheduled(berlin(thisMonday, 19))).toBeNull();
-    expect(test.app.get(MailService).sent.at(-1)!.subject).toBe('f.orga: 5 deadline(s)');
-  });
 });
 
 describe('password reset, test e-mail and assets', () => {
   it('sends a one-time link and sets the new password', async () => {
     const put = (path: string, body: unknown) => test.http.put(`/api${path}`).set('Cookie', admin).set(UI).send(body as object);
     await post('/core/users', { username: 'vergesslich', displayName: 'Vera Gesslich', email: 'vera@example.org', password: 'altes-passwort-1' }).expect(201);
-    const mails = test.app.get(MailService).sent;
+    const mails = test.mail.sent;
     const before = mails.length;
     // Without a configured public address no link is sent, whatever the Origin header says.
     await test.http.post('/api/core/password-reset').set(UI).set('Origin', 'https://angreifer.example').send({ login: 'vera@example.org' }).expect(503);
     expect(mails.length).toBe(before);
     await put('/core/settings/brigade', { name: 'FF Test', publicUrl: 'https://forga.example.org' }).expect(200);
 
-    const resets = test.app.get(PasswordResetService);
     await test.http.post('/api/core/password-reset').set(UI).send({ login: 'unbekannt' }).expect(200, { ok: true });
-    await resets.pending;
     expect(mails.length).toBe(before);
     await test.http.post('/api/core/password-reset').set(UI).send({ login: 'vera@example.org' }).expect(200, { ok: true });
-    await resets.pending;
     const mail = mails.at(-1)!;
     expect(mail.to).toBe('vera@example.org');
     const token = /reset-password\?token=([\w-]+)/.exec(mail.text)![1];
@@ -222,23 +201,19 @@ describe('password reset, test e-mail and assets', () => {
     // An address belongs to one active user only; older data may still hold one address twice.
     expect((await post('/core/users', { username: 'zwilling2', displayName: 'Zwilling 2', email: 'Familie@example.org', password: 'zwilling-passwort-2' }).expect(409)).body.code).toBe('users.emailTaken');
     await post('/core/users', { username: 'zwilling2', displayName: 'Zwilling 2', email: 'zwilling2@example.org', password: 'zwilling-passwort-2' }).expect(201);
-    await test.app.get(EntityManager).fork().nativeUpdate(User, { username: 'zwilling2' }, { email: 'Familie@example.org' });
-    const resets = test.app.get(PasswordResetService);
-    const mails = test.app.get(MailService).sent;
+    await test.sql(`update core."user" set email = ? where username = ?`, ['Familie@example.org', 'zwilling2']);
+    const mails = test.mail.sent;
     const before = mails.length;
     // The same answer as for an unknown account; nothing is sent to a random one of them.
     await test.http.post('/api/core/password-reset').set(UI).send({ login: 'familie@example.org' }).expect(200, { ok: true });
-    await resets.pending;
     expect(mails.length).toBe(before);
     // The username stays unique.
     await test.http.post('/api/core/password-reset').set(UI).send({ login: 'zwilling1' }).expect(200);
-    await resets.pending;
     expect(mails.at(-1)!.to).toBe('familie@example.org');
 
     // At most three links per account within 15 minutes; further requests look the same but send nothing.
     for (let i = 0; i < 4; i++) {
       await test.http.post('/api/core/password-reset').set(UI).send({ login: 'zwilling2' }).expect(200, { ok: true });
-      await resets.pending;
     }
     expect(mails.filter((m) => m.text.includes('Zwilling 2')).length).toBe(3);
     const audit = (await get('/core/audit?q=password-reset')).body as { action: string }[];
@@ -251,12 +226,11 @@ describe('password reset, test e-mail and assets', () => {
     for (let i = 0; i < 20; i++) statuses.push((await test.http.post('/api/core/password-reset').set(UI).send({ login: `gibt-es-nicht-${i}` })).status);
     expect(statuses.at(-1)).toBe(429);
     expect(statuses.filter((status) => status === 200).length).toBeGreaterThan(5);
-    await test.app.get(PasswordResetService).pending;
   });
 
   it('sends a test e-mail to the current user', async () => {
     const sent = await post('/core/settings/smtp/test', {}).expect(200);
-    expect(test.app.get(MailService).sent.at(-1)).toMatchObject({ to: sent.body.to, subject: 'f.orga: Test-E-Mail' });
+    expect(test.mail.sent.at(-1)).toMatchObject({ to: sent.body.to, subject: 'f.orga: Test-E-Mail' });
   });
 
   it('stores the coat of arms and serves it without login', async () => {
@@ -303,8 +277,7 @@ describe('search, export and retention', () => {
     await post('/promotions/exclusions', { personId: person, from: '2004-01-01', until: '2005-12-31', reason: 'Disziplinarmaßnahme' }).expect(201);
     await post('/respiratory-protection/evidence', { personId: person, kind: 'examination', date: '2005-01-10', validUntil: '2008-01-10', restrictions: 'Brillenträger', result: 'no-concerns' }).expect(201);
     await post('/respiratory-protection/evidence', { personId: person, kind: 'stress-exercise', date: '2005-02-10', passed: true, facility: 'Übungsstrecke', note: 'knapp bestanden' }).expect(201);
-    const sql = test.app.get(EntityManager).getConnection();
-    await sql.execute(`insert into clothing.size_profile (id, person_id, sizes, version) values ('0190c0de-0000-7000-8000-00000000abcd', ?, '{"jacket":"52"}', 1)`, [person]);
+    await test.sql(`insert into clothing.size_profile (id, person_id, sizes, version) values ('0190c0de-0000-7000-8000-00000000abcd', ?, '{"jacket":"52"}', 1)`, [person]);
 
     // Leaving long ago: the retention rule anonymises the person and removes the history.
     await post('/masterdata/catalog/templates/bw', {});
@@ -329,11 +302,11 @@ describe('search, export and retention', () => {
     expect((await get(`/core/users/${account}`)).body).toMatchObject({ displayName: 'N. N.', email: null, active: false, passwordSet: false });
     await test.http.post('/api/core/login').set(UI).send({ username: 'xaver', password: 'xaver-passwort-1' }).expect(401);
     expect((await get(`/core/history/core.user/${account}`)).body).toEqual([]);
-    const exclusions = await sql.execute('select reason from promotions.exclusion where person_id = ?', [person]);
+    const exclusions = await test.sql('select reason from promotions.exclusion where person_id = ?', [person]);
     expect(exclusions).toEqual([{ reason: '' }]);
-    const evidence = await sql.execute('select kind, facility, note, restrictions from respiratory_protection.evidence where person_id = ?', [person]);
+    const evidence = await test.sql('select kind, facility, note, restrictions from respiratory_protection.evidence where person_id = ?', [person]);
     expect(evidence).toEqual([{ kind: 'stress-exercise', facility: '', note: '', restrictions: '' }]);
-    expect(await sql.execute('select * from clothing.size_profile where person_id = ?', [person])).toEqual([]);
+    expect(await test.sql('select * from clothing.size_profile where person_id = ?', [person])).toEqual([]);
   });
 
   it('removes uploads that were never imported after a day', async () => {
@@ -341,7 +314,7 @@ describe('search, export and retention', () => {
     const upload = (await test.http.post('/api/core/imports').set('Cookie', admin).set(UI).attach('file', Buffer.from(csv), 'liegen.csv').expect(201)).body.id;
     const fresh = await post('/core/retention/run', { dryRun: true }).expect(200);
     expect(fresh.body.counts['core.imports']).toBe(0);
-    await test.app.get(EntityManager).getConnection().execute(`update "core"."import_upload" set "created_at" = now() - interval '25 hours' where "id" = ?`, [upload]);
+    await test.sql(`update "core"."import_upload" set "created_at" = now() - interval '25 hours' where "id" = ?`, [upload]);
     expect((await post('/core/retention/run', { dryRun: false }).expect(200)).body.counts['core.imports']).toBe(1);
     await post(`/core/imports/${upload}/preview`, { profile: 'masterdata.persons', mapping: { firstName: 'Vorname', lastName: 'Nachname' } }).expect(404);
   });

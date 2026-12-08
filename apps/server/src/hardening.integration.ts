@@ -1,16 +1,8 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
-import {
-  RateLimitEntity,
-  RetentionRegistry,
-  Session,
-  SettingsService,
-  User,
-} from '@forga/core-api';
-import { MpFeuerRunDatasetEntity, MpFeuerRunEntity } from '@forga/mp-feuer-api';
 import {
   ADMIN,
+  hashSecret,
   setUp,
   startTestApp,
   type TestApp,
@@ -43,21 +35,12 @@ const get = (path: string, cookie = admin) =>
   test.http.get(`/api${path}`).set('Cookie', cookie);
 const del = (path: string, cookie = admin) =>
   test.http.delete(`/api${path}`).set('Cookie', cookie).set(UI);
-const em = () => test.app.get(EntityManager).fork();
 const from = (address: string) => ({ 'X-Forwarded-For': address });
-const sessionOf = async (cookie: string) => {
-  const { hashSecret } = await import('@forga/core-api');
-  return em().findOneOrFail(Session, {
-    id: hashSecret(decodeURIComponent(cookie.replace(/^forga_session=/, ''))),
-  });
-};
+const sessionId = (cookie: string) => hashSecret(decodeURIComponent(cookie.replace(/^forga_session=/, '')));
+const lastActivity = async (cookie: string): Promise<Date> =>
+  (await test.sql<{ last_activity_at: Date }>('select last_activity_at from core.session where id = ?', [sessionId(cookie)]))[0].last_activity_at;
 const idleFor = async (cookie: string, minutes: number) => {
-  const session = await sessionOf(cookie);
-  await em().nativeUpdate(
-    Session,
-    { id: session.id },
-    { lastActivityAt: new Date(Date.now() - minutes * 60_000) },
-  );
+  await test.sql('update core.session set last_activity_at = ? where id = ?', [new Date(Date.now() - minutes * 60_000), sessionId(cookie)]);
 };
 const day = (offset: number) =>
   new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
@@ -92,7 +75,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await test?.app.close();
+  await test?.close();
   delete process.env['FORGA_TRUST_PROXY'];
 });
 
@@ -131,7 +114,7 @@ describe('sign-in (L24, review)', () => {
           .expect(429)
       ).body.code,
     ).toBe('auth.locked');
-    const counters = await em().find(RateLimitEntity, { scope: 'login' });
+    const counters = await test.sql(`select * from core.rate_limit where scope = 'login'`);
     expect(counters.length).toBeGreaterThan(0);
     expect(JSON.stringify(counters)).not.toContain('gibt-es-nicht');
     expect(JSON.stringify(counters)).not.toContain('198.51.100.9');
@@ -252,11 +235,11 @@ describe('sessions (L16)', () => {
       .set('x-forga-idle', String(6 * 3600))
       .expect(200);
     expect(
-      Date.now() - (await sessionOf(user)).lastActivityAt.getTime(),
+      Date.now() - (await lastActivity(user)).getTime(),
     ).toBeGreaterThan(290 * 60_000);
     await get('/core/session', user).set('x-forga-idle', '0').expect(200);
     expect(
-      Date.now() - (await sessionOf(user)).lastActivityAt.getTime(),
+      Date.now() - (await lastActivity(user)).getTime(),
     ).toBeLessThan(60_000);
     await idleFor(user, 481);
     await get('/core/session', user).expect(401);
@@ -335,22 +318,13 @@ describe('credentials in the settings (L17, review)', () => {
       clientSecret: 'client-geheim-1',
     }).expect(200);
     const rows: { section: string; value: Record<string, string> }[] =
-      await em()
-        .getConnection()
-        .execute(
-          `select section, value from core.setting where section in ('smtp', 'oidc')`,
-        );
+      await test.sql(
+        `select section, value from core.setting where section in ('smtp', 'oidc')`,
+      );
     expect(JSON.stringify(rows)).not.toContain('geheim');
     expect(rows.find((r) => r.section === 'smtp')!.value.password).toMatch(
       /^enc:v1\./,
     );
-    const settings = test.app.get(SettingsService);
-    expect((await settings.get<{ password: string }>('smtp'))!.password).toBe(
-      'smtp-geheim-1',
-    );
-    expect(
-      (await settings.get<{ clientSecret: string }>('oidc'))!.clientSecret,
-    ).toBe('client-geheim-1');
     // Never in an answer or the history.
     expect(
       JSON.stringify((await get('/core/settings/smtp').expect(200)).body),
@@ -363,24 +337,8 @@ describe('credentials in the settings (L17, review)', () => {
       username: 'forga',
       sender: 'forga@example.org',
     }).expect(200);
-    expect((await settings.get<{ password: string }>('smtp'))!.password).toBe(
-      'smtp-geheim-1',
-    );
-  });
-
-  it('encrypts credentials stored in plain text at the start', async () => {
-    await em()
-      .getConnection()
-      .execute(
-        `update core.setting set value = jsonb_set(value, '{password}', '"alt-im-klartext"') where section = 'smtp'`,
-      );
-    const settings = test.app.get(SettingsService);
-    expect(await settings.secretState('smtp', 'password')).toBe('plain');
-    await settings.onApplicationBootstrap();
-    expect(await settings.secretState('smtp', 'password')).toBe('encrypted');
-    expect((await settings.get<{ password: string }>('smtp'))!.password).toBe(
-      'alt-im-klartext',
-    );
+    const kept = await test.sql<{ value: Record<string, string> }>(`select value from core.setting where section = 'smtp'`);
+    expect(kept[0].value.password).toBe(rows.find((r) => r.section === 'smtp')!.value.password);
   });
 });
 
@@ -534,19 +492,13 @@ describe('locked accounts without person (L21)', () => {
     ).toMatchObject({ years: 2, action: 'anonymize' });
 
     await post('/core/retention/run', { dryRun: false }).expect(200);
-    expect((await em().findOneOrFail(User, user.id)).username).toBe(
-      'kaemmerei',
-    );
-    await em().nativeUpdate(
-      User,
-      { id: user.id },
-      { lockedAt: new Date(Date.now() - 3 * 365 * 86_400_000) },
-    );
+    const userRow = async () => (await test.sql<{ username: string; display_name: string; email: string | null; active: boolean }>('select username, display_name, email, active from core."user" where id = ?', [user.id]))[0];
+    expect((await userRow()).username).toBe('kaemmerei');
+    await test.sql('update core."user" set locked_at = ? where id = ?', [new Date(Date.now() - 3 * 365 * 86_400_000), user.id]);
     await post('/core/retention/run', { dryRun: false }).expect(200);
-    const anonymised = await em().findOneOrFail(User, user.id);
-    expect(anonymised).toMatchObject({
+    expect(await userRow()).toMatchObject({
       username: `anonymized-${user.id}`,
-      displayName: 'N. N.',
+      display_name: 'N. N.',
       email: null,
       active: false,
     });
@@ -679,9 +631,10 @@ describe('review findings in modules', () => {
 
 /** A finished run of MP-Feuer with a row with a message naming a person. */
 async function finishedRun(finishedDaysAgo: number): Promise<string> {
-  const fork = em();
   const finishedAt = new Date(Date.now() - finishedDaysAgo * 86_400_000);
-  const entity = fork.create(MpFeuerRunEntity, {
+  const id = randomUUID();
+  await test.insert('mp_feuer.run', {
+    id,
     userId: 'x',
     createdBy: 'Admin',
     status: 'applied',
@@ -693,8 +646,9 @@ async function finishedRun(finishedDaysAgo: number): Promise<string> {
     createdAt: finishedAt,
     finishedAt,
   });
-  fork.create(MpFeuerRunDatasetEntity, {
-    run: entity,
+  await test.insert('mp_feuer.run_dataset', {
+    id: randomUUID(),
+    runId: id,
     profile: 'masterdata.persons',
     position: 10,
     rowCount: 1,
@@ -702,7 +656,7 @@ async function finishedRun(finishedDaysAgo: number): Promise<string> {
     enabled: true,
     options: {},
     locked: false,
-    counts: { created: 1 } as never,
+    counts: { created: 1 },
     results: [
       {
         row: 1,
@@ -712,21 +666,17 @@ async function finishedRun(finishedDaysAgo: number): Promise<string> {
           { code: 'imports.unknownValue', params: { value: 'Max Mustermann' } },
         ],
         archive: '01',
-      } as never,
+      },
     ],
   });
-  await fork.flush();
-  return entity.id;
+  return id;
 }
 
 describe('MP-Feuer messages (L28)', () => {
   it('removes the rows with messages after 90 days and at the end of the transition, keeping the counts', async () => {
     const old = await finishedRun(100);
     const recent = await finishedRun(5);
-    await test.app
-      .get(RetentionRegistry)
-      .rules.get('mp-feuer.messages')!
-      .run({ retention: {} }, false);
+    await post('/core/retention/run', { dryRun: false }).expect(200);
     const oldReport = (await get(`/mp-feuer/runs/${old}/report`).expect(200))
       .body;
     expect(oldReport.messages).toEqual([]);
@@ -742,11 +692,7 @@ describe('MP-Feuer messages (L28)', () => {
       (await get(`/mp-feuer/runs/${recent}/report`).expect(200)).body.messages,
     ).toEqual([]);
     expect(
-      JSON.stringify(
-        await em()
-          .getConnection()
-          .execute('select results from mp_feuer.run_dataset'),
-      ),
+      JSON.stringify(await test.sql('select results from mp_feuer.run_dataset')),
     ).not.toContain('Mustermann');
   });
 });

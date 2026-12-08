@@ -16,7 +16,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   delete process.env.FORGA_TRUST_PROXY;
-  await test?.app.close();
+  await test?.close();
 });
 
 describe('behind a trusted TLS proxy', () => {

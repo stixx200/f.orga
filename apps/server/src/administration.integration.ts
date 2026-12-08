@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MailService, PasswordResetService } from '@forga/core-api';
 import { setUp, startTestApp, type TestApp, UI, TOKEN_FIELDS } from './testing/test-app';
 
 let test: TestApp;
@@ -41,7 +40,7 @@ beforeAll(async () => {
   ids.admin = ((await get('/core/session')).body as { user: { id: string } }).user.id;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('managing users with fewer permissions than the target', () => {
   it('cannot take over a more privileged account', async () => {
@@ -241,7 +240,7 @@ describe('invitations', () => {
     await put('/core/settings/brigade', { name: 'Feuerwehr Musterstadt', publicUrl: 'https://forga.example.org' }).expect(200);
     const invited = (await post('/core/users/invitations', { personId: ids.invitee, roles: [{ roleId: roles.member, departmentId: ids.musterstadt }] }).expect(201)).body;
     expect(invited).toMatchObject({ username: 'ines.test', displayName: 'Ines Test', email: 'ines.test@example.org', personId: ids.invitee, passwordSet: false });
-    const mail = test.app.get(MailService).sent.at(-1)!;
+    const mail = test.mail.sent.at(-1)!;
     expect(mail).toMatchObject({ to: 'ines.test@example.org', subject: 'f.orga: Einladung' });
     expect(mail.text).toContain('7 Tage');
     const token = /reset-password\?token=([\w-]+)/.exec(mail.text)![1];
@@ -269,11 +268,11 @@ describe('invitations', () => {
     await put(`/masterdata/persons/${ids.foreign}`, { ...(await get(`/masterdata/persons/${ids.foreign}`)).body, email: 'anna@example.org' }).expect(200);
     const second = (await post('/core/users/invitations/bulk', { personIds: [ids.foreign] }).expect(200)).body;
     expect(second.invited).toHaveLength(1);
-    expect(test.app.get(MailService).sent.at(-1)!.to).toBe('anna@example.org');
+    expect(test.mail.sent.at(-1)!.to).toBe('anna@example.org');
   });
 
   it('check the mail server first and leave no user behind when sending fails', async () => {
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const person = async (firstName: string) =>
       (await post('/masterdata/persons', { firstName, lastName: 'Mail', status: 'active', email: `${firstName.toLowerCase()}@example.org`, memberships: [{ departmentId: ids.musterstadt, from: '2020-01-01', primary: true }] }).expect(201)).body.id as string;
     const mara = await person('Mara');
@@ -308,7 +307,7 @@ describe('invitations', () => {
   });
 
   it('end earlier links when the invitation is sent again', async () => {
-    const mails = test.app.get(MailService).sent;
+    const mails = test.mail.sent;
     const malte = ((await get('/core/users')).body as { id: string; username: string }[]).find((u) => u.username === 'malte')!;
     const first = /reset-password\?token=([\w-]+)/.exec(mails.filter((m) => m.to === 'malte@example.org').at(-1)!.text)![1];
     await post(`/core/users/${malte.id}/invitation`, {}).expect(200);
@@ -322,7 +321,7 @@ describe('own profile', () => {
   it('changes the own e-mail address only with the password and a confirmed link', async () => {
     const commander = await login('kommandant');
     const profile = { language: 'de', receiveDigest: true };
-    const mails = test.app.get(MailService).sent;
+    const mails = test.mail.sent;
     await put('/core/profile', { ...profile, email: 'keine-adresse', currentPassword: 'kommandant-passwort-1' }, commander).expect(400);
     // Without (or with a wrong) password nothing changes: the address receives password reset links.
     expect((await put('/core/profile', { ...profile, email: 'angreifer@example.org' }, commander).expect(401)).body.code).toBe('auth.passwordRequired');
@@ -335,7 +334,6 @@ describe('own profile', () => {
     // A reset link sent before the change stops working once the new address is confirmed.
     await put(`/core/users/${ids.commander}`, { ...(await get(`/core/users/${ids.commander}`)).body, email: 'kurt@example.org' }).expect(200);
     await test.http.post('/api/core/password-reset').set(UI).send({ login: 'kommandant' }).expect(200);
-    await test.app.get(PasswordResetService).pending;
     const resetToken = /reset-password\?token=([\w-]+)/.exec(mails.at(-1)!.text)![1];
 
     const changed = await put('/core/profile', { ...profile, email: 'kurt.neu@example.org', currentPassword: 'kommandant-passwort-1' }, commander).expect(200);

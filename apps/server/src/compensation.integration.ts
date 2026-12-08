@@ -1,7 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CompensationSettings, DEFAULT_FUNCTION_ALLOWANCES, SAMPLE_STATUTE } from '@forga/compensation-contracts';
-import { EntityManager } from '@mikro-orm/core';
-import { DomainEvents } from '@forga/core-api';
 import { DUTY_KIND_TEMPLATE } from '@forga/duty-officer-contracts';
 import { MASTERDATA_EVENTS } from '@forga/masterdata-contracts';
 import { INCIDENTS_EVENTS, type ReportReleasedEvent } from '@forga/incidents-contracts';
@@ -63,17 +61,17 @@ beforeAll(async () => {
   await put('/core/settings/compensation.general', { ...empty, ...SAMPLE_STATUTE }).expect(200);
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('compensation', () => {
   it('collects items from released reports and closed training sessions', async () => {
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, released([
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, released([
       { personId: ids.jonas, amount: 45 },
       { personId: ids.max, amount: 45, lossOfEarnings: true },
       { personId: ids.lena, amount: 0, duringWorkingHours: true },
     ]));
     // Released again at the second level: nothing doubles.
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, { ...released([
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, { ...released([
       { personId: ids.jonas, amount: 45 },
       { personId: ids.max, amount: 45, lossOfEarnings: true },
       { personId: ids.lena, amount: 0, duringWorkingHours: true },
@@ -172,7 +170,7 @@ describe('compensation', () => {
 
   it('corrects amounts already paid out with the difference in the next run', async () => {
     // The report is unlocked, Jonas gets more hours, Max is removed.
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, released([
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, released([
       { personId: ids.jonas, amount: 60, hours: 4 },
       { personId: ids.lena, amount: 0, duringWorkingHours: true },
     ]));
@@ -279,7 +277,7 @@ describe('compensation', () => {
       reportId: `01a16846-0000-7000-8000-00000000d00${n}`,
       dispatchNumber: `2026-90${n}`,
     });
-    const publish = (e: ReportReleasedEvent) => test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, e);
+    const publish = (e: ReportReleasedEvent) => test.events.publish(INCIDENTS_EVENTS.reportReleased, e);
     const items = async () => ((await get(`/compensation/persons/${paul}/items?year=2026`).expect(200)).body as { label: string; kind: string; amount: number }[]).toSorted((a, b) => a.label.localeCompare(b.label));
 
     await configure({ maxPerService: 60, maxPerDay: 100, refreshment: { afterHours: 4, amount: 10 } });
@@ -327,19 +325,18 @@ describe('compensation', () => {
     expect(await courseItems()).toEqual([]);
 
     // Already paid out: a correction item reverses the amount in the next run.
-    const bus = test.app.get(DomainEvents);
+    const bus = test.events;
     await bus.publish(MASTERDATA_EVENTS.coursePassed, { personId: ids.lena, course: 'squad-leader', courseName: 'Truppführer', passedOn: '2026-09-20', attendanceId: squadLeader.id });
     const [item] = (await courseItems()) as unknown as { id: string }[];
-    const sql = test.app.get(EntityManager).getConnection();
     const runId = '01a16846-0000-7000-8000-0000000c0099';
-    await sql.execute(`insert into compensation.run (id, number, "from", "to", status, created_at, version) values ('${runId}', '2026-99', '2026-09-01', '2026-09-30', 'paid', now(), 1)`);
-    await sql.execute(`update compensation.item set run_id = '${runId}' where id = '${item.id}'`);
+    await test.sql(`insert into compensation.run (id, number, "from", "to", status, created_at, version) values ('${runId}', '2026-99', '2026-09-01', '2026-09-30', 'paid', now(), 1)`);
+    await test.sql(`update compensation.item set run_id = '${runId}' where id = '${item.id}'`);
     await bus.publish(MASTERDATA_EVENTS.courseRevoked, { personId: ids.lena, course: 'squad-leader', attendanceId: squadLeader.id });
     expect((await courseItems()).map((i) => [i.amount, i.correction])).toEqual(expect.arrayContaining([[70, false], [-70, true]]));
   });
 
   it('defers open amounts to the next run, enters several amounts at once, and lets the commander approve the run', async () => {
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, {
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, {
       ...released([{ personId: ids.jonas, amount: 30, lossOfEarnings: true, from: '2026-12-05T08:00:00Z', to: '2026-12-05T10:00:00Z' }, { personId: ids.lena, amount: 30, lossOfEarnings: true, from: '2026-12-05T08:00:00Z', to: '2026-12-05T10:00:00Z' }]),
       reportId: '01a16846-0000-7000-8000-00000000f001', dispatchNumber: '2026-999',
     });
@@ -403,7 +400,7 @@ describe('compensation', () => {
   });
 
   it('keeps open items in their draft run when a report is released again, and withdraws them when it is unlocked', async () => {
-    const bus = test.app.get(DomainEvents);
+    const bus = test.events;
     const event: ReportReleasedEvent = {
       ...released([{ personId: ids.lena, amount: 30, lossOfEarnings: true, from: '2027-02-05T08:00:00Z', to: '2027-02-05T10:00:00Z' }, { personId: ids.jonas, amount: 30, from: '2027-02-05T08:00:00Z', to: '2027-02-05T10:00:00Z' }]),
       reportId: '01a16846-0000-7000-8000-00000000e001', dispatchNumber: '2027-001',
@@ -427,8 +424,7 @@ describe('compensation', () => {
     expect(detail.deferred).toEqual([expect.objectContaining({ id: jonas.id, amount: 35 })]);
 
     // Unlocked for correction: the open items are withdrawn; an amount already paid out is reversed.
-    const sql = test.app.get(EntityManager).getConnection();
-    await sql.execute(`update compensation.item set run_id = '${ids.run}', deferred_from = null where id = '${jonas.id}'`);
+    await test.sql(`update compensation.item set run_id = '${ids.run}', deferred_from = null where id = '${jonas.id}'`);
     await bus.publish(INCIDENTS_EVENTS.reportUnlocked, { reportId: event.reportId, incidentId: event.incidentId, reason: 'Korrektur' });
     const after = ((await get('/compensation/items?open=true').expect(200)).body as { label: string; personId: string; amount: number; correction: boolean }[]).filter((i) => i.label.startsWith('2027-001'));
     expect(after).toEqual([expect.objectContaining({ personId: ids.jonas, amount: -35, correction: true })]);

@@ -33,7 +33,7 @@ afterEach(() => {
   delete process.env.FORGA_STAGE;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('injured persons', () => {
   it('stay hidden for readers when the report is read, printed or exported', async () => {
