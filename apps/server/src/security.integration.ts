@@ -194,6 +194,7 @@ describe('modules', () => {
     const restart = async () => {
       process.env.FORGA_INSTANCE = `restart-${Date.now()}`;
       await http.get('/api/core/health').expect(200);
+      delete process.env.FORGA_INSTANCE;
     };
     // Restart after an upgrade from a version without bookkeeping: only a baseline is recorded.
     await test.sql(`update core.module set granted_templates = null where id = 'training'`);
