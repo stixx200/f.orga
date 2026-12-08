@@ -8,4 +8,5 @@ export * from './lib/equal';
 export * from './lib/format';
 export * from './lib/maintenance';
 export * from './lib/step-up';
+export * from './lib/saved-filters';
 export * from './lib/stored-filters';

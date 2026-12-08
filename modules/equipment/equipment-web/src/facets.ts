@@ -1,4 +1,7 @@
-import type { Category } from '@forga/equipment-contracts';
+import type { Category, Item } from '@forga/equipment-contracts';
+
+/** Key of the place of an item for the place filter: its vehicle, else its station, else `none`. */
+export const placeKey = (item: Pick<Item, 'vehicleId' | 'stationId'>): string => (item.vehicleId ? `v:${item.vehicleId}` : item.stationId ? `s:${item.stationId}` : 'none');
 
 /** A category and all categories below it. */
 export function withSubcategories(categories: Category[], key: string): Set<string> {

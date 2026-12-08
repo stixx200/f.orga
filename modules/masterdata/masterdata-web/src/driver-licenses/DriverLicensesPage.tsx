@@ -2,8 +2,8 @@ import { Button, Chip, Group, Select, Stack, Text, TextInput } from '@mantine/co
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { classNames, type DriverLicenseOverviewRow, type DriverLicenseState } from '@forga/masterdata-contracts';
-import { can, formatDate, useSession, useTranslation } from '@forga/web-sdk';
-import { DataTable, matchesSearch, PageHeader, StatusBadge } from '@forga/web-ui';
+import { can, formatDate, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
+import { DataTable, matchesSearch, PageHeader, SavedFilters, StatusBadge } from '@forga/web-ui';
 import { today, useCatalogNames, useDepartments } from '../api';
 import { SETTINGS, STATE_TONES, useLicenseFile, useLicenseOverview } from './api';
 import { CheckDialog, RequestDialog } from './dialogs';
@@ -32,10 +32,12 @@ export function DriverLicensesPage() {
   const { data: overview, isLoading } = useLicenseOverview();
   const { data: departments = [] } = useDepartments();
   const qualificationName = useCatalogNames('qualification');
-  const [view, setView] = useState<View>('all');
-  const [query, setQuery] = useState('');
-  const [departmentId, setDepartmentId] = useState<string | null>(null);
-  const [method, setMethod] = useState<string | null>(null);
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.driver-licenses', { view: 'all' as View, query: '', departmentId: null as string | null, method: null as string | null });
+  const { view, query, departmentId, method } = filters;
+  const setView = (value: View) => setFilters({ view: value });
+  const setQuery = (value: string) => setFilters({ query: value });
+  const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
+  const setMethod = (value: string | null) => setFilters({ method: value });
   const [dialog, setDialog] = useState<{ personId: string; kind: 'check' | 'request' } | null>(null);
   const [day] = useState(today);
   const rows = useMemo(() => overview?.rows ?? [], [overview]);
@@ -97,6 +99,9 @@ export function DriverLicensesPage() {
           onChange={setMethod}
           clearable
         />
+      </Group>
+      <Group justify="flex-end">
+        <SavedFilters pageKey="masterdata.driver-licenses" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<DriverLicenseOverviewRow>
         rows={filtered}

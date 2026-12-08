@@ -2,8 +2,8 @@ import { Button, Chip, Group, MultiSelect, Stack, Text, TextInput } from '@manti
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Item } from '@forga/clothing-contracts';
-import { can, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, PhotoThumb, usePhotoIndex } from '@forga/web-ui';
+import { can, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
+import { DataTable, PageHeader, PhotoThumb, SavedFilters, usePhotoIndex } from '@forga/web-ui';
 import { MANAGE, useArticleName, useArticles, useItems, usePersonName } from '../api';
 import { BlockBadges, Due, ItemStatusBadge } from '../parts';
 import { ItemDialog } from './ItemDialog';
@@ -16,10 +16,12 @@ export function ItemsPage() {
   const navigate = useNavigate();
   const localized = useLocalized();
   const session = useSession().data;
-  const [view, setView] = useState<View>('stock');
-  const [articleKeys, setArticleKeys] = useState<string[]>([]);
-  const [sizes, setSizes] = useState<string[]>([]);
-  const [query, setQuery] = useState('');
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('clothing.items', { view: 'stock' as View, articleKeys: [] as string[], sizes: [] as string[], query: '' });
+  const { view, articleKeys, sizes, query } = filters;
+  const setView = (value: View) => setFilters({ view: value });
+  const setArticleKeys = (value: string[]) => setFilters({ articleKeys: value });
+  const setSizes = (value: string[]) => setFilters({ sizes: value });
+  const setQuery = (value: string) => setFilters({ query: value });
   const [adding, setAdding] = useState(false);
   const { data: articles = [] } = useArticles();
   const { data: all = [], isLoading } = useItems({ status: view === 'all' ? undefined : view, q: query.trim() || undefined });
@@ -77,6 +79,9 @@ export function ItemsPage() {
           clearable
           searchable
         />
+      </Group>
+      <Group justify="flex-end">
+        <SavedFilters pageKey="clothing.items" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<Item>
         rows={items}

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import type { Incident, ReportStatus } from '@forga/incidents-contracts';
 import { can, formatDateTime, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, matchesSearch, PageHeader, ResetFilters } from '@forga/web-ui';
+import { DataTable, matchesSearch, PageHeader, SavedFilters } from '@forga/web-ui';
 import { type IncidentFilter, READ, RELEASE, useDepartments, useIncidents, useNames, WRITE } from '../api';
 import { CreateIncidentDialog } from './CreateIncidentDialog';
 import { DepartmentBadge, incidentStatus, keywordLabel, locationLabel, ReportStatusBadge } from '../parts';
@@ -25,7 +25,7 @@ export function IncidentsPage() {
   const [params, setParams] = useSearchParams();
   const [thisYear] = useState(() => String(new Date().getFullYear()));
   // The filters stay when the user opens a report and comes back; `?view=` and `?year=` (links from elsewhere) win.
-  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' });
   useEffect(() => {
     const linked = params.get('view');
     const linkedYear = params.get('year');
@@ -78,7 +78,7 @@ export function IncidentsPage() {
           ))}
         </Group>
       </Chip.Group>
-      {filtersChanged && <Group justify="flex-end"><ResetFilters changed={filtersChanged} onReset={resetFilters} /></Group>}
+      <Group justify="flex-end"><SavedFilters pageKey="incidents.list" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} /></Group>
       <Group grow align="end">
         <TextInput type="search" label={t('incidents.search')} placeholder={t('incidents.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <Select label={t('incidents.year')} data={years} value={year} onChange={(value) => setYear(value ?? year)} allowDeselect={false} />

@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { PersonSummary } from '@forga/masterdata-contracts';
 import { can, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, matchesSearch, PageHeader, ResetFilters, StatusBadge, type Tone } from '@forga/web-ui';
+import { DataTable, matchesSearch, PageHeader, SavedFilters, StatusBadge, type Tone } from '@forga/web-ui';
 import { READ, useCatalog, useCatalogNames, useDepartments, useGroups, useMyGroups, usePersons, WRITE } from '../api';
 import { HonorCertificatesDialog } from './HonorCertificatesDialog';
 
@@ -31,7 +31,7 @@ export function PersonsPage() {
   const [search, setSearchParams] = useSearchParams();
   const initialQuery = search.get('q') ?? '';
   // The filters stay when the user opens a person and comes back; a search from outside (`?q=`) starts a new search.
-  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false });
   useEffect(() => {
     if (!initialQuery) return;
     setFilters({ statuses: STATUSES.filter((s) => s !== 'left'), query: initialQuery, chosenDepartments: [], groupIds: [], qualifications: [], ranks: [], certificates: false });
@@ -126,7 +126,7 @@ export function PersonsPage() {
           )}
         </Group>
       </Chip.Group>
-      {filtersChanged && <Group justify="flex-end"><ResetFilters changed={filtersChanged} onReset={resetFilters} /></Group>}
+      <Group justify="flex-end"><SavedFilters pageKey="masterdata.persons" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} /></Group>
       <Group grow align="end">
         <TextInput type="search" label={t('persons.search')} placeholder={t('persons.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <MultiSelect label={t('persons.department')} placeholder={departmentIds.length ? undefined : t('persons.allDepartments')} data={departments.filter((d) => offered.departments.has(d.id)).map((d) => ({ value: d.id, label: d.name }))} value={departmentIds} onChange={setDepartmentIds} clearable searchable />

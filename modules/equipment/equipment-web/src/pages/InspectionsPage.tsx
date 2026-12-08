@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router';
 import { useEffect } from 'react';
 import type { Due, Item } from '@forga/equipment-contracts';
 import { apiUrl, formatDate, localDate, useLocalized, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, Panel, ResetFilters } from '@forga/web-ui';
+import { DataTable, PageHeader, Panel, SavedFilters } from '@forga/web-ui';
 import { useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePlace } from '../api';
 import { DueDate } from '../parts';
 
@@ -24,7 +24,7 @@ export function InspectionsPage() {
   const { data: departments = [] } = useDepartments();
   // The filters stay when the user opens an item and comes back; `until` is `'default'` until the date was changed.
   // A date chosen on an earlier day starts over with the default (the days of the period move on).
-  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('equipment.due', { departmentId: null as string | null, until: 'default' as string | null, untilChosenOn: null as string | null, grouped: true });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('equipment.due', { departmentId: null as string | null, until: 'default' as string | null, untilChosenOn: null as string | null, grouped: true });
   const { departmentId, grouped } = filters;
   const until = filters.until === 'default' ? soon : filters.until;
   const today = localDate();
@@ -63,7 +63,7 @@ export function InspectionsPage() {
         <DateInput label={t('duePage.until')} value={until} onChange={(value) => setFilters({ until: value, untilChosenOn: today })} valueFormat="DD.MM.YYYY" clearable />
         <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={(value) => setFilters({ departmentId: value })} clearable />
         <Switch label={t('duePage.group')} checked={grouped} onChange={(e) => setFilters({ grouped: e.currentTarget.checked })} mb={8} />
-        <ResetFilters changed={filtersChanged} onReset={resetFilters} />
+        <SavedFilters pageKey="equipment.due" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       {grouped && rows.length > 0 ? (
         groups.map((group) => (
