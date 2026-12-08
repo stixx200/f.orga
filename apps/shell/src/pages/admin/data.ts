@@ -46,3 +46,32 @@ export function usePersons() {
 }
 
 export const personLabel = (p: PersonOption) => `${p.lastName}, ${p.firstName}${p.personnelNumber ? ` (${p.personnelNumber})` : ''}`;
+
+/** What the page needs to know to offer the directory (Active Directory) for accounts; `null` where it is not offered. */
+export interface DirectoryStatus {
+  available: boolean;
+  enabled: boolean;
+  /** Switched on and complete: accounts can sign in with it. */
+  usable: boolean;
+  problems: string[];
+  mode: 'listed' | 'all';
+  serviceAccount: boolean;
+  groupSet: boolean;
+  domain: string;
+  upnSuffix: string;
+}
+
+export const DIRECTORY_STATUS_KEY = ['core', 'settings', 'directory', 'status'] as const;
+
+/**
+ * The state of the directory for the page of the users and the overview of the sign-in. Only the Rust backend has it:
+ * another backend answers 404 (and a user without the right 403): then there is no directory to offer.
+ */
+export function useDirectoryStatus() {
+  return useQuery({
+    queryKey: DIRECTORY_STATUS_KEY,
+    queryFn: () => api<DirectoryStatus>('core/settings/directory/status').catch(() => null),
+    retry: false,
+    staleTime: 30_000,
+  });
+}

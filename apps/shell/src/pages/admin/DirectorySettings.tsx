@@ -2,8 +2,8 @@ import { Button, Group, MultiSelect, NumberInput, PasswordInput, Select, SimpleG
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ApiError, api, send, useTranslation } from '@forga/web-sdk';
-import { Notice, notifySuccess, Panel, useAction } from '@forga/web-ui';
-import { useUsers } from './data';
+import { Notice, notifySuccess, useAction } from '@forga/web-ui';
+import { USERS_KEY, useUsers } from './data';
 
 /** The section `directory` (sign-in with Active Directory); the password of the service account is write-only. */
 interface DirectoryValue {
@@ -38,9 +38,9 @@ export function DirectorySettings() {
   if (section.error) {
     const missing = section.error instanceof ApiError && section.error.status === 404;
     return (
-      <Panel title={t('settings.directory.title')} maw={880}>
+      <Stack gap="sm">
         <Notice kind={missing ? 'info' : 'error'}>{t(missing ? 'settings.directory.unavailable' : 'settings.directory.loadFailed')}</Notice>
-      </Panel>
+      </Stack>
     );
   }
   return <DirectoryForm initial={section.data!} />;
@@ -59,14 +59,14 @@ function DirectoryForm({ initial }: { initial: DirectoryValue }) {
     // An empty password keeps the stored one.
     return { ...rest, urls, ...(bindPassword ? { bindPassword } : {}) };
   };
-  const save = useAction(() => send('PUT', 'core/settings/directory', body()), { success: t('settings.saved'), invalidate: [key] });
+  const save = useAction(() => send('PUT', 'core/settings/directory', body()), { success: t('settings.saved'), invalidate: [key, USERS_KEY] });
   const test = useAction(() => send<{ server: string; secure: boolean; serviceAccount: boolean; usersFound: number | null }>('POST', 'core/settings/directory/test'), {
     onSuccess: (r) => notifySuccess(t(r.secure ? 'settings.directory.testOk' : 'settings.directory.testOkPlain', { server: r.server })),
   });
   const plain = urls.some((u) => u.toLowerCase().startsWith('ldap://')) && !value.startTls;
   const userOptions = users.filter((u) => u.active).map((u) => ({ value: u.id, label: `${u.displayName} (${u.username})` }));
   return (
-    <Panel title={t('settings.directory.title')} maw={880}>
+    <Stack gap="sm">
       <Text size="sm" c="dimmed" mb="md">{t('settings.directory.intro')}</Text>
       <form
         onSubmit={(event) => {
@@ -114,6 +114,6 @@ function DirectoryForm({ initial }: { initial: DirectoryValue }) {
           </Group>
         </Stack>
       </form>
-    </Panel>
+    </Stack>
   );
 }

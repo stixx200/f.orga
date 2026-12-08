@@ -1,72 +1,23 @@
 import { Anchor, Button, FileButton, Group, NumberInput, PasswordInput, Select, SimpleGrid, Stack, Switch, Tabs, Text, TextInput } from '@mantine/core';
 import { IconDownload } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
-import type { BrigadeSettings, OidcSettings, ReminderSettings, SmtpSettings } from '@forga/core-contracts';
+import { useState } from 'react';
+import type { BrigadeSettings, ReminderSettings, SmtpSettings } from '@forga/core-contracts';
 import { api, can, send, upload as uploadFile, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
 import { Notice, notifySuccess, PageHeader, Panel, useAction } from '@forga/web-ui';
 import type { LoadedModule } from '../../modules';
 import { RetentionSettings } from './RetentionSettings';
-import { DirectorySettings } from './DirectorySettings';
+import { SectionForm } from './settings-form';
 import { SecuritySettings } from './SecuritySettings';
-
-const key = (section: string) => ['core', 'settings', section] as const;
-
-function useSection<T>(section: string) {
-  return useQuery({ queryKey: key(section), queryFn: () => api<T | null>(`core/settings/${section}`) });
-}
-
-/** A form for one settings section; the stored value is loaded before the form is shown. */
-function SectionForm<T extends object>({ section, defaults, children }: { section: string; defaults: T; children: (value: T, set: <K extends keyof T>(k: K, v: T[K]) => void) => ReactNode }) {
-  const { data, isLoading } = useSection<T>(section);
-  if (isLoading) return null;
-  return <SectionFormLoaded section={section} initial={{ ...defaults, ...data }}>{children}</SectionFormLoaded>;
-}
-
-function SectionFormLoaded<T extends object>({ section, initial, children }: { section: string; initial: T; children: (value: T, set: <K extends keyof T>(k: K, v: T[K]) => void) => ReactNode }) {
-  const { t } = useTranslation('shell');
-  const { t: common } = useTranslation('common');
-  const [value, setValue] = useState<T>(initial);
-  const save = useAction((input: T) => send('PUT', `core/settings/${section}`, input), { success: t('settings.saved'), invalidate: [key(section)] });
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        save.mutate(value);
-      }}
-    >
-      <Stack gap="md">
-        {children(value, (k, v) => setValue((current) => ({ ...current, [k]: v })))}
-        <Group justify="flex-end">
-          <Button type="submit" loading={save.isPending}>{common('actions.save')}</Button>
-        </Group>
-      </Stack>
-    </form>
-  );
-}
+import { SignInSettings } from './SignInSettings';
 
 const BRIGADE_DEFAULTS: BrigadeSettings = { name: '', street: '', postalCode: '', city: '', phone: '', fax: '', website: '', email: '', municipality: '', population: null, publicUrl: '' };
-const TABS = ['brigade', 'smtp', 'reminders', 'security', 'retention', 'oidc', 'directory', 'export'];
+const TABS = ['brigade', 'smtp', 'reminders', 'security', 'retention', 'signin', 'export'];
+/** The former tabs of the municipal account and of Active Directory are sections of the tab `signin` now. */
+const OLD_TABS: Record<string, 'oidc' | 'directory'> = { oidc: 'oidc', directory: 'directory' };
 
-/** Warnings and the connection test of the OIDC settings. */
-function OidcChecks({ matchBy }: { matchBy: OidcSettings['matchBy'] }) {
-  const { t } = useTranslation('shell');
-  const { data: brigade } = useSection<BrigadeSettings>('brigade');
-  const test = useAction(() => send<{ issuer: string }>('POST', 'core/settings/oidc/test'), { onSuccess: (r) => notifySuccess(t('settings.oidc.testOk', { issuer: r.issuer })) });
-  return (
-    <Stack gap="sm">
-      {matchBy === 'username' && <Notice kind="warning">{t('settings.oidc.usernameWarning')}</Notice>}
-      {brigade && !brigade.publicUrl && <Notice kind="warning">{t('settings.oidc.noPublicUrl')}</Notice>}
-      <Text size="xs" c="dimmed">{t('settings.oidc.adminHint')}</Text>
-      <Group>
-        <Button variant="default" loading={test.isPending} onClick={() => test.mutate(undefined)}>{t('settings.oidc.test')}</Button>
-      </Group>
-    </Stack>
-  );
-}
 const SMTP_DEFAULTS: SmtpSettings = { host: '', port: 587, starttls: true, username: '', password: '', sender: '' };
 const REMINDER_DEFAULTS: ReminderSettings = { enabled: true, weekday: 1, hour: 7 };
-const OIDC_DEFAULTS: OidcSettings = { enabled: false, issuer: '', clientId: '', clientSecret: '', scopes: 'openid email profile', matchBy: 'email', buttonLabel: { de: 'Mit Konto der Gemeinde anmelden', en: 'Sign in with the municipal account' }, stepUpViaProvider: false };
 
 export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
   const { t } = useTranslation('shell');
@@ -78,10 +29,9 @@ export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
     const module = modules.find((m) => m.info.id === id);
     return module ? localized(module.info.name) : id;
   };
-  const [tab, setTab] = useState(() => {
-    const requested = new URLSearchParams(window.location.search).get('tab');
-    return requested && TABS.includes(requested) ? requested : 'brigade';
-  });
+  const requested = new URLSearchParams(window.location.search).get('tab') ?? '';
+  const signInFocus = OLD_TABS[requested] ?? null;
+  const [tab, setTab] = useState(() => (signInFocus ? 'signin' : TABS.includes(requested) ? requested : 'brigade'));
   const weekdays = [1, 2, 3, 4, 5, 6, 7].map((day) => ({ value: String(day), label: t(`settings.weekdays.${day}`) }));
   return (
     <Stack gap="lg">
@@ -93,8 +43,7 @@ export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
           <Tabs.Tab value="reminders">{t('settings.tabs.reminders')}</Tabs.Tab>
           <Tabs.Tab value="security">{t('settings.tabs.security')}</Tabs.Tab>
           <Tabs.Tab value="retention">{t('settings.tabs.retention')}</Tabs.Tab>
-          <Tabs.Tab value="oidc">{t('settings.tabs.oidc')}</Tabs.Tab>
-          <Tabs.Tab value="directory">{t('settings.tabs.directory')}</Tabs.Tab>
+          <Tabs.Tab value="signin">{t('settings.tabs.signin')}</Tabs.Tab>
           {can(session, 'core.data.export') && <Tabs.Tab value="export">{t('settings.tabs.export')}</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="security">
@@ -167,32 +116,8 @@ export function SettingsPage({ modules }: { modules: LoadedModule[] }) {
             </SectionForm>
           </Panel>
         </Tabs.Panel>
-        <Tabs.Panel value="oidc">
-          <Panel title={t('settings.oidc.title')} maw={880}>
-            <Text size="sm" c="dimmed" mb="md">{t('settings.oidc.intro')}</Text>
-            <SectionForm section="oidc" defaults={OIDC_DEFAULTS}>
-              {(v, set) => (
-                <>
-                  <Switch label={t('settings.oidc.enabled')} checked={v.enabled} onChange={(e) => set('enabled', e.currentTarget.checked)} />
-                  <TextInput label={t('settings.oidc.issuer')} description={t('settings.oidc.issuerHint')} value={v.issuer} onChange={(e) => set('issuer', e.currentTarget.value)} />
-                  <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                    <TextInput label={t('settings.oidc.clientId')} value={v.clientId} onChange={(e) => set('clientId', e.currentTarget.value)} autoComplete="off" />
-                    <PasswordInput label={t('settings.oidc.clientSecret')} description={t('settings.smtp.passwordHint')} value={v.clientSecret ?? ''} onChange={(e) => set('clientSecret', e.currentTarget.value)} autoComplete="new-password" />
-                    <TextInput label={t('settings.oidc.scopes')} value={v.scopes} onChange={(e) => set('scopes', e.currentTarget.value)} />
-                    <Select label={t('settings.oidc.matchBy')} data={(['email', 'username'] as const).map((m) => ({ value: m, label: t(`settings.oidc.match.${m}`) }))} value={v.matchBy} onChange={(m) => m && set('matchBy', m as OidcSettings['matchBy'])} allowDeselect={false} />
-                    <TextInput label={t('settings.oidc.labelDe')} value={v.buttonLabel.de} onChange={(e) => set('buttonLabel', { ...v.buttonLabel, de: e.currentTarget.value })} />
-                    <TextInput label={t('settings.oidc.labelEn')} value={v.buttonLabel.en} onChange={(e) => set('buttonLabel', { ...v.buttonLabel, en: e.currentTarget.value })} />
-                  </SimpleGrid>
-                  <Switch label={t('settings.oidc.stepUpViaProvider')} description={t('settings.oidc.stepUpViaProviderHint')} checked={v.stepUpViaProvider} onChange={(e) => set('stepUpViaProvider', e.currentTarget.checked)} />
-                  <Text size="xs" c="dimmed">{t('settings.oidc.redirect')}</Text>
-                  <OidcChecks matchBy={v.matchBy} />
-                </>
-              )}
-            </SectionForm>
-          </Panel>
-        </Tabs.Panel>
-        <Tabs.Panel value="directory">
-          <DirectorySettings />
+        <Tabs.Panel value="signin">
+          <SignInSettings focus={signInFocus} onOpenTab={setTab} />
         </Tabs.Panel>
         <Tabs.Panel value="export">
           <Panel title={t('settings.export.title')} maw={880}>

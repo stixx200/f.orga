@@ -20,6 +20,7 @@ const put = (path: string, body: unknown, cookie = admin) => test.http.put(`/api
 const get = (path: string, cookie = admin) => test.http.get(`/api${path}`).set('Cookie', cookie);
 const login = (username: string, password: string) => test.http.post('/api/core/login').set(UI).send({ username, password });
 const AD_PASSWORD = 'Sommer-2026!';
+const cookieOf = (response: { headers: Record<string, unknown> }) => String(response.headers['set-cookie']).split(';')[0];
 
 const settings = (extra: object = {}) => ({
   enabled: true,
@@ -168,8 +169,6 @@ describe.skipIf(!enabled)('sign-in with Active Directory', () => {
     expect(change.status).toBe(403);
     expect(change.body.code).toBe('auth.directoryManagedPassword');
   });
-
-  const cookieOf = (response: { headers: Record<string, unknown> }) => String(response.headers['set-cookie']).split(';')[0];
 
   it('says whether the directory can be offered for new accounts, to those who manage users only', async () => {
     await put('/core/settings/directory', settings({ users: [userId] })).expect(200);
