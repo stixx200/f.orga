@@ -8,8 +8,9 @@ test('the ways to sign in are on one tab with their state', async ({ browser }) 
   await page.getByRole('tab', { name: 'Anmeldung' }).click();
   const overview = page.getByRole('table');
   for (const way of ['Benutzername und Passwort', 'Konto der Gemeinde (OIDC)', 'Active Directory']) await expect(overview.getByRole('rowheader', { name: way })).toBeVisible();
-  await expect(overview.getByRole('row', { name: /Benutzername und Passwort/ })).toContainText('Aktiv');
-  await expect(overview.getByRole('row', { name: /Konto der Gemeinde/ })).toContainText('Aus');
+  const rowOf = (way: string) => overview.getByRole('row').filter({ has: page.getByRole('rowheader', { name: way, exact: true }) });
+  await expect(rowOf('Benutzername und Passwort')).toContainText('Aktiv');
+  await expect(rowOf('Konto der Gemeinde (OIDC)')).toContainText('Aus');
 
   // The former tab of the municipal account opens the page with that section.
   await page.goto('/admin/settings?tab=oidc');
@@ -19,7 +20,7 @@ test('the ways to sign in are on one tab with their state', async ({ browser }) 
   // Active Directory: only the Rust backend has it, the others say so.
   await page.goto('/admin/settings?tab=directory');
   await expect(page.getByRole('tab', { name: 'Anmeldung', selected: true })).toBeVisible();
-  const state = overview.getByRole('row', { name: /Active Directory/ });
+  const state = rowOf('Active Directory');
   await expect(state).toContainText(/Nicht verfügbar|Aus/);
 });
 
@@ -58,12 +59,12 @@ test('a user from Active Directory is searched and created without a password', 
     try {
       await api(page, 'PUT', 'core/settings/directory', settings);
       await page.goto('/admin/settings?tab=directory');
-      await expect(page.getByRole('row', { name: /Active Directory/ })).toContainText('Aktiv');
+      await expect(page.getByRole('table').getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Active Directory', exact: true }) })).toContainText('Aktiv');
       await page.getByRole('button', { name: 'Verbindung testen' }).click();
       await expect(page.getByText(/Verbindung zu .* funktioniert/)).toBeVisible();
 
       await page.goto('/admin/users');
-      await page.getByRole('button', { name: 'Neuer Benutzer' }).click();
+      await page.getByRole('button', { name: /^\+ Benutzer anlegen$/ }).click();
       await page.getByRole('switch', { name: 'Konto kommt aus dem Active Directory' }).click();
       // No password for such an account.
       await expect(page.getByLabel(/^Passwort/)).toHaveCount(0);
@@ -76,7 +77,7 @@ test('a user from Active Directory is searched and created without a password', 
       await expect(page.getByRole('row', { name: /mmuster/ })).toContainText('Active Directory');
 
       // An unknown name is said so, and the account can still be created.
-      await page.getByRole('button', { name: 'Neuer Benutzer' }).click();
+      await page.getByRole('button', { name: /^\+ Benutzer anlegen$/ }).click();
       await page.getByRole('switch', { name: 'Konto kommt aus dem Active Directory' }).click();
       await page.getByLabel(/^Benutzername/).fill('niemand');
       await page.getByRole('button', { name: 'Im Active Directory suchen' }).click();
