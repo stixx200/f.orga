@@ -104,7 +104,7 @@ export function addSavedFilter(filters: SavedFilter[], name: string, values: Rec
   const savedAt = (options.now ?? new Date()).toISOString();
   if (existing) {
     if (!options.overwrite) return { ok: false, error: 'exists' };
-    return { ok: true, replaced: true, filters: filters.map((f) => (f.id === existing.id ? { ...f, name: trimmed, values, savedAt } : f)) };
+    return { ok: true, replaced: true, filters: filters.map((f) => (f.id === existing.id ? { ...f, values, savedAt } : f)) };
   }
   if (filters.length >= MAX_SAVED_FILTERS) return { ok: false, error: 'limit' };
   const id = options.id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;

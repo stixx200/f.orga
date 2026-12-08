@@ -26,7 +26,7 @@ test('saved filters of the item list', async ({ browser }) => {
   const menu = officer.getByRole('dialog', { name: 'Gespeicherte Filter' });
   await menu.getByLabel('Name des Filters').fill(filterName);
   await menu.getByLabel('Name des Filters').press('Enter');
-  await expect(officer.getByText(`Filter „${filterName}“ gespeichert`)).toBeVisible();
+  await expect(officer.getByText('Filter gespeichert')).toBeVisible();
 
   // Reset: the search field is empty, the filter is still saved.
   await officer.getByRole('button', { name: 'Filter zurücksetzen' }).click();
@@ -47,7 +47,7 @@ test('saved filters of the item list', async ({ browser }) => {
   await menu.getByRole('button', { name: 'Speichern', exact: true }).click();
   await expect(menu.getByText(`Es gibt schon einen Filter „${filterName}“. Ersetzen?`)).toBeVisible();
   await menu.getByRole('button', { name: 'Ersetzen' }).click();
-  await expect(officer.getByText(`Filter „${filterName}“ gespeichert`).first()).toBeVisible();
+  await expect(officer.getByText('Filter gespeichert').first()).toBeVisible();
 
   // Remove it after a question.
   await officer.getByRole('button', { name: 'Gespeicherte Filter' }).click();
@@ -56,6 +56,8 @@ test('saved filters of the item list', async ({ browser }) => {
   await expect(menu.getByRole('button', { name: 'Behalten' })).toBeFocused();
   await menu.getByRole('button', { name: 'Entfernen', exact: true }).click();
   await expect(menu.getByRole('button', { name: `„${filterName}“ anwenden` })).toBeHidden();
+  // The focus is not lost: it moves to the name field.
+  await expect(menu.getByLabel('Name des Filters')).toBeFocused();
   await officer.keyboard.press('Escape');
 
   await officer.getByRole('button', { name: 'Filter zurücksetzen' }).click();
@@ -64,7 +66,8 @@ test('saved filters of the item list', async ({ browser }) => {
 
 /**
  * The location filter: the test makes its own location and item, so it does not depend on the seed data. One location
- * leaves only the items there, and the value of the "Standort" column of every row names it.
+ * leaves only the items there, and the value of the "Standort" column of every row names it. The filter offers what the column shows: named locations,
+ * stations and vehicles.
  */
 test('location filter of the item list', async ({ browser }) => {
   const officer = await login(browser, USERS.equipmentOfficer);
@@ -98,6 +101,16 @@ test('location filter of the item list', async ({ browser }) => {
     const places = await dataRows.locator('td').nth(column).allInnerTexts();
     expect(places).toHaveLength(1);
     expect(places[0]).toContain(placeName);
+
+    // A vehicle of the place column can be chosen too: every row names it.
+    await officer.getByRole('button', { name: 'Filter zurücksetzen' }).click();
+    await expect.poll(async () => dataRows.count()).toBe(rowsBefore);
+    await choose(main, 'Standort', /Florian Musterstadt 2\/47/);
+    await expect(dataRows.first()).toBeVisible();
+    const vehiclePlaces = await dataRows.locator('td').nth(column).allInnerTexts();
+    expect(vehiclePlaces.length).toBeGreaterThan(0);
+    for (const text of vehiclePlaces) expect(text).toContain('Florian Musterstadt 2/47');
+    await expect(main.getByRole('row').filter({ hasText: number })).toHaveCount(0);
 
     // Reset shows all items again.
     await officer.getByRole('button', { name: 'Filter zurücksetzen' }).click();

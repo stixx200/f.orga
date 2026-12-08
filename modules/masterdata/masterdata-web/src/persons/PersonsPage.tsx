@@ -126,8 +126,7 @@ export function PersonsPage() {
           )}
         </Group>
       </Chip.Group>
-      <Group justify="flex-end"><SavedFilters pageKey="masterdata.persons" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} /></Group>
-      <Group grow align="end">
+      <Group className="forga-filter-row" align="end">
         <TextInput type="search" label={t('persons.search')} placeholder={t('persons.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <MultiSelect label={t('persons.department')} placeholder={departmentIds.length ? undefined : t('persons.allDepartments')} data={departments.filter((d) => offered.departments.has(d.id)).map((d) => ({ value: d.id, label: d.name }))} value={departmentIds} onChange={setDepartmentIds} clearable searchable />
         <MultiSelect label={t('persons.qualification')} placeholder={qualifications.length ? undefined : t('persons.all')} data={qualificationEntries.filter((q) => offered.qualifications.has(q.key)).map((q) => ({ value: q.key, label: name(q) }))} value={qualifications} onChange={setQualifications} clearable searchable />
@@ -143,6 +142,7 @@ export function PersonsPage() {
             searchable
           />
         )}
+        <SavedFilters pageKey="masterdata.persons" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<PersonSummary>
         // The table shows mobile numbers: its Excel export only with the permission for contact lists (L11).

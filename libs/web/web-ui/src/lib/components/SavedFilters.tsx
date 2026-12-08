@@ -1,6 +1,6 @@
-import { ActionIcon, Button, Group, Popover, Stack, Text, TextInput, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
-import { IconCheck, IconFilterOff, IconSettings, IconTrash } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
+import { ActionIcon, Badge, Button, Group, Indicator, Popover, ScrollArea, Stack, Text, TextInput, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
+import { IconBookmarks, IconCheck, IconFilterOff, IconTrash } from '@tabler/icons-react';
+import { useRef, useState } from 'react';
 import { findByName, MAX_FILTER_NAME_LENGTH, MAX_SAVED_FILTERS, sameJson, useSavedFilters, useTranslation, type SavedFilter } from '@forga/web-sdk';
 import { notifySuccess } from './useAction';
 
@@ -26,17 +26,15 @@ export function SavedFilters({
 }) {
   const { t } = useTranslation('common');
   const { filters, save, remove, reload, available } = useSavedFilters(pageKey);
-  const keep = useRef<HTMLButtonElement>(null);
   const [opened, setOpened] = useState(false);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
 
-  // The question to remove a filter starts on "keep", so Enter or Space never removes by accident.
-  useEffect(() => {
-    if (asking) keep.current?.focus();
-  }, [asking]);
+  // Focus moves on when the control that had it goes away (a focus lost to the page body helps nobody using the keyboard).
+  const dropdown = useRef<HTMLDivElement>(null);
+  const focusSoon = (selector: string) => requestAnimationFrame(() => dropdown.current?.querySelector<HTMLElement>(selector)?.focus());
 
   const open = () => {
     // Another tab may have saved or removed filters meanwhile.
@@ -55,7 +53,7 @@ export function SavedFilters({
     if (!changed) return setError(t('filters.nothingToSave'));
     const result = save(name, values, overwrite);
     if (result.ok) {
-      notifySuccess(t('filters.savedDone', { name: name.trim() }));
+      notifySuccess(t('filters.savedDone'));
       setName('');
       return close();
     }
@@ -66,33 +64,53 @@ export function SavedFilters({
 
   const apply = (filter: SavedFilter) => {
     onApply(filter.values);
-    notifySuccess(t('filters.applied', { name: filter.name }));
     close();
   };
 
+  const cancelAsking = () => {
+    const id = asking;
+    setAsking(null);
+    if (id) focusSoon(`[data-filter-remove="${id}"]`);
+  };
+
+  const confirmRemove = (filter: SavedFilter) => {
+    const index = filters.findIndex((f) => f.id === filter.id);
+    const next = filters[index + 1] ?? filters[index - 1];
+    remove(filter.id);
+    setAsking(null);
+    notifySuccess(t('filters.removed'));
+    focusSoon(next ? `[data-filter-apply="${next.id}"]` : '[data-filter-name]');
+  };
+
+  // The saved filter that is set now is named beside the icons, so it is visible with the menu closed too.
+  const active = changed ? filters.find((f) => sameJson(f.values, values) || sameJson({ ...values, ...f.values }, values)) : undefined;
   const existing = replacing ? findByName(filters, name) : undefined;
 
   return (
-    <Group gap={4} wrap="nowrap" data-saved-filters={pageKey}>
+    <Group gap={4} wrap="nowrap" className="forga-saved-filters" data-saved-filters={pageKey}>
+      {active && <Badge variant="light" color="gray" size="lg" radius="sm" maw={180} title={active.name} style={{ textTransform: 'none' }}>{active.name}</Badge>}
       <Tooltip label={t('filters.reset')} withArrow>
-        <ActionIcon variant="subtle" color="gray" size="lg" aria-label={t('filters.reset')} disabled={!changed} onClick={onReset}>
+        <ActionIcon variant="subtle" color="gray" size="lg" aria-label={t('filters.reset')} aria-disabled={!changed} data-disabled={!changed || undefined} onClick={() => changed && onReset()}>
           <IconFilterOff size={18} />
         </ActionIcon>
       </Tooltip>
-      <Popover opened={opened} onChange={(next) => (next ? open() : close())} position="bottom-end" width={340} shadow="md" withArrow trapFocus returnFocus>
+      <Popover opened={opened} onChange={(next) => (next ? open() : close())} position="bottom-end" width="min(340px, calc(100vw - 32px))" shadow="md" withArrow trapFocus returnFocus closeOnEscape={!asking}>
         <Popover.Target>
           <Tooltip label={t('filters.saved')} withArrow disabled={opened}>
-            <ActionIcon variant="subtle" color={filters.length > 0 ? 'brand' : 'gray'} size="lg" aria-label={t('filters.saved')} aria-haspopup="dialog" aria-expanded={opened} onClick={() => (opened ? close() : open())}>
-              <IconSettings size={18} />
-            </ActionIcon>
+            <Indicator label={filters.length} size={16} color="gray" offset={4} disabled={filters.length === 0}>
+              <ActionIcon variant="subtle" color="gray" size="lg" aria-label={t('filters.saved')} aria-haspopup="dialog" aria-expanded={opened} onClick={() => (opened ? close() : open())}>
+                <IconBookmarks size={18} />
+              </ActionIcon>
+            </Indicator>
           </Tooltip>
         </Popover.Target>
-        <Popover.Dropdown role="dialog" aria-label={t('filters.saved')}>
+        <Popover.Dropdown ref={dropdown} role="dialog" aria-label={t('filters.saved')} onKeyDown={(event) => { if (event.key === 'Escape' && asking) { event.stopPropagation(); cancelAsking(); } }}>
           <Stack gap="sm">
             <Text fw={700} size="sm">{t('filters.saved')}</Text>
             {!available && <Text size="sm" c="dimmed">{t('filters.unavailable')}</Text>}
             {available && filters.length === 0 && <Text size="sm" c="dimmed">{t('filters.none')}</Text>}
             {filters.length > 0 && (
+              <ScrollArea.Autosize mah="40vh" type="auto" offsetScrollbars>
               <Stack gap={2} role="list">
                 {filters.map((filter) => {
                   const current = sameJson(filter.values, values) || sameJson({ ...values, ...filter.values }, values);
@@ -101,12 +119,12 @@ export function SavedFilters({
                       {asking === filter.id ? (
                         <>
                           <Text size="sm" style={{ flex: 1, minWidth: 0 }} lineClamp={2}>{t('filters.removeAsk', { name: filter.name })}</Text>
-                          <Button size="compact-xs" color="red" onClick={() => { remove(filter.id); setAsking(null); notifySuccess(t('filters.removed', { name: filter.name })); }}>{t('filters.removeYes')}</Button>
-                          <Button ref={keep} size="compact-xs" variant="default" onClick={() => setAsking(null)}>{t('filters.removeNo')}</Button>
+                          <Button size="compact-xs" color="red" onClick={() => confirmRemove(filter)}>{t('filters.removeYes')}</Button>
+                          <Button size="compact-xs" variant="default" data-autofocus onClick={cancelAsking}>{t('filters.removeNo')}</Button>
                         </>
                       ) : (
                         <>
-                          <UnstyledButton onClick={() => apply(filter)} aria-label={t('filters.apply', { name: filter.name })} style={{ flex: 1, minWidth: 0, padding: '6px 8px', borderRadius: 4 }}>
+                          <UnstyledButton onClick={() => apply(filter)} aria-label={t('filters.apply', { name: filter.name })} title={filter.name} data-filter-apply={filter.id} style={{ flex: 1, minWidth: 0, padding: '6px 8px', borderRadius: 4 }}>
                             <Group gap={6} wrap="nowrap">
                               <Text size="sm" fw={current ? 700 : 500} truncate>{filter.name}</Text>
                               {current && (
@@ -118,7 +136,7 @@ export function SavedFilters({
                             </Group>
                           </UnstyledButton>
                           <Tooltip label={t('filters.remove', { name: filter.name })} withArrow>
-                            <ActionIcon variant="subtle" color="gray" aria-label={t('filters.remove', { name: filter.name })} onClick={() => setAsking(filter.id)}>
+                            <ActionIcon variant="subtle" color="gray" aria-label={t('filters.remove', { name: filter.name })} data-filter-remove={filter.id} onClick={() => { setAsking(filter.id); focusSoon('[data-autofocus]'); }}>
                               <IconTrash size={16} />
                             </ActionIcon>
                           </Tooltip>
@@ -128,6 +146,7 @@ export function SavedFilters({
                   );
                 })}
               </Stack>
+              </ScrollArea.Autosize>
             )}
             {available && (
               <form
@@ -142,6 +161,7 @@ export function SavedFilters({
                     label={t('filters.saveCurrent')}
                     placeholder={t('filters.namePlaceholder')}
                     aria-label={t('filters.name')}
+                    data-filter-name
                     value={name}
                     maxLength={MAX_FILTER_NAME_LENGTH}
                     onChange={(event) => {
@@ -150,7 +170,7 @@ export function SavedFilters({
                       setError(null);
                     }}
                     error={error}
-                    description={!changed ? t('filters.nothingToSave') : undefined}
+                    description={!changed ? t('filters.nothingToSave') : name.length >= MAX_FILTER_NAME_LENGTH - 10 ? `${name.length}/${MAX_FILTER_NAME_LENGTH}` : undefined}
                   />
                   {replacing && existing && <Text size="xs" c="orange.8" role="status">{t('filters.exists', { name: existing.name })}</Text>}
                   <Button type="submit" size="compact-md" disabled={!name.trim() || !changed} variant={replacing ? 'filled' : 'default'}>

@@ -93,11 +93,11 @@ describe('addSavedFilter', () => {
     expect(addSavedFilter([], '   ', {})).toEqual({ ok: false, error: 'name' });
   });
 
-  it('asks before it replaces a name (case-insensitive) and then keeps the id', () => {
+  it('asks before it replaces a name (case-insensitive) and then keeps the id and the existing spelling', () => {
     const list = [filter('Offen', { q: 'a' }, 'keep')];
     expect(addSavedFilter(list, 'OFFEN', { q: 'b' })).toEqual({ ok: false, error: 'exists' });
     const result = addSavedFilter(list, 'OFFEN', { q: 'b' }, { overwrite: true, now: NOW });
-    expect(result).toEqual({ ok: true, replaced: true, filters: [{ id: 'keep', name: 'OFFEN', values: { q: 'b' }, savedAt: NOW.toISOString() }] });
+    expect(result).toEqual({ ok: true, replaced: true, filters: [{ id: 'keep', name: 'Offen', values: { q: 'b' }, savedAt: NOW.toISOString() }] });
   });
 
   it('refuses a new filter when the list is full, but still replaces an existing one', () => {

@@ -59,7 +59,7 @@ export function ItemsPage() {
       <Chip.Group value={view} onChange={(v) => setView(v as View)}>
         <Group gap="xs">{(['stock', 'issued', 'retired', 'all'] as const).map((v) => <Chip key={v} value={v} radius="xs">{t(`items.views.${v}`)}</Chip>)}</Group>
       </Chip.Group>
-      <Group grow align="end">
+      <Group className="forga-filter-row" align="end">
         <TextInput type="search" label={t('items.search')} placeholder={t('items.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <MultiSelect
           label={t('items.article')}
@@ -79,8 +79,6 @@ export function ItemsPage() {
           clearable
           searchable
         />
-      </Group>
-      <Group justify="flex-end">
         <SavedFilters pageKey="clothing.items" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<Item>

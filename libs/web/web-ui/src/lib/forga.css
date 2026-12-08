@@ -112,3 +112,30 @@ textarea.mantine-Input-input:disabled,
 .forga-skip-link:focus {
   left: 8px;
 }
+
+/* Tools beside the filters of a list page (SavedFilters): at the end of the filter row; on a phone in a line above the filters. */
+.forga-saved-filters {
+  margin-inline-start: auto;
+  order: 99;
+  flex: 0 0 auto;
+}
+.forga-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--mantine-spacing-md);
+}
+.forga-filter-row > * {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.forga-filter-row > .forga-saved-filters {
+  flex: 0 0 auto;
+}
+@media (max-width: 48em) {
+  .forga-saved-filters {
+    order: -1;
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+}

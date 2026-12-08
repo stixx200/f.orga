@@ -27,7 +27,7 @@ const de = {
   fields: {
     type: 'Gerätetyp', category: 'Kategorie', inventoryNumber: 'Inventar-Nr.', name: 'Bezeichnung', serialNumber: 'Seriennummer', manufacturer: 'Hersteller',
     yearBuilt: 'Baujahr', purchasedOn: 'Beschafft am', price: 'Preis', expiresOn: 'Ablaufdatum', department: 'Abteilung', vehicle: 'Fahrzeug', station: 'Wache / Lager',
-    loadingPlace: 'Beladeplatz / Lagerort', location: 'Standort', locationHint: 'Nur Wache oder konfigurierter Standort (Einstellungen) — keine freie Eingabe.', locationGroup: 'Standorte', stationGroup: 'Wachen', locationEmpty: 'Kein Treffer — Standort unter Einstellungen anlegen oder Wache wählen.', quantity: 'Menge', notes: 'Bemerkung', status: 'Status', place: 'Standort',
+    loadingPlace: 'Beladeplatz / Lagerort', location: 'Standort', locationHint: 'Nur Wache oder konfigurierter Standort (Einstellungen) — keine freie Eingabe.', locationGroup: 'Standorte', stationGroup: 'Wachen', vehicleGroup: 'Fahrzeuge', locationEmpty: 'Kein Treffer — Standort unter Einstellungen anlegen oder Wache wählen.', quantity: 'Menge', notes: 'Bemerkung', status: 'Status', place: 'Standort',
   },
   items: {
     title: 'Geräte', search: 'Suche', all: 'Alle', active: 'Alle aktiven', due: 'Prüfung', overdue: 'fällig', dueSoon_one: 'in {{count}} Tag fällig', dueSoon_other: 'in {{count}} Tagen fällig', empty: 'Keine Geräte gefunden.',
@@ -211,7 +211,7 @@ const en: typeof de = {
   fields: {
     type: 'Equipment type', category: 'Category', inventoryNumber: 'Inventory no.', name: 'Name', serialNumber: 'Serial number', manufacturer: 'Manufacturer',
     yearBuilt: 'Year built', purchasedOn: 'Purchased on', price: 'Price', expiresOn: 'Expiry date', department: 'Department', vehicle: 'Vehicle', station: 'Station / store',
-    loadingPlace: 'Loading place / storage', location: 'Location', locationHint: 'Only a station or a configured place (settings) — no free text.', locationGroup: 'Places', stationGroup: 'Stations', locationEmpty: 'No match — add a place in settings or pick a station.', quantity: 'Quantity', notes: 'Notes', status: 'Status', place: 'Location',
+    loadingPlace: 'Loading place / storage', location: 'Location', locationHint: 'Only a station or a configured place (settings) — no free text.', locationGroup: 'Places', stationGroup: 'Stations', vehicleGroup: 'Vehicles', locationEmpty: 'No match — add a place in settings or pick a station.', quantity: 'Quantity', notes: 'Notes', status: 'Status', place: 'Location',
   },
   items: {
     title: 'Equipment', search: 'Search', all: 'All', active: 'All active', due: 'Inspection', overdue: 'due', dueSoon_one: 'due within {{count}} day', dueSoon_other: 'due within {{count}} days', empty: 'No equipment found.',

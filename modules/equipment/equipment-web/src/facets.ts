@@ -3,6 +3,16 @@ import type { Category, Item } from '@forga/equipment-contracts';
 /** Key of the place of an item for the place filter: its vehicle, else its station, else `none`. */
 export const placeKey = (item: Pick<Item, 'vehicleId' | 'stationId'>): string => (item.vehicleId ? `v:${item.vehicleId}` : item.stationId ? `s:${item.stationId}` : 'none');
 
+/**
+ * What the place column of an item shows, as keys of the place filter: the named location (`l:`), the vehicle (`v:`) and
+ * the station (`s:`). An item matches the filter for each of them.
+ */
+export const placeKeys = (item: Pick<Item, 'vehicleId' | 'stationId' | 'location'>): string[] => [
+  ...(item.location ? [`l:${item.location}`] : []),
+  ...(item.vehicleId ? [`v:${item.vehicleId}`] : []),
+  ...(item.stationId ? [`s:${item.stationId}`] : []),
+];
+
 /** A category and all categories below it. */
 export function withSubcategories(categories: Category[], key: string): Set<string> {
   const found = new Set([key]);

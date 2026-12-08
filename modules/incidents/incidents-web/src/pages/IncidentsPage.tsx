@@ -78,11 +78,11 @@ export function IncidentsPage() {
           ))}
         </Group>
       </Chip.Group>
-      <Group justify="flex-end"><SavedFilters pageKey="incidents.list" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} /></Group>
-      <Group grow align="end">
+      <Group className="forga-filter-row" align="end">
         <TextInput type="search" label={t('incidents.search')} placeholder={t('incidents.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <Select label={t('incidents.year')} data={years} value={year} onChange={(value) => setYear(value ?? year)} allowDeselect={false} />
         <Select label={t('fields.department')} placeholder={t('incidents.allDepartments')} data={departmentOptions} value={departmentId} onChange={setDepartmentId} clearable />
+        <SavedFilters pageKey="incidents.list" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<Incident>
         rows={rows}

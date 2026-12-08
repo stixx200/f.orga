@@ -27,8 +27,8 @@ export function AccessLogView() {
   return (
     <Stack gap="lg">
       <Text size="sm">{t('transparency.accessLog.intro')}</Text>
-      <Group align="flex-end" wrap="nowrap" gap="xs">
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} style={{ flex: 1, minWidth: 0 }}>
+      <Group align="flex-end" gap="xs">
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} style={{ flex: '1 1 320px', minWidth: 0 }}>
         <DateInput label={t('transparency.accessLog.from')} value={from} onChange={setFrom} valueFormat="DD.MM.YYYY" clearable />
         <DateInput label={t('transparency.accessLog.to')} value={to} onChange={setTo} valueFormat="DD.MM.YYYY" clearable />
         <Select label={t('transparency.accessLog.user')} placeholder={t('transparency.accessLog.allUsers')} data={(options?.users ?? []).map((u) => ({ value: u.id, label: u.name }))} value={userId} onChange={setUserId} searchable clearable />

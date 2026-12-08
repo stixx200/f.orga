@@ -84,7 +84,7 @@ export function DriverLicensesPage() {
           ))}
         </Group>
       </Chip.Group>
-      <Group grow align="end">
+      <Group className="forga-filter-row" align="end">
         <TextInput type="search" label={t('persons.search')} placeholder={t('licenses.list.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <Select label={t('persons.department')} placeholder={t('persons.allDepartments')} data={departments.map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable searchable />
         <Select
