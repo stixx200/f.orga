@@ -1,5 +1,5 @@
 -- Scheduled calendar imports: one schedule per import profile (address encrypted, last run for the UI).
-CREATE TABLE core.import_schedule (
+CREATE TABLE IF NOT EXISTS core.import_schedule (
     profile character varying(255) NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     rhythm character varying(16) DEFAULT 'weekly' NOT NULL,

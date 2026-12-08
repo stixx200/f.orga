@@ -4,8 +4,8 @@
 //! - The address may carry a secret token: it is stored encrypted (`FORGA_SECRET_KEY`), never sent back (only
 //!   scheme and host as `display`), never logged and never part of audit entries or error lists.
 //! - The right to configure and to run is the right of the profile (`import_lookups::profile_permission`), held
-//!   without a pending step-up. A scheduled run acts as the user who saved the schedule last and checks at every run that
-//!   the user is active and still holds the right.
+//!   without a pending step-up when configuring. A scheduled run acts as the user who saved the schedule last and checks at
+//!   every run that the user is active and still holds the right through a role (a step-up cannot be given unattended).
 //! - Row errors (unknown or ambiguous person, invalid date) never stop the other rows; they are recorded with the run
 //!   (`last_errors`, at most [`MAX_ERRORS`]) and shown to the administrators. The import only creates and updates; events
 //!   removed from the calendar stay in f.orga.
@@ -171,7 +171,7 @@ pub fn is_due(state: &DueState, now: DateTime<Utc>) -> bool {
     let failed = state.last_status.as_deref() == Some("failed") && state.last_trigger.as_deref() == Some("schedule");
     match state.last_run_at {
         Some(run) if failed && run >= slot && run > state.updated_at => {
-            now < slot + Duration::hours(RETRY_HOURS) && now - run >= Duration::minutes(55)
+            now < slot + Duration::hours(RETRY_HOURS) && now - run >= Duration::minutes(50)
         }
         _ => false,
     }
@@ -631,7 +631,7 @@ async fn save(
         pool,
         &user,
         "imports.schedule-saved",
-        json!({ "profile": profile_id, "enabled": body.enabled, "rhythm": rhythm.as_str(), "weekday": body.weekday, "hour": body.hour, "addressChanged": changed }),
+        json!({ "profile": profile_id, "enabled": body.enabled, "rhythm": rhythm.as_str(), "weekday": body.weekday, "hour": body.hour, "addressChanged": changed, "configuredBy": user.id.to_string() }),
     )
     .await?;
     Ok(Json(item(pool, &profile, state.auth.config.stage == "test").await?))
@@ -672,7 +672,9 @@ async fn run_now(
     let runners = RUNNERS.get().ok_or_else(unknown)?;
     let _guard = RunGuard::acquire(&profile_id).ok_or_else(|| ForgaError::new(StatusCode::CONFLICT, "imports.schedule.running"))?;
     let outcome = run_import(&state.auth.db, &state.auth.config, runners, &profile_id, &url, user).await;
-    store_outcome(pool, &profile_id, "manual", &outcome).await?;
+    if let Err(e) = store_outcome(pool, &profile_id, "manual", &outcome).await {
+        tracing::error!(profile = %profile_id, error = %e, "could not store the result of a manual import run");
+    }
     Ok(Json(item(pool, &profile, state.auth.config.stage == "test").await?))
 }
 
