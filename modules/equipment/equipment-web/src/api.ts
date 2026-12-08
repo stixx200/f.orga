@@ -101,6 +101,19 @@ export function useCategoryName() {
   return (key: string) => treeLabel(data, key, (c) => localized(c.name));
 }
 
+/** Names of vehicles and stations as the place column shows them. */
+export function usePlaceNames() {
+  const { data: vehicles = [] } = useVehicles();
+  const { data: stations = [] } = useStations();
+  return {
+    vehicle: (id: string) => {
+      const vehicle = vehicles.find((x) => x.id === id);
+      return vehicle ? vehicle.radioCallSign || vehicle.designation : '';
+    },
+    station: (id: string) => stations.find((x) => x.id === id)?.name ?? '',
+  };
+}
+
 /** Current place, then "Florian Musterstadt 1/44 · G1" or the station. */
 export function usePlace() {
   const { data: vehicles = [] } = useVehicles();

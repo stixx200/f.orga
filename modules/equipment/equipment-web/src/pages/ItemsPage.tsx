@@ -5,36 +5,41 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Item } from '@forga/equipment-contracts';
 import { can, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, PhotoThumb, ResetFilters, signalScan, StatusBadge, treeOptions, usePhotoIndex } from '@forga/web-ui';
-import { BREATHING_WRITE, useCategories, useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePlace, useTypes, WRITE } from '../api';
-import { stillOffered, withParents, withSubcategories } from '../facets';
+import { DataTable, PageHeader, PhotoThumb, SavedFilters, signalScan, StatusBadge, treeOptions, usePhotoIndex } from '@forga/web-ui';
+import { BREATHING_WRITE, useCategories, useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePlace, usePlaceNames, useTypes, WRITE } from '../api';
+import { placeKeys, stillOffered, withParents, withSubcategories } from '../facets';
 import { DueDate, ItemStatusBadge } from '../parts';
 import { InspectionDialog } from './InspectionDialog';
 import { InspectionStart } from './InspectionStart';
 import { ItemDialog } from './ItemDialog';
 import { matchesCode, ScanDialog, scannedCode } from './ScanDialog';
 
+/** The options sorted by label. */
+const sortedByLabel = <T extends { label: string }>(list: T[], language: string): T[] => list.toSorted((a, b) => a.label.localeCompare(b.label, language));
+
 /** Equipment with search and filters; next inspection with traffic light. */
 export function ItemsPage() {
   const photos = usePhotoIndex('equipment.item', 'equipment/item-photos');
-  const { t } = useTranslation('equipment');
+  const { t, i18n } = useTranslation('equipment');
   const navigate = useNavigate();
   const session = useSession().data;
   const localized = useLocalized();
   const category = useCategoryName();
   const place = usePlace();
+  const placeNames = usePlaceNames();
   const { data: categories = [] } = useCategories();
   const { data: departments = [] } = useDepartments();
   const { data: types = [] } = useTypes();
   // The filters stay when the user opens an item and comes back.
-  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('equipment.items', { q: '', categoryKey: null as string | null, typeKey: null as string | null, departmentId: null as string | null, status: null as string | null, due: null as string | null });
-  const { q, categoryKey, typeKey, departmentId, status, due } = filters;
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('equipment.items', { q: '', categoryKey: null as string | null, typeKey: null as string | null, departmentId: null as string | null, status: null as string | null, due: null as string | null, location: null as string | null }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v), status: (v) => v === null || ['ready', 'in-inspection', 'defective', 'in-repair', 'retired'].includes(v), due: (v) => v === null || v === 'overdue' || v === 'soon', location: (v) => v === null || /^[lsv]:./.test(v), categoryKey: (v) => v === null || categories.length === 0 || categories.some((c) => c.key === v), typeKey: (v) => v === null || types.length === 0 || types.some((x) => x.key === v) }));
+  const { q, categoryKey, typeKey, departmentId, status, due, location } = filters;
   const setQ = (value: string) => setFilters({ q: value });
   const setCategoryKey = (value: string | null) => setFilters({ categoryKey: value });
   const setTypeKey = (value: string | null) => setFilters({ typeKey: value });
   const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
   const setStatus = (value: string | null) => setFilters({ status: value });
   const setDue = (value: string | null) => setFilters({ due: value });
+  const setLocation = (value: string | null) => setFilters({ location: value });
   const [debounced] = useDebouncedValue(q, 250);
   const [creating, setCreating] = useState(false);
   const access = useItemAccess();
@@ -44,7 +49,7 @@ export function ItemsPage() {
   // A code typed or scanned into the search field (hand scanner: code, then Enter) that finds nothing sounds the failure tone.
   const entered = useRef<string | null>(null);
   const { soon, today, days } = useDueSoon();
-  const { data = [], isLoading, isFetching } = useItems({
+  const { data: found = [], isLoading, isFetching } = useItems({
     q: debounced.trim() || undefined,
     categoryKey: categoryKey ?? undefined,
     typeKey: typeKey ?? undefined,
@@ -52,6 +57,8 @@ export function ItemsPage() {
     status: status ?? undefined,
     dueBefore: due === 'overdue' ? today : due === 'soon' ? soon : undefined,
   });
+  // The place (named location, vehicle, station as the place column shows them) is no filter of the API: the complete list is narrowed here.
+  const data = useMemo(() => (location ? found.filter((i) => placeKeys(i).includes(location)) : found), [found, location]);
   const [scanning, setScanning] = useState(false);
   // Every item the user may see: for the scan and for what the filters still offer.
   const all = useItems({ includeRetired: 'true' });
@@ -64,6 +71,7 @@ export function ItemsPage() {
       (skip === 'category' || !subtree || subtree.has(i.categoryKey)) &&
       (skip === 'type' || !typeKey || i.typeKey === typeKey) &&
       (skip === 'department' || !departmentId || i.departmentId === departmentId) &&
+      (skip === 'location' || !location || placeKeys(i).includes(location)) &&
       (skip === 'status' || (status ? i.status === status : i.status !== 'retired')) &&
       (skip === 'due' || !dueLimit || Boolean(i.nextDue && i.nextDue <= dueLimit));
     const dueFits = fits('due');
@@ -71,11 +79,32 @@ export function ItemsPage() {
       categories: withParents(categories, stillOffered(rows, fits('category'), (i) => i.categoryKey, categoryKey)),
       types: stillOffered(rows, fits('type'), (i) => i.typeKey, typeKey),
       departments: stillOffered(rows, fits('department'), (i) => i.departmentId, departmentId),
+      // The chosen place stays in the list, also when no item matches the other filters.
+      places: (() => {
+        const keys = new Set(rows.filter(fits('location')).flatMap(placeKeys));
+        if (location) keys.add(location);
+        return keys;
+      })(),
       statuses: stillOffered(rows, fits('status'), (i) => i.status, status),
       overdue: rows.some((i) => dueFits(i) && i.nextDue && i.nextDue <= today),
       soon: rows.some((i) => dueFits(i) && i.nextDue && i.nextDue <= soon),
     };
-  }, [all.data, categories, categoryKey, typeKey, departmentId, status, due, today, soon]);
+  }, [all.data, categories, categoryKey, typeKey, departmentId, location, status, due, today, soon]);
+  // Every value the place column can show: named locations, stations and vehicles, grouped like the item form.
+  const placeOptions = (() => {
+    const items = { l: [] as { value: string; label: string }[], s: [] as { value: string; label: string }[], v: [] as { value: string; label: string }[] };
+    for (const value of offered.places) {
+      const kind = value.slice(0, 1) as 'l' | 's' | 'v';
+      const id = value.slice(2);
+      const label = kind === 'l' ? id : kind === 's' ? placeNames.station(id) : placeNames.vehicle(id);
+      if (items[kind] && label) items[kind].push({ value, label });
+    }
+    return [
+      { group: t('fields.locationGroup'), items: sortedByLabel(items.l, i18n.language) },
+      { group: t('fields.stationGroup'), items: sortedByLabel(items.s, i18n.language) },
+      { group: t('fields.vehicleGroup'), items: sortedByLabel(items.v, i18n.language) },
+    ].filter((g) => g.items.length > 0) as { group: string; items: { value: string; label: string }[] }[];
+  })();
   useEffect(() => {
     const wanted = entered.current;
     if (wanted === null || isFetching || debounced.trim() !== wanted) return;
@@ -108,9 +137,10 @@ export function ItemsPage() {
         <Select label={t('fields.category')} placeholder={t('items.all')} data={treeOptions(categories, (c) => localized(c.name), { include: (c) => offered.categories.has(c.key) })} value={categoryKey} onChange={setCategoryKey} clearable searchable miw={280} />
         <Select label={t('fields.type')} placeholder={t('items.all')} data={types.filter((x) => offered.types.has(x.key)).map((x) => ({ value: x.key, label: localized(x.name) })).toSorted((a, b) => a.label.localeCompare(b.label, 'de'))} value={typeKey} onChange={setTypeKey} clearable searchable miw={220} />
         <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.filter((d) => offered.departments.has(d.id)).map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
+        {placeOptions.length > 0 && <Select label={t('fields.location')} placeholder={t('items.all')} data={placeOptions} value={location} onChange={setLocation} clearable searchable miw={260} comboboxProps={{ width: 'max-content', position: 'bottom-start' }} />}
         <Select label={t('fields.status')} placeholder={t('items.active')} data={(['ready', 'in-inspection', 'defective', 'in-repair', 'retired'] as const).filter((s) => offered.statuses.has(s)).map((s) => ({ value: s, label: t(`status.${s}`) }))} value={status} onChange={setStatus} clearable />
         <Select label={t('items.due')} placeholder={t('items.all')} data={[{ value: 'overdue', label: t('items.overdue') }, { value: 'soon', label: t('items.dueSoon', { count: days }) }].filter((o) => o.value === due || (o.value === 'overdue' ? offered.overdue : offered.soon))} value={due} onChange={setDue} clearable />
-        <ResetFilters changed={filtersChanged} onReset={resetFilters} />
+        <SavedFilters pageKey="equipment.items" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<Item>
         rows={data}

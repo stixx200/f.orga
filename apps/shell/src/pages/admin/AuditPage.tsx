@@ -1,12 +1,12 @@
-import { Anchor, Select, SimpleGrid, Stack, Tabs, Text, TextInput, Tooltip } from '@mantine/core';
+import { Anchor, Group, Select, SimpleGrid, Stack, Tabs, Text, TextInput, Tooltip } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { useDebouncedValue } from '@mantine/hooks';
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { AuditEntry, AuditFilters, AuditReference } from '@forga/core-contracts';
-import { api, can, extensionsOf, formatDate, formatDateTime, useLocalized, useSession, useTranslation, withQuery } from '@forga/web-sdk';
-import { DataTable, PageHeader } from '@forga/web-ui';
+import { api, can, extensionsOf, formatDate, formatDateTime, useLocalized, useSession, useStoredFilters, useTranslation, withQuery } from '@forga/web-sdk';
+import { DataTable, PageHeader, SavedFilters } from '@forga/web-ui';
 
 /** Starting the action filter on a prefix (e.g. `?action=events.` from a task) selects all actions of that area. */
 function initialAction(): string | null {
@@ -183,13 +183,20 @@ export function AuditPage() {
 function AuditLogView() {
   const { t, i18n } = useTranslation('shell');
   const texts = useAuditTexts();
-  const [limit, setLimit] = useState('200');
-  const [query, setQuery] = useState('');
+  // The filters stay when the user comes back; an action in the address (a link from a task) wins over the stored one.
+  const [stored, setStored, resetStored, storedChanged, applyStored] = useStoredFilters('core.audit', { limit: '200', query: '', from: null as string | null, to: null as string | null, userId: null as string | null, action: null as string | null }, { limit: (v) => ['200', '500', '1000'].includes(v) });
+  const { limit, query, from, to, userId, action } = stored;
+  const setLimit = (value: string) => setStored({ limit: value });
+  const setQuery = (value: string) => setStored({ query: value });
+  const setFrom = (value: string | null) => setStored({ from: value });
+  const setTo = (value: string | null) => setStored({ to: value });
+  const setUserId = (value: string | null) => setStored({ userId: value });
+  const setAction = (value: string | null) => setStored({ action: value });
+  useEffect(() => {
+    const wanted = initialAction();
+    if (wanted) setStored({ action: wanted });
+  }, [setStored]);
   const [debounced] = useDebouncedValue(query, 300);
-  const [from, setFrom] = useState<string | null>(null);
-  const [to, setTo] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [action, setAction] = useState<string | null>(initialAction);
   const filters = { limit, from, to, userId, action, q: debounced.trim() };
   const { data: entries = [] } = useQuery({ queryKey: ['core', 'audit', filters], queryFn: () => api<AuditEntry[]>(withQuery('core/audit', filters)) });
   const { data: options } = useQuery({ queryKey: ['core', 'audit', 'filters'], queryFn: () => api<AuditFilters>('core/audit/filters') });
@@ -202,7 +209,8 @@ function AuditLogView() {
 
   return (
     <Stack gap="lg">
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 6 }}>
+      <Group align="flex-end" gap="xs">
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 6 }} style={{ flex: '1 1 320px', minWidth: 0 }}>
         <DateInput label={t('audit.from')} value={from} onChange={setFrom} valueFormat="DD.MM.YYYY" clearable />
         <DateInput label={t('audit.to')} value={to} onChange={setTo} valueFormat="DD.MM.YYYY" clearable />
         <Select label={t('audit.user')} placeholder={t('audit.allUsers')} data={(options?.users ?? []).map((u) => ({ value: u.id, label: u.name }))} value={userId} onChange={setUserId} searchable clearable />
@@ -210,6 +218,8 @@ function AuditLogView() {
         <TextInput type="search" label={t('audit.search')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <Select label={t('audit.limit')} data={['200', '500', '1000']} value={limit} onChange={(value) => setLimit(value ?? '200')} allowDeselect={false} />
       </SimpleGrid>
+      <SavedFilters pageKey="core.audit" values={stored} changed={storedChanged} onReset={resetStored} onApply={applyStored} />
+      </Group>
       <DataTable
         rows={entries}
         rowKey={(e) => e.id}

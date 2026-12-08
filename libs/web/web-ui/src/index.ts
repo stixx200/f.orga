@@ -4,7 +4,7 @@ export * from './lib/tree-options';
 export * from './lib/components/ActionBar';
 export * from './lib/components/CodeScanner';
 export * from './lib/components/DataTable';
-export * from './lib/components/ResetFilters';
+export * from './lib/components/SavedFilters';
 export * from './lib/components/Dialogs';
 export * from './lib/components/EmptyState';
 export * from './lib/components/HistoryTimeline';

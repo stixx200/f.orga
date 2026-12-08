@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { PersonSummary } from '@forga/masterdata-contracts';
 import { can, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, matchesSearch, PageHeader, ResetFilters, StatusBadge, type Tone } from '@forga/web-ui';
+import { DataTable, matchesSearch, PageHeader, SavedFilters, StatusBadge, type Tone } from '@forga/web-ui';
 import { READ, useCatalog, useCatalogNames, useDepartments, useGroups, useMyGroups, usePersons, WRITE } from '../api';
 import { HonorCertificatesDialog } from './HonorCertificatesDialog';
 
@@ -31,7 +31,8 @@ export function PersonsPage() {
   const [search, setSearchParams] = useSearchParams();
   const initialQuery = search.get('q') ?? '';
   // The filters stay when the user opens a person and comes back; a search from outside (`?q=`) starts a new search.
-  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false });
+  const { data: departments = [] } = useDepartments();
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('masterdata.persons', { statuses: ['active'] as Status[], query: '', chosenDepartments: null as string[] | null, groupIds: [] as string[], qualifications: [] as string[], ranks: [] as string[], certificates: false }, () => ({ statuses: (v) => v.every((s) => (STATUSES as readonly string[]).includes(s)), chosenDepartments: (v) => v === null || departments.length === 0 || v.every((id) => departments.some((d) => d.id === id)) }));
   useEffect(() => {
     if (!initialQuery) return;
     setFilters({ statuses: STATUSES.filter((s) => s !== 'left'), query: initialQuery, chosenDepartments: [], groupIds: [], qualifications: [], ranks: [], certificates: false });
@@ -57,7 +58,6 @@ export function PersonsPage() {
     return own?.length ? own : Array.isArray(grant) ? grant : [];
   }, [persons, session]);
   const departmentIds = chosenDepartments ?? ownDepartments;
-  const { data: departments = [] } = useDepartments();
   const { data: qualificationEntries = [] } = useCatalog('qualification');
   const { data: rankEntries = [] } = useCatalog('rank');
   const rankName = useCatalogNames('rank');
@@ -126,8 +126,7 @@ export function PersonsPage() {
           )}
         </Group>
       </Chip.Group>
-      {filtersChanged && <Group justify="flex-end"><ResetFilters changed={filtersChanged} onReset={resetFilters} /></Group>}
-      <Group grow align="end">
+      <Group className="forga-filter-row" align="end">
         <TextInput type="search" label={t('persons.search')} placeholder={t('persons.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <MultiSelect label={t('persons.department')} placeholder={departmentIds.length ? undefined : t('persons.allDepartments')} data={departments.filter((d) => offered.departments.has(d.id)).map((d) => ({ value: d.id, label: d.name }))} value={departmentIds} onChange={setDepartmentIds} clearable searchable />
         <MultiSelect label={t('persons.qualification')} placeholder={qualifications.length ? undefined : t('persons.all')} data={qualificationEntries.filter((q) => offered.qualifications.has(q.key)).map((q) => ({ value: q.key, label: name(q) }))} value={qualifications} onChange={setQualifications} clearable searchable />
@@ -143,6 +142,7 @@ export function PersonsPage() {
             searchable
           />
         )}
+        <SavedFilters pageKey="masterdata.persons" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<PersonSummary>
         // The table shows mobile numbers: its Excel export only with the permission for contact lists (L11).

@@ -7,14 +7,13 @@ import { useNavigate } from 'react-router';
 import type { BulkInspectionResult, InspectionResult, InspectionType, Item } from '@forga/equipment-contracts';
 import { vehicleLabel } from '@forga/masterdata-contracts';
 import { formatDate, localDate, send, upload, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { ActionBar, DataTable, HeaderCheckbox, matchesSearch, PageHeader, Panel, ResetFilters, signalScan, useAction } from '@forga/web-ui';
+import { ActionBar, DataTable, HeaderCheckbox, matchesSearch, PageHeader, Panel, SavedFilters, signalScan, useAction } from '@forga/web-ui';
 import { keys, useCategories, useCategoryName, useDepartments, useDueSoon, useItemAccess, useItems, usePersons, usePlace, useRecentCategories, useStations, useVehicles } from '../api';
-import { stillOffered, withSubcategories } from '../facets';
+import { placeKey, stillOffered, withSubcategories } from '../facets';
 import { DueDate, InspectionResultField, LocationField, ProtocolInput, ScanField } from '../parts';
 import { matchesCode, scannedCode } from './ScanDialog';
 
 const label = (item: Item) => `${item.inventoryNumber} · ${item.name}`;
-const placeKey = (item: Pick<Item, 'vehicleId' | 'stationId'>) => (item.vehicleId ? `v:${item.vehicleId}` : item.stationId ? `s:${item.stationId}` : 'none');
 
 /**
  * Bulk booking: choose the kind of equipment, tick or scan any of its items, then optionally record one
@@ -37,7 +36,7 @@ export function BulkPage() {
   const { data: persons = [] } = usePersons();
   // Category, filters and the chosen inspection stay when the user opens an item and comes back. The selection does not: a
   // booking applies to what was ticked just now.
-  const [stored, setStored, resetStored, storedChanged] = useStoredFilters('equipment.bulk', { categoryKey: null as string | null, query: '', dueOnly: false, departmentId: null as string | null, location: null as string | null, kind: null as string | null });
+  const [stored, setStored, resetStored, storedChanged, applyStored] = useStoredFilters('equipment.bulk', { categoryKey: null as string | null, query: '', dueOnly: false, departmentId: null as string | null, location: null as string | null, kind: null as string | null }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v) }));
   const { categoryKey, query, dueOnly, departmentId, location, kind } = stored;
   const [selected, setSelected] = useState<string[]>([]);
   const deferredQuery = useDeferredValue(query);
@@ -294,7 +293,7 @@ export function BulkPage() {
             <Select label={t('fields.department')} placeholder={t('items.all')} data={departments.filter((d) => departmentIds.has(d.id)).map((d) => ({ value: d.id, label: d.name }))} value={departmentId} onChange={setDepartmentId} clearable />
             <Select label={t('fields.place')} placeholder={t('items.all')} data={locations.map(([value, name]) => ({ value, label: name }))} value={location} onChange={setLocation} clearable searchable />
             <Switch label={t('bulk.dueOnly')} checked={dueOnly} onChange={(e) => setDueOnly(e.currentTarget.checked)} mb={8} />
-            <ResetFilters changed={storedChanged} onReset={() => { resetStored(); setSelected([]); }} />
+            <SavedFilters pageKey="equipment.bulk" values={stored} changed={storedChanged} onReset={() => { resetStored(); setSelected([]); }} onApply={(values) => { applyStored(values); setSelected([]); }} />
           </Group>
           <ScanField onCode={(code) => void scan(code)} />
           <Text size="sm" fw={700}>{t('bulk.selected', { count: selected.length })}</Text>

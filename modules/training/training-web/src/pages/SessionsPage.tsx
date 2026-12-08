@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Session, SessionCategory, SessionCopyResult } from '@forga/training-contracts';
 import { apiUrl, can, formatDateTime, formatTime, fromLocalInput, send, useSession as useLogin, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, notifySuccess, PageHeader, ResetFilters, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { DataTable, notifySuccess, PageHeader, ResponsiveDialog, SavedFilters, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, PLAN, useDepartments, useSessions, useTypeName, useTypes } from '../api';
 import { SessionStatusBadge } from '../parts';
 import { mondayOf, SessionCalendar, SessionWeek, weekNumber } from './SessionCalendar';
@@ -120,7 +120,7 @@ export function SessionsPage() {
   const { data: types = [] } = useTypes();
   const [month, setMonth] = useState(() => new Date());
   // Department, type and category stay when the user opens a session and comes back.
-  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('training.sessions', { departmentId: null as string | null, type: null as string | null, category: null as SessionCategory | null });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('training.sessions', { departmentId: null as string | null, type: null as string | null, category: null as SessionCategory | null }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v), category: (v) => v === null || ['training', 'special-service', 'other'].includes(v) }));
   const { departmentId, type, category } = filters;
   const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
   const setType = (value: string | null) => setFilters({ type: value });
@@ -195,7 +195,7 @@ export function SessionsPage() {
             clearable
           />
           <Select label={t('fields.type')} placeholder={t('sessions.allTypes')} data={types.filter((x) => !category || x.category === category).map((x) => ({ value: x.key, label: typeName(x.key) }))} value={type} onChange={setType} clearable />
-          <ResetFilters changed={filtersChanged} onReset={resetFilters} />
+          <SavedFilters pageKey="training.sessions" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
         </Group>
       </Group>
       {view === 'calendar' ? (

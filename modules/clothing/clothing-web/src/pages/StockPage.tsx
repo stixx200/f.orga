@@ -2,8 +2,8 @@ import { Button, Group, NumberInput, SegmentedControl, Select, SimpleGrid, Stack
 import { DateInput } from '@mantine/dates';
 import { useState } from 'react';
 import type { StockRow } from '@forga/clothing-contracts';
-import { can, localDate, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { DataTable, PageHeader, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { can, localDate, send, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
+import { DataTable, PageHeader, ResponsiveDialog, SavedFilters, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, MANAGE, READ, useArticleName, useArticles, useDepartments, useStock } from '../api';
 
 /** Consumables received, or the result of counting them (sets the counter to the count). */
@@ -72,11 +72,13 @@ function ReceiptDialog({ rows, onClose }: { rows: StockRow[]; onClose: () => voi
 export function StockPage() {
   const { t } = useTranslation('clothing');
   const session = useSession().data;
-  const [departmentId, setDepartmentId] = useState<string | null>(null);
-  const [reorderOnly, setReorderOnly] = useState(false);
+  const { data: departments = [] } = useDepartments();
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('clothing.stock', { departmentId: null as string | null, reorderOnly: false }, () => ({ departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v) }));
+  const { departmentId, reorderOnly } = filters;
+  const setDepartmentId = (value: string | null) => setFilters({ departmentId: value });
+  const setReorderOnly = (value: boolean) => setFilters({ reorderOnly: value });
   const [receiving, setReceiving] = useState(false);
   const { data: rows = [], isLoading } = useStock(departmentId ?? undefined);
-  const { data: departments = [] } = useDepartments();
   const articleName = useArticleName();
   const shown = rows.filter((r) => !reorderOnly || r.reorder);
   return (
@@ -97,6 +99,7 @@ export function StockPage() {
           clearable
         />
         <Switch label={t('stock.reorderOnly')} checked={reorderOnly} onChange={(e) => setReorderOnly(e.currentTarget.checked)} mb={8} />
+        <SavedFilters pageKey="clothing.stock" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<StockRow>
         rows={shown}

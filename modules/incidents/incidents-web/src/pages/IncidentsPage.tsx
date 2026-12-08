@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import type { Incident, ReportStatus } from '@forga/incidents-contracts';
 import { can, formatDateTime, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { DataTable, matchesSearch, PageHeader, ResetFilters } from '@forga/web-ui';
+import { DataTable, matchesSearch, PageHeader, SavedFilters } from '@forga/web-ui';
 import { type IncidentFilter, READ, RELEASE, useDepartments, useIncidents, useNames, WRITE } from '../api';
 import { CreateIncidentDialog } from './CreateIncidentDialog';
 import { DepartmentBadge, incidentStatus, keywordLabel, locationLabel, ReportStatusBadge } from '../parts';
@@ -25,7 +25,8 @@ export function IncidentsPage() {
   const [params, setParams] = useSearchParams();
   const [thisYear] = useState(() => String(new Date().getFullYear()));
   // The filters stay when the user opens a report and comes back; `?view=` and `?year=` (links from elsewhere) win.
-  const [filters, setFilters, resetFilters, filtersChanged] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' });
+  const { data: departments = [] } = useDepartments();
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('incidents.list', { view: 'all' as View, year: thisYear, departmentId: null as string | null, query: '' }, () => ({ view: (v) => VIEWS.includes(v), departmentId: (v) => v === null || departments.length === 0 || departments.some((d) => d.id === v), year: (v) => /^\d{4}$/.test(String(v)) }));
   useEffect(() => {
     const linked = params.get('view');
     const linkedYear = params.get('year');
@@ -59,7 +60,6 @@ export function IncidentsPage() {
   }, [incidents, query, view]);
   const years = Array.from({ length: 4 }, (_, i) => String(Number(thisYear) - i));
   // All departments the user may read, not only those of the incidents already filtered.
-  const { data: departments = [] } = useDepartments();
   const departmentOptions = departments
     .filter((d) => session?.permissions[RELEASE] === 'brigade' || can(session, READ, d.id))
     .map((d) => ({ value: d.id, label: d.name }));
@@ -78,11 +78,11 @@ export function IncidentsPage() {
           ))}
         </Group>
       </Chip.Group>
-      {filtersChanged && <Group justify="flex-end"><ResetFilters changed={filtersChanged} onReset={resetFilters} /></Group>}
-      <Group grow align="end">
+      <Group className="forga-filter-row" align="end">
         <TextInput type="search" label={t('incidents.search')} placeholder={t('incidents.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <Select label={t('incidents.year')} data={years} value={year} onChange={(value) => setYear(value ?? year)} allowDeselect={false} />
         <Select label={t('fields.department')} placeholder={t('incidents.allDepartments')} data={departmentOptions} value={departmentId} onChange={setDepartmentId} clearable />
+        <SavedFilters pageKey="incidents.list" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <DataTable<Incident>
         rows={rows}

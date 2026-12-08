@@ -3,8 +3,8 @@ import { IconSearch } from '@tabler/icons-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Notice, NoticeStatus } from '@forga/cost-recovery-contracts';
-import { can, formatDate, formatMoney, useSession, useTranslation } from '@forga/web-sdk';
-import { ConfirmDialog, DataTable, HeaderCheckbox, notifySuccess, PageHeader, useAction } from '@forga/web-ui';
+import { can, formatDate, formatMoney, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
+import { ConfirmDialog, DataTable, HeaderCheckbox, notifySuccess, PageHeader, SavedFilters, useAction } from '@forga/web-ui';
 import { download, keys, type ListFilter, useCostSettings, useNotices, useOffenseName, WRITE } from '../api';
 import { NoticeStatusBadge } from '../parts';
 
@@ -18,11 +18,13 @@ export function NoticesPage() {
   const offense = useOffenseName();
   const { data: settings } = useCostSettings();
   const [thisYear] = useState(() => new Date().getFullYear());
-  const [year, setYear] = useState<string | null>(String(thisYear));
-  const [status, setStatus] = useState<string | null>(null);
-  const [q, setQ] = useState('');
-  const [overdue, setOverdue] = useState(false);
-  const [refund, setRefund] = useState(false);
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('cost-recovery.notices', { year: String(thisYear) as string | null, status: null as string | null, q: '', overdue: false, refund: false }, { status: (v) => v === null || STATUSES.includes(v as NoticeStatus), year: (v) => v === null || /^\d{4}$/.test(v) });
+  const { year, status, q, overdue, refund } = filters;
+  const setYear = (value: string | null) => setFilters({ year: value });
+  const setStatus = (value: string | null) => setFilters({ status: value });
+  const setQ = (value: string) => setFilters({ q: value });
+  const setOverdue = (value: boolean) => setFilters({ overdue: value });
+  const setRefund = (value: boolean) => setFilters({ refund: value });
   const [confirm, setConfirm] = useState(false);
   const filter: ListFilter = { year: year ? Number(year) : undefined, status: status ?? undefined, q: q.trim() || undefined, overdue: overdue ? 'true' : undefined, refund: refund ? 'true' : undefined };
   const { data = [], isLoading } = useNotices(filter);
@@ -65,6 +67,7 @@ export function NoticesPage() {
         <Select label={t('fields.status')} placeholder={t('notices.all')} data={STATUSES.map((s) => ({ value: s, label: t(`status.${s}`) }))} value={status} onChange={setStatus} clearable />
         <Switch label={t('notices.onlyOverdue')} checked={overdue} onChange={(e) => setOverdue(e.currentTarget.checked)} mb={8} />
         <Switch label={t('notices.onlyRefund')} checked={refund} onChange={(e) => setRefund(e.currentTarget.checked)} mb={8} />
+        <SavedFilters pageKey="cost-recovery.notices" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} />
       </Group>
       <Group gap="md">
         <Text size="sm" c="dimmed">{chosen.length ? t('notices.selected', { count: chosen.length }) : t('notices.selectHint')}</Text>
