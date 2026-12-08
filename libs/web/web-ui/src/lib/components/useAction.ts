@@ -18,12 +18,13 @@ export function notifySuccess(message: string): void {
  */
 export function useAction<TInput, TResult>(
   run: (input: TInput) => Promise<TResult>,
-  options: { success?: string; invalidate?: readonly (readonly unknown[])[]; onSuccess?: (result: TResult, input: TInput) => void } = {},
+  options: { success?: string; invalidate?: readonly (readonly unknown[])[]; onSuccess?: (result: TResult, input: TInput) => void; onError?: (error: unknown) => void } = {},
 ) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: run,
-    onError: notifyError,
+    // `onError` takes the error over from the notification (the page shows it where it belongs).
+    onError: options.onError ?? notifyError,
     onSuccess: async (result, input) => {
       await Promise.all((options.invalidate ?? []).map((queryKey) => queryClient.invalidateQueries({ queryKey })));
       if (options.success) notifySuccess(options.success);

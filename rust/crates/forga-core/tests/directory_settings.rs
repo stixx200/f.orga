@@ -56,3 +56,19 @@ fn invalid_sections_are_refused() {
     assert!(!paths(json!({ "timeoutSeconds": 1 })).is_empty());
     assert!(!paths(json!({ "mode": "everybody" })).is_empty());
 }
+
+#[test]
+fn switched_on_the_section_needs_what_the_directory_cannot_work_without() {
+    let paths = |body: serde_json::Value| -> Vec<String> {
+        parse("directory", &body).err().unwrap_or_default().iter().map(|i| i["path"].as_str().unwrap_or("").to_string()).collect()
+    };
+    // Switched off, anything incomplete may be saved.
+    assert!(paths(json!({ "enabled": false, "urls": [] })).is_empty());
+    assert!(paths(json!({ "enabled": true, "urls": [] })).contains(&"urls".to_string()));
+    // A service account needs the search base.
+    let missing = paths(json!({ "enabled": true, "urls": ["ldaps://dc1"], "bindDn": "CN=svc", "bindPassword": "x" }));
+    assert_eq!(missing, vec!["baseDn".to_string()]);
+    // Without a service account the domain or the UPN suffix is needed.
+    assert!(paths(json!({ "enabled": true, "urls": ["ldaps://dc1"] })).contains(&"domain".to_string()));
+    assert!(paths(json!({ "enabled": true, "urls": ["ldaps://dc1"], "upnSuffix": "example.local" })).is_empty());
+}

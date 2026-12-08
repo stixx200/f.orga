@@ -427,10 +427,42 @@ pub async fn authenticate(settings: &DirectorySettings, login: &LoginName, passw
             return Err(DirectoryError::InvalidCredentials);
         }
     }
-    let mut ldap = connect(settings).await?;
-    let result = verify(&mut ldap, settings, login, password).await;
-    let _ = ldap.unbind().await;
-    result
+    overall(settings, async {
+        let mut ldap = connect(settings).await?;
+        let result = verify(&mut ldap, settings, login, password).await;
+        let _ = ldap.unbind().await;
+        result
+    })
+    .await
+}
+
+/// ldap3 applies `with_timeout` to the next operation only; the whole exchange (connect, binds, searches) is
+/// therefore bounded here, so that a server that stops answering never holds a request for long.
+async fn overall<T>(settings: &DirectorySettings, work: impl std::future::Future<Output = Result<T, DirectoryError>>) -> Result<T, DirectoryError> {
+    let steps = settings.urls.len().max(1) as u32 + 5;
+    match tokio::time::timeout(settings.timeout * steps, work).await {
+        Ok(result) => result,
+        Err(_) => Err(DirectoryError::Unreachable("timeout".into())),
+    }
+}
+
+/// More entries than this are never read from a search (the filter is meant to find one account).
+const SEARCH_SIZE_LIMIT: i32 = 5;
+
+/// A search with a size limit: `Ok(entries, truncated)`; the server stopping at the limit is not an error.
+async fn limited_search(ldap: &mut ldap3::Ldap, settings: &DirectorySettings, filter: &str, attrs: Vec<&str>, limit: i32) -> Result<(Vec<SearchEntry>, bool), DirectoryError> {
+    let ldap3::SearchResult(entries, result) = ldap
+        .with_timeout(settings.timeout)
+        .with_search_options(ldap3::SearchOptions::new().sizelimit(limit))
+        .search(&settings.base_dn, Scope::Subtree, filter, attrs)
+        .await
+        .map_err(|e| DirectoryError::Unreachable(e.to_string()))?;
+    // 4 = sizeLimitExceeded
+    let truncated = result.rc == 4;
+    if !truncated {
+        result.success().map_err(|e| DirectoryError::Misconfigured(format!("search: {e}")))?;
+    }
+    Ok((entries.into_iter().map(SearchEntry::construct).collect(), truncated))
 }
 
 async fn verify(ldap: &mut ldap3::Ldap, settings: &DirectorySettings, login: &LoginName, password: &str) -> Result<DirectoryIdentity, DirectoryError> {
@@ -450,25 +482,7 @@ async fn verify(ldap: &mut ldap3::Ldap, settings: &DirectorySettings, login: &Lo
     }
 
     // Service account: look up the entry.
-    if !bind(ldap, &settings.bind_dn, &settings.bind_password).await? {
-        return Err(DirectoryError::Misconfigured("directory.serviceAccountRefused".into()));
-    }
-    let filter = user_filter(&settings.user_filter, &login.sam);
-    let attrs = ["distinguishedName", "sAMAccountName", "userPrincipalName", "mail", "displayName", "userAccountControl", "memberOf"];
-    let (entries, _) = ldap
-        .search(&settings.base_dn, Scope::Subtree, &filter, attrs.to_vec())
-        .await
-        .map_err(|e| DirectoryError::Unreachable(e.to_string()))?
-        .success()
-        .map_err(|e| DirectoryError::Misconfigured(format!("search: {e}")))?;
-    let mut entries: Vec<SearchEntry> = entries.into_iter().map(SearchEntry::construct).collect();
-    // Referrals are not followed; entries without attributes (search continuation) are not users.
-    entries.retain(|e| !e.dn.is_empty() && !e.attrs.is_empty());
-    let entry = match entries.len() {
-        0 => return Err(DirectoryError::InvalidCredentials),
-        1 => entries.remove(0),
-        _ => return Err(DirectoryError::Ambiguous),
-    };
+    let entry = find_entry(ldap, settings, login).await?.ok_or(DirectoryError::InvalidCredentials)?;
     let uac = first(&entry, "userAccountControl").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     if uac & UAC_ACCOUNT_DISABLE != 0 {
         return Err(DirectoryError::Disabled);
@@ -486,6 +500,75 @@ async fn verify(ldap: &mut ldap3::Ldap, settings: &DirectorySettings, login: &Lo
         user_principal_name: first(&entry, "userPrincipalName"),
         mail: first(&entry, "mail"),
         display_name: first(&entry, "displayName"),
+    })
+}
+
+/// Binds the service account and searches the entry of the login name (`None` when nothing matches; more than one
+/// match is an error). Referrals are not followed, entries without attributes (search continuation) are not users.
+async fn find_entry(ldap: &mut ldap3::Ldap, settings: &DirectorySettings, login: &LoginName) -> Result<Option<SearchEntry>, DirectoryError> {
+    if !bind(ldap, &settings.bind_dn, &settings.bind_password).await? {
+        return Err(DirectoryError::Misconfigured("directory.serviceAccountRefused".into()));
+    }
+    let filter = user_filter(&settings.user_filter, &login.sam);
+    let attrs = ["distinguishedName", "sAMAccountName", "userPrincipalName", "mail", "displayName", "userAccountControl", "memberOf"];
+    let (mut entries, truncated) = limited_search(ldap, settings, &filter, attrs.to_vec(), SEARCH_SIZE_LIMIT).await?;
+    entries.retain(|e| !e.dn.is_empty() && !e.attrs.is_empty());
+    if truncated {
+        return Err(DirectoryError::Ambiguous);
+    }
+    match entries.len() {
+        0 => Ok(None),
+        1 => Ok(Some(entries.remove(0))),
+        _ => Err(DirectoryError::Ambiguous),
+    }
+}
+
+/// What the lookup of an account reports (for the administrator who creates an f.orga account from it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookupReport {
+    pub found: bool,
+    pub sam_account_name: Option<String>,
+    pub user_principal_name: Option<String>,
+    pub mail: Option<String>,
+    pub display_name: Option<String>,
+    /// The account is disabled in the directory.
+    pub disabled: bool,
+    /// Member of the group that may sign in; `None` when no group is set.
+    pub in_group: Option<bool>,
+}
+
+/// Looks the account up with the service account (no password of the account is involved). Needs the service
+/// account: without it the entry cannot be searched.
+pub async fn lookup(settings: &DirectorySettings, login: &LoginName) -> Result<LookupReport, DirectoryError> {
+    if let Some(problem) = settings.problems().first() {
+        return Err(DirectoryError::Misconfigured((*problem).to_string()));
+    }
+    if settings.bind_dn.is_empty() {
+        return Err(DirectoryError::Misconfigured("directory.lookupNeedsServiceAccount".into()));
+    }
+    overall(settings, async {
+        let mut ldap = connect(settings).await?;
+        let result = lookup_with(&mut ldap, settings, login).await;
+        let _ = ldap.unbind().await;
+        result
+    })
+    .await
+}
+
+async fn lookup_with(ldap: &mut ldap3::Ldap, settings: &DirectorySettings, login: &LoginName) -> Result<LookupReport, DirectoryError> {
+    let Some(entry) = find_entry(ldap, settings, login).await? else {
+        return Ok(LookupReport { found: false, sam_account_name: None, user_principal_name: None, mail: None, display_name: None, disabled: false, in_group: None });
+    };
+    let uac = first(&entry, "userAccountControl").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let in_group = if settings.group_dn.is_empty() { None } else { Some(in_group(ldap, settings, &entry).await?) };
+    Ok(LookupReport {
+        found: true,
+        sam_account_name: first(&entry, "sAMAccountName"),
+        user_principal_name: first(&entry, "userPrincipalName"),
+        mail: first(&entry, "mail"),
+        display_name: first(&entry, "displayName"),
+        disabled: uac & UAC_ACCOUNT_DISABLE != 0,
+        in_group,
     })
 }
 
@@ -520,6 +603,10 @@ pub async fn test_connection(settings: &DirectorySettings) -> Result<TestReport,
     if let Some(problem) = settings.problems().first() {
         return Err(DirectoryError::Misconfigured((*problem).to_string()));
     }
+    overall(settings, test_connection_inner(settings)).await
+}
+
+async fn test_connection_inner(settings: &DirectorySettings) -> Result<TestReport, DirectoryError> {
     let mut ldap = connect(settings).await?;
     let server = settings.urls.first().cloned().unwrap_or_default();
     let secure = settings.urls.iter().all(|u| u.to_ascii_lowercase().starts_with("ldaps://") || settings.start_tls);
@@ -532,13 +619,8 @@ pub async fn test_connection(settings: &DirectorySettings) -> Result<TestReport,
         }
         // How many users does the filter find for a wildcard-free probe: the search itself must work.
         let probe = user_filter(&settings.user_filter, "forga-directory-test");
-        let found = ldap
-            .search(&settings.base_dn, Scope::Subtree, &probe, vec!["1.1"])
-            .await
-            .map_err(|e| DirectoryError::Unreachable(e.to_string()))?
-            .success()
-            .map_err(|e| DirectoryError::Misconfigured(format!("search: {e}")))?;
-        TestReport { server, secure, service_account: true, users_found: Some(found.0.len()) }
+        let (found, _) = limited_search(&mut ldap, settings, &probe, vec!["1.1"], SEARCH_SIZE_LIMIT).await?;
+        TestReport { server, secure, service_account: true, users_found: Some(found.len()) }
     };
     let _ = ldap.unbind().await;
     Ok(report)

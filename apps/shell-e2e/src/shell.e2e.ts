@@ -37,6 +37,7 @@ test('global search, data protection and export', async ({ browser }) => {
 
   // Sign-in with the municipal account is configured here; off by default, so the login page has no button.
   await page.getByRole('tab', { name: 'Anmeldung' }).click();
+  await page.getByRole('button', { name: /Konto der Gemeinde \(OIDC\)/ }).click();
   await expect(page.getByLabel('Aussteller (Issuer)')).toBeVisible();
   await expect(page.getByRole('switch', { name: 'Anmeldung mit dem Konto der Gemeinde anbieten' })).not.toBeChecked();
 

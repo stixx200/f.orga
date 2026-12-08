@@ -2,7 +2,7 @@
 
 use axum::extract::{Multipart, Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{post, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use serde_json::{json, Value};
@@ -13,6 +13,7 @@ use crate::guard::{require_csrf_for, require_permission, require_user};
 use crate::mail::{self, Mail};
 
 const SETTINGS_MANAGE: &str = "core.settings.manage";
+const USERS_MANAGE: &str = "core.users.manage";
 const ASSET_KEYS: [&str; 2] = ["logo", "letterhead"];
 const TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
 const MAX_SIZE: usize = 2 * 1024 * 1024;
@@ -22,6 +23,8 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/core/assets/{key}", put(upload).delete(remove))
         .route("/api/core/settings/smtp/test", post(smtp_test))
         .route("/api/core/settings/directory/test", post(directory_test))
+        .route("/api/core/settings/directory/status", get(directory_status))
+        .route("/api/core/settings/directory/lookup", post(directory_lookup))
         .with_state(auth)
 }
 
@@ -189,7 +192,80 @@ async fn directory_test(
         }
         Err(DirectoryError::Unreachable(detail)) => {
             tracing::warn!("Directory test: {detail}");
-            Err(ForgaError::new(StatusCode::BAD_GATEWAY, "directory.unreachable").with_params(json!({ "detail": detail })))
+            Err(ForgaError::new(StatusCode::BAD_GATEWAY, "directory.unreachable"))
+        }
+        Err(other) => Err(ForgaError::bad_request(format!("directory.{}", other.key()))),
+    }
+}
+
+/// Whether the directory (Active Directory) can be offered when an account is created, without the settings
+/// themselves (those need `core.settings.manage`): for those who manage users or settings. Only in the Rust backend
+/// (another backend answers 404 and the page hides the option).
+async fn directory_status(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let user = require_user(&auth, &jar, &headers).await?;
+    if require_permission(&auth, &user, USERS_MANAGE).await.is_err() {
+        require_permission(&auth, &user, SETTINGS_MANAGE).await?;
+    }
+    let settings = auth.directory_settings().await?;
+    Ok(Json(json!({
+        "available": true,
+        "enabled": settings.enabled,
+        "usable": settings.usable(),
+        "problems": settings.problems(),
+        "mode": if settings.mode == crate::directory::Mode::AllUnprivileged { "all" } else { "listed" },
+        "serviceAccount": !settings.bind_dn.is_empty(),
+        "groupSet": !settings.group_dn.is_empty(),
+        "domain": settings.domain,
+        "upnSuffix": settings.upn_suffix,
+    })))
+}
+
+/// Looks an account up in the directory for the administrator who creates an f.orga account from it: with the
+/// service account, never with a password of the account. Limited per administrator.
+async fn directory_lookup(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    use crate::directory::{lookup, parse_login_name, DirectoryError};
+    let user = require_user(&auth, &jar, &headers).await?;
+    require_csrf_for(&user, &headers)?;
+    require_permission(&auth, &user, USERS_MANAGE).await?;
+    let rule = crate::rate_limits::RateLimitRule { limit: 30, window_ms: 60_000, block_ms: Some(60_000) };
+    if !crate::rate_limits::hit(&auth.db, "directory.lookup", &user.id.to_string(), &rule).await? {
+        return Err(ForgaError::new(StatusCode::TOO_MANY_REQUESTS, "directory.lookupLimited"));
+    }
+    let typed = body.get("username").and_then(Value::as_str).unwrap_or("");
+    let login = parse_login_name(typed).ok_or_else(|| ForgaError::bad_request("directory.invalidName"))?;
+    let settings = auth.directory_settings().await?;
+    if !settings.usable() {
+        return Err(ForgaError::bad_request("users.directoryUnavailable"));
+    }
+    // A name of another domain is not looked up (the same rule as at sign-in).
+    if let Some(domain) = &login.domain {
+        if !settings.domain.is_empty() && !domain.eq_ignore_ascii_case(&settings.domain) {
+            return Err(ForgaError::bad_request("directory.otherDomain"));
+        }
+    }
+    if let (Some(upn), false) = (&login.upn, settings.upn_suffix.is_empty()) {
+        let suffix = upn.rsplit_once('@').map(|(_, s)| s).unwrap_or("");
+        if !suffix.eq_ignore_ascii_case(&settings.upn_suffix) {
+            return Err(ForgaError::bad_request("directory.otherDomain"));
+        }
+    }
+    match lookup(&settings, &login).await {
+        Ok(report) => Ok(Json(json!({
+            "found": report.found,
+            "username": report.sam_account_name,
+            "userPrincipalName": report.user_principal_name,
+            "email": report.mail,
+            "displayName": report.display_name,
+            "disabled": report.disabled,
+            "inGroup": report.in_group,
+        }))),
+        Err(DirectoryError::Misconfigured(code)) => {
+            let code = if code.starts_with("directory.") { code } else { "directory.misconfigured".to_string() };
+            Err(ForgaError::bad_request(code))
+        }
+        Err(DirectoryError::Unreachable(detail)) => {
+            tracing::warn!("Directory lookup: {detail}");
+            Err(ForgaError::new(StatusCode::BAD_GATEWAY, "directory.unreachable"))
         }
         Err(other) => Err(ForgaError::bad_request(format!("directory.{}", other.key()))),
     }

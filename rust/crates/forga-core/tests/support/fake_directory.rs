@@ -38,6 +38,8 @@ pub fn accounts() -> Vec<Account> {
         Account { dn: "CN=Erika Gesperrt,OU=Benutzer,DC=example,DC=local", sam: "egesperrt", upn: "egesperrt@example.local", password: "Sommer-2026!", uac: 514, member_of: vec![GROUP_DN], chain: vec![GROUP_DN] },
         Account { dn: "CN=Nora Fremd,OU=Benutzer,DC=example,DC=local", sam: "nfremd", upn: "nfremd@example.local", password: "Sommer-2026!", uac: 512, member_of: vec![], chain: vec![] },
         Account { dn: "CN=Gabi Geschachtelt,OU=Benutzer,DC=example,DC=local", sam: "ggeschachtelt", upn: "ggeschachtelt@example.local", password: "Sommer-2026!", uac: 512, member_of: vec![OUTER_GROUP_DN], chain: vec![OUTER_GROUP_DN, GROUP_DN] },
+        // An account of the directory that no f.orga account carries.
+        Account { dn: "CN=Ivy Intern,OU=Benutzer,DC=example,DC=local", sam: "ivy", upn: "ivy@example.local", password: "Sommer-2026!", uac: 512, member_of: vec![], chain: vec![] },
         // Two entries with the same logon name: the filter is ambiguous.
         Account { dn: "CN=Doppel A,OU=Benutzer,DC=example,DC=local", sam: "doppel", upn: "doppel-a@example.local", password: "Sommer-2026!", uac: 512, member_of: vec![], chain: vec![] },
         Account { dn: "CN=Doppel B,OU=Archiv,DC=example,DC=local", sam: "doppel", upn: "doppel-b@example.local", password: "Sommer-2026!", uac: 512, member_of: vec![], chain: vec![] },
@@ -49,6 +51,10 @@ pub struct Stats {
     /// Binds with an empty password (a real server treats them as anonymous and accepts them).
     pub empty_binds: AtomicUsize,
     pub binds: AtomicUsize,
+    /// Operations seen so far (all connections).
+    pub operations: AtomicUsize,
+    /// From this many operations on the server stops answering (0: never): a domain controller that hangs.
+    pub hang_after: AtomicUsize,
 }
 
 fn eq(value: &str, other: &str) -> bool {
@@ -100,6 +106,11 @@ pub async fn serve_client<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(st
     let mut resp = FramedWrite::new(w, LdapCodec::default());
     while let Some(msg) = reqs.next().await {
         let Ok(op) = msg.map_err(|_| ()).and_then(ServerOps::try_from) else { return };
+        let seen = stats.operations.fetch_add(1, Ordering::SeqCst);
+        let hang = stats.hang_after.load(Ordering::SeqCst);
+        if hang > 0 && seen >= hang {
+            std::future::pending::<()>().await;
+        }
         let out: Vec<LdapMsg> = match op {
             ServerOps::SimpleBind(b) => {
                 stats.binds.fetch_add(1, Ordering::SeqCst);

@@ -2,11 +2,21 @@ import { ActionIcon, Button, Grid, Group, MultiSelect, PasswordInput, Select, St
 import { IconTrash } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
 import type { BulkUserInvitationResult, LocalizedText, Role, User, UserInput } from '@forga/core-contracts';
-import { can, currentLanguage, formatDate, formatDateTime, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { ConfirmDialog, DataTable, matchesSearch, notifySuccess, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction, useRevealOnSelect } from '@forga/web-ui';
-import { type DepartmentOption, personLabel, USERS_KEY, useDepartments, usePersons, useRoles, useUsers } from './data';
+import { ApiError, can, currentLanguage, formatDate, formatDateTime, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
+import { ConfirmDialog, DataTable, matchesSearch, Notice, notifySuccess, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction, useRevealOnSelect } from '@forga/web-ui';
+import { type DepartmentOption, personLabel, USERS_KEY, useDepartments, useDirectoryStatus, usePersons, useRoles, useUsers } from './data';
 
-type Draft = Required<Omit<UserInput, 'password'>> & { password: string };
+type Draft = Required<Omit<UserInput, 'password' | 'directory'>> & { password: string; directory: boolean };
+
+/** What the search in the directory (Active Directory) reports about an account. */
+interface DirectoryLookup {
+  found: boolean;
+  username: string | null;
+  email: string | null;
+  displayName: string | null;
+  disabled: boolean;
+  inGroup: boolean | null;
+}
 
 const emptyDraft = (): Draft => ({
   username: '',
@@ -18,6 +28,7 @@ const emptyDraft = (): Draft => ({
   active: true,
   roles: [],
   password: '',
+  directory: false,
 });
 
 const toDraft = (user: User): Draft => ({
@@ -30,6 +41,7 @@ const toDraft = (user: User): Draft => ({
   active: user.active,
   roles: user.roles.map((r) => ({ roleId: r.roleId, departmentId: r.departmentId })),
   password: '',
+  directory: user.directory ?? false,
 });
 
 function assignmentLabel(roleId: string, departmentId: string | null, roles: Role[], departments: DepartmentOption[], brigade: string, localized: (text: LocalizedText) => string) {
@@ -68,10 +80,30 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
     onSuccess: () => setResettingMfa(false),
   });
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  // The directory (Active Directory) is offered when it is switched on and complete (Rust backend only).
+  const { data: directory } = useDirectoryStatus();
+  const offerDirectory = Boolean(directory?.usable);
+  const [found, setFound] = useState<DirectoryLookup | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [confirmRisk, setConfirmRisk] = useState(false);
+  const lookup = useAction(() => send<DirectoryLookup>('POST', 'core/settings/directory/lookup', { username: draft.username }), {
+    // The reason (unclear name, other domain, no connection) is shown under the field, not only as a message that goes away.
+    onError: (error) => setLookupError(error instanceof ApiError ? error.translated() : t('users.lookupFailed')),
+    onSuccess: (result) => {
+      setLookupError(null);
+      setFound(result);
+      // What the directory knows fills the empty fields; the administrator can still change it.
+      if (result.found) setDraft((d) => ({ ...d, username: result.username || d.username, displayName: d.displayName || result.displayName || '', email: d.email || result.email || null }));
+    },
+  });
 
   const save = useAction(
     (input: Draft) => {
-      const body: UserInput = { ...input, password: input.password || undefined };
+      const { directory: fromDirectory, password, ...rest } = input;
+      // `directory` goes to the server only with a directory in use and when it matters: a new account from the
+      // directory (without password) or a switch of an existing account.
+      const switches = offerDirectory && (user ? fromDirectory !== (user.directory ?? false) : fromDirectory);
+      const body: UserInput = { ...rest, password: fromDirectory ? undefined : password || undefined, ...(switches ? { directory: fromDirectory } : {}) };
       return user ? send<User>('PUT', `core/users/${user.id}`, body) : send<User>('POST', 'core/users', body);
     },
     {
@@ -85,21 +117,76 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
     },
   );
 
+  const tooShort = draft.username.trim().length < 3;
+  const foundName = found?.displayName || found?.username || '';
+  const lookupProblem = found?.found ? (found.disabled ? 'users.lookupDisabled' : found.inGroup === false ? 'users.lookupNotInGroup' : null) : null;
+  // From the directory back to a local account: without a new password nobody could sign in any more.
+  const switchingToLocal = Boolean(user && user.directory && !draft.directory && !user.passwordSet);
+  const [passwordTouched, setPasswordTouched] = useState(false);
+  const passwordMissing = (switchingToLocal || !user) && passwordTouched && draft.password.length === 0 && !draft.directory;
   const departmentOptions = [{ value: '', label: t('users.brigade') }, ...departments.map((d) => ({ value: d.id, label: d.name }))];
 
   return (
     <Panel
       title={user ? user.displayName : t('users.new')}
-      aside={user && <StatusBadge tone={user.active ? (user.passwordSet ? 'done' : 'neutral') : 'warning'}>{t(!user.active ? 'users.locked' : user.passwordSet ? 'users.active' : 'users.pending')}</StatusBadge>}
+      aside={user && (
+        <Group gap={6}>
+          {user.directory && <StatusBadge tone="neutral">{t('users.directoryBadge')}</StatusBadge>}
+          <StatusBadge tone={user.active ? (user.passwordSet || user.directory ? 'done' : 'neutral') : 'warning'}>{t(!user.active ? 'users.locked' : user.passwordSet || user.directory ? 'users.active' : 'users.pending')}</StatusBadge>
+        </Group>
+      )}
     >
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          save.mutate(draft);
+          setPasswordTouched(true);
+          if ((switchingToLocal || (!user && !draft.directory)) && draft.password.length === 0) return;
+          if (!user && draft.directory && lookupProblem) setConfirmRisk(true);
+          else save.mutate(draft);
         }}
       >
         <Stack gap="sm">
-          <TextInput label={t('users.username')} value={draft.username} onChange={(e) => set('username', e.currentTarget.value)} required minLength={3} disabled={!!user?.technical} />
+          {user?.directoryOff && !offerDirectory && <Notice kind="warning">{t('users.directoryOff')}</Notice>}
+          {offerDirectory && directory && (
+            <Switch
+              label={t('users.directory')}
+              description={user ? (user.directoryAllowed === false ? t('users.directoryLocalOnly') : directory.mode === 'all' ? t('users.directoryModeAll') : t('users.directoryExistingHint')) : t('users.directoryHint')}
+              checked={directory.mode === 'all' && user ? user.directory === true : draft.directory}
+              disabled={Boolean(user && (user.directoryAllowed === false || directory.mode === 'all'))}
+              onChange={(e) => {
+                set('directory', e.currentTarget.checked);
+                setFound(null);
+                setLookupError(null);
+              }}
+            />
+          )}
+          {switchingToLocal && <Notice kind="warning">{t('users.passwordNeededNow')}</Notice>}
+          <TextInput
+            label={t('users.username')}
+            description={offerDirectory && draft.directory ? t('users.usernameDirectoryHint') : undefined}
+            value={draft.username}
+            onChange={(e) => {
+              set('username', e.currentTarget.value);
+              setFound(null);
+              setLookupError(null);
+            }}
+            required
+            minLength={3}
+            disabled={!!user?.technical}
+          />
+          {offerDirectory && draft.directory && !user && (
+            <Stack gap="xs">
+              <Group gap="sm" wrap="wrap">
+                <Button variant="default" onClick={() => lookup.mutate(undefined)} loading={lookup.isPending} disabled={tooShort}>{t('users.lookup')}</Button>
+                <Text size="xs" c="dimmed" style={{ flex: 1, minWidth: 200 }}>{t('users.lookupHint')}</Text>
+              </Group>
+              {draft.username.trim().length > 0 && tooShort && <Text size="xs" c="dimmed">{t('users.lookupTooShort')}</Text>}
+              {lookupError && <Notice kind="error">{lookupError}</Notice>}
+              {found && !found.found && <Notice kind="warning">{t('users.lookupNotFound')}</Notice>}
+              {found?.found && !lookupProblem && <Notice kind="done">{t('users.lookupFound', { name: foundName, email: found.email || '–' })}</Notice>}
+              {found?.found && lookupProblem && <Notice kind="warning">{t(lookupProblem, { name: foundName })}</Notice>}
+            </Stack>
+          )}
           <TextInput label={t('users.displayName')} value={draft.displayName} onChange={(e) => set('displayName', e.currentTarget.value)} required />
           <TextInput label={t('users.email')} type="email" value={draft.email ?? ''} onChange={(e) => set('email', e.currentTarget.value || null)} />
           <Select
@@ -122,15 +209,17 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
             allowDeselect={false}
           />
           <Switch label={t('users.receiveDigest')} checked={draft.receiveDigest} onChange={(e) => set('receiveDigest', e.currentTarget.checked)} />
-          <PasswordInput
-            label={user ? t('users.newPassword') : t('users.password')}
-            description={user ? t('users.newPasswordHint') : t('users.passwordHint')}
-            value={draft.password}
-            onChange={(e) => set('password', e.currentTarget.value)}
-            required={!user}
-            minLength={10}
-            autoComplete="new-password"
-          />
+          {!draft.directory && (
+            <PasswordInput
+              label={user ? t('users.newPassword') : t('users.password')}
+              description={user ? t('users.newPasswordHint') : t('users.passwordHint')}
+              value={draft.password}
+              onChange={(e) => set('password', e.currentTarget.value)}
+              withAsterisk={!user || switchingToLocal}
+              error={passwordMissing ? t('users.passwordNeeded') : undefined}
+              autoComplete="new-password"
+            />
+          )}
 
           <Title order={3} size="h5" mt="sm">{t('users.roles')}</Title>
           {draft.roles.length === 0 && <Text size="sm" c="dimmed">{t('users.noRoles')}</Text>}
@@ -195,6 +284,18 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
         confirmLabel={t('users.mfaResetConfirm')}
         loading={resetMfa.isPending}
         onConfirm={(reason) => resetMfa.mutate(reason)}
+      />
+      <ConfirmDialog
+        opened={confirmRisk}
+        onClose={() => setConfirmRisk(false)}
+        title={t('users.riskTitle')}
+        description={lookupProblem ? t(lookupProblem, { name: foundName }) : ''}
+        confirmLabel={t('users.riskConfirm')}
+        loading={save.isPending}
+        onConfirm={() => {
+          setConfirmRisk(false);
+          save.mutate(draft);
+        }}
       />
       <ConfirmDialog
         opened={locking}
@@ -292,9 +393,10 @@ export function UsersPage() {
                   header: t('users.status'),
                   render: (u) => (
                     <>
-                      <StatusBadge tone={u.technical || (u.active && !u.passwordSet) ? 'neutral' : u.active ? 'done' : 'warning'}>
-                        {t(u.technical ? 'users.technical' : !u.active ? 'users.locked' : u.passwordSet ? 'users.active' : 'users.pending')}
+                      <StatusBadge tone={u.technical || (u.active && !u.passwordSet && !u.directory) ? 'neutral' : u.active ? 'done' : 'warning'}>
+                        {t(u.technical ? 'users.technical' : !u.active ? 'users.locked' : u.passwordSet || u.directory ? 'users.active' : 'users.pending')}
                       </StatusBadge>
+                      {u.directory && <StatusBadge tone="neutral">{t('users.directoryBadge')}</StatusBadge>}
                       {!u.active && u.lockedAt && <Text size="xs" c="dimmed">{t('hardening.users.lockedSince', { date: formatDate(u.lockedAt, i18n.language) })}</Text>}
                     </>
                   ),
