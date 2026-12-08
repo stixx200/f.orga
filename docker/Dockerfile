@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
  && strip target/release/forga-server
 
 # Frontends (shell and module apps).
-FROM node:24-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps apps
