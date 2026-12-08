@@ -202,7 +202,7 @@ Beispiel für die Domäne `example.local` (NetBIOS `EXAMPLE`):
 - Gesperrte oder deaktivierte Konten (`userAccountControl`) und Nicht-Mitglieder der Gruppe werden abgewiesen. Der Benutzer sieht immer „Benutzername oder Passwort ist falsch“ (auch wenn der Domänencontroller nicht antwortet); Grund und Anlass stehen im Audit-Log (`auth.login-failed` mit `via: directory` und `reason`, erfolgreich `auth.login` mit `via: directory`) und im Serverlog.
 - Fehlversuche zählen je Anmeldename und Adresse, gleich in welcher Schreibweise (`name`, `DOMÄNE\name`, `name@suffix`).
 
-**Geprüft:** Gegen einen kleinen LDAP-Server mit Active-Directory-Attributen (Beispiel `fake_directory` im Crate `forga-core`), mit TLS und eigener CA, in `cargo test` und in `apps/server/src/directory.integration.ts` (`tools/rust-only-tests.txt`). Nicht geprüft ist ein echter Domänencontroller. Offen bleiben dort: Kanalbindung (LDAP channel binding) und Signierung, die manche Domänen verlangen, Referrals (werden nicht verfolgt), Domänenwälder mit mehreren Domänen (Anmeldung über den globalen Katalog, Port 3269) und StartTLS gegen einen echten Server.
+**Geprüft:** Gegen einen kleinen LDAP-Server mit Active-Directory-Attributen (Beispiel `fake_directory` im Crate `forga-core`), mit TLS und eigener CA, in `cargo test` und in `apps/server/src/directory.integration.ts` (läuft mit `FORGA_FAKE_DIRECTORY_BIN`). Nicht geprüft ist ein echter Domänencontroller. Offen bleiben dort: Kanalbindung (LDAP channel binding) und Signierung, die manche Domänen verlangen, Referrals (werden nicht verfolgt), Domänenwälder mit mehreren Domänen (Anmeldung über den globalen Katalog, Port 3269) und StartTLS gegen einen echten Server.
 
 ## Datensicherung
 

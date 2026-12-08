@@ -60,19 +60,12 @@ export function mpFeuerClient(test: TestApp, cookie: () => string) {
   const get = async (id: string): Promise<MpFeuerRun> => (await test.http.get(`/api/mp-feuer/runs/${id}`).set('Cookie', cookie()).expect(200)).body;
   /** Waits for the background run like a client polling `GET …/:id` until it no longer works. */
   const settle = async (id: string): Promise<MpFeuerRun> => {
-    if (process.env['FORGA_TEST_BACKEND'] === 'rust') {
-      // The background work lives in the other server process: poll until the run leaves its working status.
-      for (let i = 0; i < 600; i++) {
-        const run = await get(id);
-        if (!run.status.endsWith('ing')) {
-          if (process.env['MP_DEBUG']) console.log('RUNSTATE', run.status, JSON.stringify((run as unknown as { error: unknown }).error));
-          return run;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      return get(id);
+    // The background work lives in the Rust server: poll until the run leaves its working status.
+    for (let i = 0; i < 600; i++) {
+      const run = await get(id);
+      if (!run.status.endsWith('ing')) return run;
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    await runs().working.get(id);
     return get(id);
   };
   return {

@@ -18,82 +18,18 @@ env:
 
 jobs:
   pruefen:
-    name: Lint, tests, build, e2e, image
+    name: Lint, typecheck, unit tests, build, image
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    # Always present so local mode (and DTE fall-back onto this job) have Postgres.
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: forga
-          POSTGRES_PASSWORD: forga
-          POSTGRES_DB: forga
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U forga -d forga"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    timeout-minutes: 60
     env:
-      # Prefer Nx Cloud workers (`.nx/workflows`); same URLs/tools on this runner when DTE is unavailable.
       CI: true
       TZ: Europe/Berlin
-      TEST_DATABASE_URL: postgresql://forga:forga@127.0.0.1:5432/forga
-      FORGA_E2E_DATABASE_URL: postgresql://forga:forga@127.0.0.1:5432/forga_e2e
-      FORGA_E2E_URL: http://127.0.0.1:3100
-      FORGA_E2E_PORT: '3100'
-      FORGA_TOTP_FILE: dist/e2e/totp.json
-      FORGA_TOTP_USED_FILE: dist/e2e/totp-used.json
-      FORGA_PG_BIN: /usr/lib/postgresql/17/bin
-      PGPASSWORD: forga
+      NX_NO_CLOUD: 'true'
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: tree:0
-
-      # Prefer Nx Cloud DTE when the org is usable; otherwise run on this runner with NX_NO_CLOUD.
-      # Repository variable FORGA_CI_FORCE_LOCAL=true skips Cloud (for debugging).
-      - name: Start Nx Cloud DTE
-        id: cloud
-        if: ${{ vars.FORGA_CI_FORCE_LOCAL != 'true' }}
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          npx nx-cloud@latest start-ci-run \
-            --distribute-on=".nx/workflows/distribution.yaml" \
-            --stop-agents-after="typecheck,test,build,integration,e2e-ci,docker:build" \
-            2>&1 | tee /tmp/nx-cloud-start.log
-          if grep -Eiq 'Workspace Disabled|Unable to connect to Nx Cloud|exceeding the FREE plan|organization has been disabled' /tmp/nx-cloud-start.log; then
-            echo "Nx Cloud start reported an unavailable workspace"
-            exit 1
-          fi
-          # start-ci-run can exit 0 while the org is already disabled; probe the API.
-          if ! npx nx-cloud@latest api cipes --pages 1 2>&1 | tee /tmp/nx-cloud-api.log; then
-            echo "Nx Cloud API probe failed"
-            exit 1
-          fi
-          if grep -Eiq 'Workspace Disabled|Unable to connect to Nx Cloud|exceeding the FREE plan|organization has been disabled|"status":\s*40[13]' /tmp/nx-cloud-api.log; then
-            echo "Nx Cloud API probe reported an unavailable workspace"
-            exit 1
-          fi
-
-      - name: Use GitHub runner (no Nx Cloud DTE)
-        if: ${{ vars.FORGA_CI_FORCE_LOCAL == 'true' || steps.cloud.outcome != 'success' }}
-        run: |
-          echo "FORGA_CI_MODE=local" >> "$GITHUB_ENV"
-          echo "NX_NO_CLOUD=true" >> "$GITHUB_ENV"
-          npx nx-cloud@latest complete-ci-run 2>/dev/null || true
-          npx nx-cloud@latest stop-all-agents 2>/dev/null || true
-          echo "Running CI on the GitHub runner (Postgres service + Playwright on this job)."
-
-      - name: Nx Cloud DTE enabled
-        if: ${{ vars.FORGA_CI_FORCE_LOCAL != 'true' && steps.cloud.outcome == 'success' }}
-        run: |
-          echo "FORGA_CI_MODE=cloud" >> "$GITHUB_ENV"
-          echo "Nx Cloud DTE is active; integration/e2e run on Playwright agents."
 
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -104,70 +40,26 @@ jobs:
       - uses: nrwl/nx-set-shas@v5
       - uses: docker/setup-buildx-action@v4
 
-      # Local stack matches linux-medium-playwright (also used if Cloud tasks fall back onto this job).
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: Install PostgreSQL 17 client tools
-        run: |
-          set -euo pipefail
-          . /etc/os-release
-          sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql-client-17
-          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
-          until pg_isready -h 127.0.0.1 -U forga -d forga; do sleep 1; done
-          if ! psql -h 127.0.0.1 -U forga -d forga -tc "SELECT 1 FROM pg_database WHERE datname = 'forga_e2e'" | grep -q 1; then
-            psql -h 127.0.0.1 -U forga -d forga -v ON_ERROR_STOP=1 -c "CREATE DATABASE forga_e2e OWNER forga"
-          fi
-
       - name: Lint and module boundaries
         run: pnpm run lint
 
-      - name: Typecheck, unit tests, build, integration and e2e
+      - name: Typecheck, unit tests and build
         run: |
           set -euo pipefail
-          if [ "${FORGA_CI_MODE:-cloud}" = "local" ]; then
-            # Atomized e2e-ci requires Nx Cloud; use e2e on this runner (one project at a time: shared port 3100).
-            # https://nx.dev/ci/features/split-e2e-tasks#nx-cloud-is-required-to-run-atomized-tasks
-            # The e2e servers need the builds of all frontends, also of projects this change does not touch (without
-            # Nx Cloud there is no remote cache to restore them from), so build everything here.
-            pnpm exec nx affected -t test --parallel=3
-            pnpm exec nx run-many -t build --parallel=3
-            pnpm exec nx affected -t integration e2e --parallel=1
-          else
-            pnpm exec nx affected -t test build integration e2e-ci --parallel=3
-          fi
+          pnpm exec nx affected -t test --parallel=3
+          pnpm exec nx run-many -t build --parallel=3
 
       - name: Typecheck sources (workspace-level)
         run: node tools/typecheck-sources.mjs
 
       - name: Docker image
-        # Local only: Dockerfile rebuilds the app; needs the runner's Docker, not Agents.
-        run: pnpm exec nx run @forga/image:"docker:build":ci --no-agents
+        # Dockerfile rebuilds the app; needs the runner's Docker.
+        run: pnpm exec nx run @forga/image:"docker:build":ci
 
-      - name: E2E report and traces
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-report
-          path: |
-            dist/e2e-report
-            dist/e2e-results
-            dist/e2e/server.log
-          retention-days: 14
-          if-no-files-found: ignore
-
-      - name: Nx Cloud fix-ci
-        if: ${{ always() && env.FORGA_CI_MODE == 'cloud' }}
-        run: pnpm exec nx-cloud fix-ci
-
-  # The Rust backend (rust/): builds, its unit tests, and the proof that it behaves like the Nest server: the integration
-  # tests listed in tools/rust-parity-tests.txt and all Playwright e2e tests run against the Rust binary. Independent of
-  # the job above (no Nx Cloud, own Postgres).
+  # The Rust backend (rust/): builds, its unit tests, the integration tests (all apps/server/src/*.integration.ts) and
+  # all Playwright e2e tests, both against the release binary. Independent of the job above (own Postgres).
   rust:
-    name: Rust backend (build, tests, parity with Nest)
+    name: Rust backend (build, unit, integration and e2e tests)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     services:
@@ -245,47 +137,29 @@ jobs:
             psql -h 127.0.0.1 -U forga -d forga -v ON_ERROR_STOP=1 -c "CREATE DATABASE forga_e2e OWNER forga"
           fi
 
-      # The schema of the Rust migrator (baseline) equals what the Nest migrations create, and the migrator works with
-      # the role of the operation (forga_app: no superuser). Runs here because this job has pnpm (Nest migrations), the
-      # PostgreSQL client tools and the release binary at hand.
-      - name: Schema (baseline against the Nest migrations, role forga_app)
+      # The migrator works with the role of the operation (forga_app: no superuser) on an empty database.
+      - name: Migrator with the role forga_app
         env:
           FORGA_ADMIN_URL: postgresql://forga:forga@127.0.0.1:5432/postgres
           FORGA_RUST_BIN: ${{ github.workspace }}/rust/target/release/forga-server
           PGHOST: 127.0.0.1
           PGUSER: forga
-        run: |
-          set -euo pipefail
-          tools/schema-diff.sh
-          tools/migrate-app-role-check.sh
+        run: tools/migrate-app-role-check.sh
 
+      # Every apps/server/src/*.integration.ts runs against the Rust server. directory.integration.ts (sign-in with Active
+      # Directory against a fake domain controller) needs the example binary.
       - name: Integration tests against the Rust server
-        working-directory: apps/server
         env:
-          FORGA_TEST_BACKEND: rust
-          FORGA_RUST_BIN: ${{ github.workspace }}/rust/target/release/forga-server
-        run: |
-          set -euo pipefail
-          mapfile -t files < <(grep -v '^[[:space:]]*#' ../../tools/rust-parity-tests.txt | grep -v '^[[:space:]]*$')
-          pnpm exec vitest run --config vitest.integration.mts "${files[@]}"
-
-      # Functions only the Rust server has (sign-in with Active Directory against a fake domain controller).
-      - name: Integration tests of the functions only Rust has
-        working-directory: apps/server
-        env:
-          FORGA_TEST_BACKEND: rust
           FORGA_RUST_BIN: ${{ github.workspace }}/rust/target/release/forga-server
           FORGA_FAKE_DIRECTORY_BIN: ${{ github.workspace }}/rust/target/release/examples/fake_directory
         run: |
           set -euo pipefail
-          (cd ../../rust && cargo build --release --locked -p forga-core --example fake_directory)
-          mapfile -t files < <(grep -v '^[[:space:]]*#' ../../tools/rust-only-tests.txt | grep -v '^[[:space:]]*$')
-          pnpm exec vitest run --config vitest.integration.mts "${files[@]}"
+          (cd rust && cargo build --release --locked -p forga-core --example fake_directory)
+          pnpm run integration
 
-      # The e2e servers need the builds of all frontends and the Nest server (it creates the schema once, then the Rust
-      # server takes over, see tools/e2e-serve.mts).
-      - name: Build frontends and Nest server
-        run: pnpm exec nx run-many -t build --parallel=3
+      # The e2e server (tools/e2e-serve.mts) serves the built frontends.
+      - name: Build frontends
+        run: pnpm exec nx run-many -t build -p shell tag:type:web --parallel=3
       - name: Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: E2E tests against the Rust server

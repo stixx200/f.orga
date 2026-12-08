@@ -4,7 +4,7 @@ Diese Seite hält fest, wie die Tests des Node-Servers (NestJS) gegen den Rust-S
 
 ## Integrationstests (`apps/server/src/*.integration.ts`)
 
-Alle Dateien außer `plugins.integration.ts` laufen gegen das Rust-Binär (`FORGA_TEST_BACKEND=rust`), Liste in `tools/rust-parity-tests.txt`.
+Alle Dateien laufen gegen das Rust-Binär (`FORGA_RUST_BIN`); es gibt keine Dateiliste mehr, die CI führt alle `*.integration.ts` aus.
 
 | Stand | Dateien | Fälle grün | übersprungen |
 |---|---|---|---|

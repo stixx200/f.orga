@@ -1,10 +1,11 @@
 /**
  * Runs the Playwright end-to-end tests against a fresh, production-like instance:
  *
- * 1. builds server, shell and module frontends (Nx cache; skip with `--no-build`),
+ * 1. builds the Rust server (`cargo build --release` in `rust/`, or `FORGA_E2E_RUST_BIN` for a binary built elsewhere), shell
+ *    and module frontends (Nx cache; skip with `--no-build`),
  * 2. recreates the database `forga_e2e` (`FORGA_E2E_DATABASE_URL`),
- * 3. starts the built server on port 3100 (`FORGA_E2E_PORT`) serving the built frontends like the Docker image
- *    (`FORGA_WEB_DIR` with `shell` and `modules/<id>`), with `NODE_ENV=production`, `FORGA_STAGE=development`
+ * 3. starts the Rust server (it migrates the schema itself) on port 3100 (`FORGA_E2E_PORT`) serving the built frontends
+ *    like the Docker image (`FORGA_WEB_DIR` with `shell` and `modules/<id>`), with `FORGA_STAGE=development`
  *    (`FORGA_E2E_STAGE`), a fresh `FORGA_SECRET_KEY` and setup token, e-mails in memory, the schedulers off,
  *    backups to `dist/e2e/backups` (`FORGA_BACKUP_ROOT`; PostgreSQL 17 tools from `FORGA_PG_BIN` or the `PATH`) and
  *    calendar imports from local addresses allowed (`FORGA_IMPORT_URL_ALLOW_PRIVATE`),
@@ -92,9 +93,12 @@ function webDirectory(): string {
   return web;
 }
 
+/** The Rust server: `FORGA_E2E_RUST_BIN=<path of forga-server>`, default the release build in `rust/target`. */
+const RUST_BIN = process.env['FORGA_E2E_RUST_BIN'] ?? join(ROOT, 'rust/target/release/forga-server');
+
 function startServer(env: NodeJS.ProcessEnv): ChildProcess {
   const log = createWriteStream(join(OUT, 'server.log'));
-  const server = spawn(process.execPath, ['apps/server/dist/main.js'], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(RUST_BIN, [], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stdout?.pipe(log);
   server.stderr?.pipe(log);
   return server;
@@ -116,7 +120,11 @@ async function waitForServer(server: ChildProcess): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  if (build) await run('npx', ['nx', 'run-many', '-t', 'build', '-p', '@forga/server', 'shell', 'tag:type:web'], { NX_DAEMON: 'false' });
+  if (build) {
+    if (!process.env['FORGA_E2E_RUST_BIN']) await run('cargo', ['build', '--release', '--locked', '--manifest-path', 'rust/Cargo.toml', '-p', 'forga-server']);
+    await run('npx', ['nx', 'run-many', '-t', 'build', '-p', 'shell', 'tag:type:web'], { NX_DAEMON: 'false' });
+  }
+  if (!existsSync(RUST_BIN)) throw new Error(`Rust server binary missing (${RUST_BIN}): build it with \`cargo build --release\` in rust/.`);
   mkdirSync(OUT, { recursive: true });
   if (reuse && !existsSync(KEY_FILE)) throw new Error('--reuse needs the data of an earlier run: start without it first.');
   if (!reuse) {
@@ -134,7 +142,6 @@ async function main(): Promise<void> {
   const setupToken = randomBytes(16).toString('hex');
   const web = webDirectory();
   const server = startServer({
-    NODE_ENV: 'production',
     PORT: String(PORT),
     DATABASE_URL,
     FORGA_WEB_DIR: web,

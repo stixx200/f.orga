@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type ImageSearchProvider, overrideImageSearchProviders, type RawImage } from '@forga/core-api';
+import { overrideImageSearchProviders, type RawImage } from '@forga/core-api';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -33,10 +33,8 @@ const raw = (over: Partial<RawImage>): RawImage => ({
   height: 800,
   ...over,
 });
-const stub = (images: () => RawImage[]): ImageSearchProvider[] => [{ id: 'stub', search: async () => images() }];
 
-// Against Rust the providers are a fake server (`FORGA_IMAGE_SEARCH_TEST_URL`); in the Nest process they are replaced directly.
-const rust = process.env['FORGA_TEST_BACKEND'] === 'rust';
+// The providers are a fake server (`FORGA_IMAGE_SEARCH_TEST_URL`) the Rust server asks.
 let served: (() => RawImage[]) | 'fail' = () => [];
 const openverseOf = (image: RawImage) => {
   const match = /^CC0?\s*([A-Z-]*)\s*([\d.]*)$/i.exec(image.license ?? '');
@@ -47,8 +45,7 @@ const openverseOf = (image: RawImage) => {
   };
 };
 const useImages = (images: (() => RawImage[]) | 'fail') => {
-  if (rust) served = images;
-  else overrideImageSearchProviders(images === 'fail' ? [{ id: 'down', search: async () => { throw new Error('429'); } }] : stub(images));
+  served = images;
 };
 
 beforeAll(async () => {

@@ -1,14 +1,14 @@
 /**
  * Sign-in with Active Directory (only the Rust backend has it, see dokumentation/technik/betrieb.md). The test
  * starts a small LDAP server that behaves like a domain controller (the example `fake_directory` of the Rust crate
- * forga-core) and runs against the Rust server: `FORGA_TEST_BACKEND=rust FORGA_RUST_BIN=… FORGA_FAKE_DIRECTORY_BIN=…`.
- * Without them the test is skipped. This is not a real Active Directory.
+ * forga-core) and runs against the Rust server (`FORGA_RUST_BIN`, `FORGA_FAKE_DIRECTORY_BIN`).
+ * Without `FORGA_FAKE_DIRECTORY_BIN` the test is skipped. This is not a real Active Directory.
  */
 import { type ChildProcess, spawn } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ADMIN, setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
-const enabled = process.env.FORGA_TEST_BACKEND === 'rust' && Boolean(process.env.FORGA_FAKE_DIRECTORY_BIN);
+const enabled = Boolean(process.env.FORGA_FAKE_DIRECTORY_BIN);
 
 let test: TestApp;
 let admin: string;

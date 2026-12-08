@@ -1,6 +1,0 @@
-# Integration tests of apps/server for functions only the Rust server has (not in the Nest server, see
-# local/rust-port-abweichungen.md), one file per line, relative to apps/server. They run in CI against the Rust server
-# only (FORGA_TEST_BACKEND=rust) and are skipped without the binaries named in the file.
-# directory.integration.ts: sign-in with Active Directory against a fake domain controller (example fake_directory of
-# the crate forga-core, FORGA_FAKE_DIRECTORY_BIN).
-directory.integration.ts
