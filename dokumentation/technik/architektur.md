@@ -78,7 +78,12 @@ export const masterdataModule = defineModule({
  - IDs sind UUIDv7.
  - Entitäten werden mit `defineEntity` beschrieben.
  - Änderbare Entitäten haben ein Feld `version` für optimistisches Sperren.
-- **Migrationen**:
+- **Schemaverwaltung des Rust-Servers** (`rust/crates/forga-core/src/migrate.rs`):
+ - Das Schema liegt in nummerierten SQL-Dateien unter `rust/crates/forga-core/migrations`. `0001_baseline.sql` ist der Stand der 18 Migrationen des Nest-Servers (Schemas, Tabellen, Sequenzen, Constraints, Indizes; erzeugt mit `tools/schema-baseline.sh`). Spätere Änderungen sind neue Dateien `0002_…`, `0003_…`, von Hand geschrieben und nie nachträglich geändert (Prüfsumme).
+ - Beim Start (und mit `forga-server migrate` oder `FORGA_MIGRATE_ONLY=1`, das nur die Datenbank-URL braucht) prüft der Migrator unter einer Advisory-Lock, was fehlt. Die angewendeten Versionen stehen in `public.forga_schema_migrations` (Version, Name, SHA-256, Zeitpunkt).
+ - Leere Datenbank: Baseline in einer Transaktion. Datenbank des Nest-Servers (alle 16 Schemas, `public.forga_migrations` mit genau den 18 bekannten Namen): nichts wird verändert, Version 1 wird eingetragen. Ältere Stände (`migration.databaseTooOld`), unbekannte Stände (`migration.unknownState`), eine geänderte Datei (`migration.checksumMismatch`) und eine neuere Datenbank (`migration.databaseNewer`) beenden den Start mit einer Meldung. Jede spätere Datei läuft in einer eigenen Transaktion (`migration.failed` bei einem Fehler, nichts bleibt zurück).
+ - Der Migrator läuft mit der Rolle der Anwendung (`forga_app`, Besitzerin der Datenbank, kein Superuser; `tools/migrate-app-role-check.sh`). `tools/schema-diff.sh` vergleicht die Baseline mit dem, was die Nest-Migrationen erzeugen, und auf Wunsch mit einer Strukturkopie der Produktion; die CI führt beides aus.
+- **Migrationen des Nest-Servers** (bis er entfernt wird):
  - Ablage: Core unter `libs/core/core-api/src/migrations`, jedes Modul unter `modules/<id>/<id>-api/src/migrations`.
  - Eine Migration ändert nur das Schema ihres Moduls. Verweisen darf sie höchstens auf `core` und auf Module aus `requires`.
  - Der Server spielt beim Start alle ausstehenden Migrationen ein.

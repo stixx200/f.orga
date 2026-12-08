@@ -59,6 +59,11 @@ pub struct RestoreState {
     pub error: Option<String>,
     pub error_detail: Option<String>,
     pub console_commands: Option<String>,
+    /// Schema version the backup was taken at (`schemaVersion` of its manifest); `None` for backups of the Nest server
+    /// and of older Rust servers: they carry no version table, so the running one is dropped after a clean restore and
+    /// the migrator takes the restored database over from the Nest record at the next start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -435,6 +440,7 @@ pub async fn start(
         error: None,
         error_detail: None,
         console_commands: None,
+        schema_version: manifest.get("schemaVersion").and_then(Value::as_i64),
     };
     save(state.clone());
     let mut details = json!({
@@ -676,6 +682,13 @@ async fn run_restore(
         if let Err(error) = set_marker(&env, &database, &state.restore_id).await {
             tracing::warn!(?error, "setting restore marker failed");
         }
+        // A backup without its own version table leaves the version table of the running database behind (a clean
+        // restore only replaces what the dump contains): drop it, the migrator takes the database over at the next start.
+        if state.schema_version.is_none() {
+            if let Err(error) = sqlx::query("drop table if exists public.forga_schema_migrations").execute(&pool).await {
+                tracing::warn!(?error, "dropping the version table after the restore failed");
+            }
+        }
         step(&mut state, "restore", "done", None);
         step(&mut state, "swap", "done", Some(None));
     }
@@ -806,6 +819,7 @@ mod tests {
             error: None,
             error_detail: None,
             console_commands: None,
+            schema_version: None,
         }
     }
 

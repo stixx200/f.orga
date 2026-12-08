@@ -215,7 +215,11 @@ Die Specs liegen unter `src/` des jeweiligen `*-e2e`-Projekts (siehe Tabelle obe
 
 ## Migrationen
 
-**Bis zum ersten Release gibt es keine fortlaufenden Migrationen:** Core und jedes Modul haben genau eine Migration `initial`. Nach einer Änderung an Entitäten werden alle Migrationen neu erzeugt und die Entwicklungsdatenbank neu angelegt:
+**Schema des Rust-Servers:** Das Schema liegt in `rust/crates/forga-core/migrations` (`0001_baseline.sql`, danach `0002_…`). Jede Schemaänderung ist eine neue nummerierte SQL-Datei, von Hand geschrieben und in `MIGRATIONS` (`migrate.rs`) eingetragen; `0001` wird nie geändert. `tools/schema-diff.sh` und die CI prüfen, dass die Dateien dasselbe Schema ergeben wie die Migrationen des Nest-Servers. Beides gilt nebeneinander, bis der Nest-Server entfernt wird (dann entfällt der Rest dieses Abschnitts):
+
+`tools/schema-baseline.sh` erzeugt die Baseline neu (nur sinnvoll, solange die Nest-Migrationen existieren); `tools/schema-diff.sh [--production-structure datei.sql]` vergleicht (Datenbank-URL mit Superuser in `FORGA_ADMIN_URL`, Rust-Binär in `FORGA_RUST_BIN`).
+
+**Nest-Server:** **Bis zum ersten Release gibt es keine fortlaufenden Migrationen:** Core und jedes Modul haben genau eine Migration `initial`. Nach einer Änderung an Entitäten werden alle Migrationen neu erzeugt und die Entwicklungsdatenbank neu angelegt:
 
 ```bash
 pnpm run migration:reset # löscht alle Migrationen, erzeugt je Modul eine neue `initial`

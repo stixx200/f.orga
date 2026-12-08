@@ -245,6 +245,20 @@ jobs:
             psql -h 127.0.0.1 -U forga -d forga -v ON_ERROR_STOP=1 -c "CREATE DATABASE forga_e2e OWNER forga"
           fi
 
+      # The schema of the Rust migrator (baseline) equals what the Nest migrations create, and the migrator works with
+      # the role of the operation (forga_app: no superuser). Runs here because this job has pnpm (Nest migrations), the
+      # PostgreSQL client tools and the release binary at hand.
+      - name: Schema (baseline against the Nest migrations, role forga_app)
+        env:
+          FORGA_ADMIN_URL: postgresql://forga:forga@127.0.0.1:5432/postgres
+          FORGA_RUST_BIN: ${{ github.workspace }}/rust/target/release/forga-server
+          PGHOST: 127.0.0.1
+          PGUSER: forga
+        run: |
+          set -euo pipefail
+          tools/schema-diff.sh
+          tools/migrate-app-role-check.sh
+
       - name: Integration tests against the Rust server
         working-directory: apps/server
         env:
