@@ -361,6 +361,7 @@ export const en: typeof de = {
     noDescription: 'Module without description.',
   },
   settings: {
+    version: 'f.orga version {{version}}',
     saved: 'Settings saved.',
     tabs: { brigade: 'Brigade', smtp: 'E-mail', reminders: 'Reminders', retention: 'Retention', security: 'Security', oidc: 'Sign-in', directory: 'Active Directory', export: 'Export' },
     stepUp: 'Sign-in',

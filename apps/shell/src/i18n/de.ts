@@ -360,6 +360,7 @@ export const de = {
     noDescription: 'Modul ohne Beschreibung.',
   },
   settings: {
+    version: 'f.orga Version {{version}}',
     saved: 'Einstellungen gespeichert.',
     tabs: { brigade: 'Feuerwehr', smtp: 'E-Mail', reminders: 'Erinnerungen', retention: 'Aufbewahrung', security: 'Sicherheit', oidc: 'Anmeldung', directory: 'Active Directory', export: 'Export' },
     stepUp: 'Anmeldung',
