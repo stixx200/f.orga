@@ -13,7 +13,6 @@ Strukturelle Dokumentation dessen, was im Code existiert und wie die Software ge
 | [aufbewahrung.md](aufbewahrung.md) | Aufbewahrungsplan und Aussonderung |
 | [parallelbetrieb-mp-feuer.md](parallelbetrieb-mp-feuer.md) | Arbeitsweise während der Umstellung von MP-Feuer |
 | [glossar.md](glossar.md) | Fachbegriff ↔ Code |
-| [test-abdeckung.md](test-abdeckung.md) | Abnahmetabelle der Tests beim Wechsel auf Rust |
 | [entscheidungen.md](entscheidungen.md) | Getroffene Architektur- und Produktentscheidungen |
 
 Anwenderführung steht im [GitHub-Wiki](https://github.com/stixx200/f.orga/wiki). Offene Restpunkte als [GitHub Issues](https://github.com/stixx200/f.orga/issues).

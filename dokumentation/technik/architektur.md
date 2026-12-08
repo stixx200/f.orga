@@ -6,12 +6,12 @@ Das [Gesamtbild](gesamtbild.md) zeigt in Diagrammen, welche Teile jedes Modul mi
 
 | Bereich | Einsatz |
 | --- | --- |
-| Monorepo | Nx 24 mit npm Workspaces (`apps/*`, `libs/*/*`, `modules/*/*`) |
-| Backend | Node.js 24, NestJS 11, MikroORM 7 mit PostgreSQL 17; TypeScript-Ziel ES2023 |
-| Verträge | Zod 4 in den `*-contracts`-Paketen |
-| Ausgaben und E-Mail | pdfmake (PDF), exceljs (Excel lesen und schreiben), nodemailer (SMTP) |
+| Monorepo | Nx 24 mit pnpm Workspaces (`apps/*`, `libs/*/*`, `modules/*/*`) für TypeScript, Cargo Workspace in `rust/` |
+| Backend | Rust (axum, sqlx, tokio) mit PostgreSQL 17; ein Crate je Modul, ein Binär `forga-server` |
+| Verträge | Zod 4 in den `*-contracts`-Paketen (Frontend, Integrationstests, Navigation des Servers) |
+| Ausgaben und E-Mail | PDF, Excel und SMTP im Rust-Server |
 | Frontend | React 19, Vite 8, `@module-federation/vite`, Mantine 9, TanStack Query 5, React Router 8, i18next |
-| Tests | Vitest mit `unplugin-swc` (Unit-Tests der Bibliotheken und Integrationstests gegen PostgreSQL mit `supertest`) |
+| Tests | `cargo test` (Rust), Vitest (Unit-Tests der TypeScript-Bibliotheken, Integrationstests gegen das Rust-Binär und PostgreSQL mit `supertest`), Playwright (E2E) |
 | Lint | oxlint, Modulgrenzen über `tools/module-boundaries.mjs` |
 | CI | GitHub Actions (`.github/workflows/ci.yml`) |
 
@@ -19,10 +19,10 @@ Das [Gesamtbild](gesamtbild.md) zeigt in Diagrammen, welche Teile jedes Modul mi
 
 | Projekt | Pfad | Inhalt |
 | --- | --- | --- |
-| `@forga/server` | `apps/server` | NestJS-Host. Bindet MikroORM, den Core und die installierten Module ein (`installed-modules.ts`). Liefert im Betrieb auch die Frontends aus. |
+| `@forga/server` | `apps/server` | Integrationstests der HTTP-Schnittstelle gegen das Rust-Binär (`src/*.integration.ts`) und die Entwicklungswerte `.env`. Der Server selbst liegt in `rust/` (`rust/apps/forga-server`, liefert im Betrieb auch die Frontends aus). |
 | `shell` | `apps/shell` | React-Host. Enthält Einrichtung, Anmeldung, Rahmen, Startseite, Profil, Listen, Import-Assistent und Verwaltung, lädt die Modul-Frontends zur Laufzeit. |
-| `@forga/core-api` | `libs/core/core-api` | Modulvertrag, Modulverwaltung, Historie, Sicherheit, Einstellungen, Audit, Zod-Validierung |
 | `@forga/core-contracts` | `libs/core/core-contracts` | Schemas für Manifest, aktive Module, Historie, Sicherheit, Einstellungen, Sprachen |
+| `forga-core` | `rust/crates/forga-core` | Kern des Servers: Modulverwaltung, Historie, Sicherheit, Einstellungen, Audit, Ereignisse, Importe, Listen, Aufbewahrung, Migrator |
 | `@forga/web-sdk` | `libs/web/web-sdk` | `defineWebModule`, API-Client, Sitzung, i18n |
 | `@forga/web-ui` | `libs/web/web-ui` | Mantine-Theme mit den Farben aus `Stil.md` (Primärfarbe `brand`) |
 | `@forga/masterdata-*` | `modules/masterdata` | Backend der Stammdaten (Kataloge, Organisation, Personen, Lehrgänge, Schnittstellen für andere Module), Frontend-Seite „Organisation“ (bearbeitbar) |
@@ -40,33 +40,18 @@ Das [Gesamtbild](gesamtbild.md) zeigt in Diagrammen, welche Teile jedes Modul mi
 
 ## Modulvertrag
 
-Ein Modul besteht aus drei Paketen unter `modules/<id>/`:
+Ein Modul besteht aus Paketen unter `modules/<id>/` und einem Crate unter `rust/crates/`:
 
 | Paket | Inhalt |
 | --- | --- |
 | `<id>-contracts` | Manifest (`<ID>_MANIFEST`) und Zod-Schemas |
-| `<id>-api` | Nest-Modul, Entitäten, Migrationen |
+| `rust/crates/forga-module-<id>` | Routen unter `/api/<id>/…`, Zugriff auf das Schema `<id>` (SQL mit sqlx), Beiträge zu den Registern des Cores |
 | `<id>-web` | Federation-Provider, exponiert `./Module` |
 
-Das Backend meldet ein Modul mit `defineModule` an:
+Der Server (`rust/apps/forga-server/src/main.rs`) fügt die Routen aller Module zusammen und ruft deren `register_*`-Funktionen auf: Ereignis-Empfänger, Hintergrundaufgaben, Sammel-E-Mail, Personendaten, Dritte, Historie, Listen, Suche, Export und Verweise des Audit-Logs.
 
-```ts
-export const masterdataModule = defineModule({
- manifest: MASTERDATA_MANIFEST, // id, name, version, requires, optional, permissions, navigation, frontend
- nestModule: MasterdataModule,
- entities: [CatalogEntry, Department, Person, Membership /* … */],
- historized: [Person, { entity: Membership, parent: 'person' } /* … */],
- migrations: MASTERDATA_MIGRATIONS,
- settings: MASTERDATA_SETTINGS, // eigene Einstellungsabschnitte, Schlüssel `<id>.<abschnitt>`
-});
-```
-
-- `apps/server/src/app/installed-modules.ts` listet die eingebauten Module.
-- `ForgaCoreModule.forRoot` prüft die Liste mit `sortModules` und importiert danach die Nest-Module in Ladereihenfolge. Geprüft wird:
- - eindeutige IDs; `core` ist reserviert
- - vorhandene Abhängigkeiten (`requires`)
- - keine Zyklen
-- `ormParts(modules)` liefert MikroORM die Entitäten von Core und Modulen, den Historien-Subscriber und die Migrationen.
+- Die installierten Module, ihre Abhängigkeiten (`requires`, `optional`) und die Rechte stehen statisch in `rust/crates/forga-core/src` (`modules_api.rs`, `permissions_catalog.json`, `role_templates.json`, `module_role_grants.json`). `module_navigation.json` erzeugt `rust/tools/export-navigation.mts` aus den Manifesten der Contracts.
+- Ein Test (`modules_api.rs`, `manifest_tests`) prüft die Modultabelle: eindeutige IDs (`core` ist reserviert), vorhandene Abhängigkeiten, keine Zyklen.
 - Namen und Navigationseinträge im Manifest sind `LocalizedText` (`{ de, en }`), damit die Shell sie in beiden Sprachen anzeigen kann.
 - `frontend.kiosk` (`{ path, exposed }`) meldet eine Seite ohne Shell-Rahmen und ohne Anmeldung, die die Shell unter `/<path>` zeigt (z. B. das Infoterminal unter `/terminal`, exponiert als `./Kiosk` mit `defineKioskModule`). `GET /api/core/modules/kiosk/:path` (ohne Anmeldung) nennt nur Modul, Federation-Name und Einstieg; ist das Modul inaktiv, `404 modules.inactive`.
 
@@ -74,25 +59,18 @@ export const masterdataModule = defineModule({
 
 - **Schemas und IDs**:
  - Der Core nutzt das Schema `core`.
- - Jedes Modul hat ein eigenes Schema. Es heißt wie die Modul-ID, Bindestriche werden zu Unterstrichen (`schemaName`).
- - IDs sind UUIDv7.
- - Entitäten werden mit `defineEntity` beschrieben.
- - Änderbare Entitäten haben ein Feld `version` für optimistisches Sperren.
-- **Schemaverwaltung des Rust-Servers** (`rust/crates/forga-core/src/migrate.rs`):
- - Das Schema liegt in nummerierten SQL-Dateien unter `rust/crates/forga-core/migrations`. `0001_baseline.sql` ist der Stand der 18 Migrationen des Nest-Servers (Schemas, Tabellen, Sequenzen, Constraints, Indizes; erzeugt mit `tools/schema-baseline.sh`). Spätere Änderungen sind neue Dateien `0002_…`, `0003_…`, von Hand geschrieben und nie nachträglich geändert (Prüfsumme).
+ - Jedes Modul hat ein eigenes Schema. Es heißt wie die Modul-ID, Bindestriche werden zu Unterstrichen.
+ - IDs sind UUIDv7, im Server erzeugt.
+ - Änderbare Tabellen haben eine Spalte `version` für optimistisches Sperren.
+- **Schemaverwaltung** (`rust/crates/forga-core/src/migrate.rs`):
+ - Das Schema liegt in nummerierten SQL-Dateien unter `rust/crates/forga-core/migrations`. `0001_baseline.sql` ist die Baseline (Schemas, Tabellen, Sequenzen, Constraints, Indizes). Spätere Änderungen sind neue Dateien `0002_…`, `0003_…`, von Hand geschrieben und nie nachträglich geändert (Prüfsumme).
  - Beim Start (und mit `forga-server migrate` oder `FORGA_MIGRATE_ONLY=1`, das nur die Datenbank-URL braucht) prüft der Migrator unter einer Advisory-Lock, was fehlt. Die angewendeten Versionen stehen in `public.forga_schema_migrations` (Version, Name, SHA-256, Zeitpunkt).
- - Leere Datenbank: Baseline in einer Transaktion. Datenbank des Nest-Servers (alle 16 Schemas, `public.forga_migrations` mit genau den 18 bekannten Namen): nichts wird verändert, Version 1 wird eingetragen. Ältere Stände (`migration.databaseTooOld`), unbekannte Stände (`migration.unknownState`), eine geänderte Datei (`migration.checksumMismatch`) und eine neuere Datenbank (`migration.databaseNewer`) beenden den Start mit einer Meldung. Jede spätere Datei läuft in einer eigenen Transaktion (`migration.failed` bei einem Fehler, nichts bleibt zurück).
- - Der Migrator läuft mit der Rolle der Anwendung (`forga_app`, Besitzerin der Datenbank, kein Superuser; `tools/migrate-app-role-check.sh`). `tools/schema-diff.sh` vergleicht die Baseline mit dem, was die Nest-Migrationen erzeugen, und auf Wunsch mit einer Strukturkopie der Produktion; die CI führt beides aus.
-- **Migrationen des Nest-Servers** (bis er entfernt wird):
- - Ablage: Core unter `libs/core/core-api/src/migrations`, jedes Modul unter `modules/<id>/<id>-api/src/migrations`.
- - Eine Migration ändert nur das Schema ihres Moduls. Verweisen darf sie höchstens auf `core` und auf Module aus `requires`.
- - Der Server spielt beim Start alle ausstehenden Migrationen ein.
- - Reihenfolge: erst der Core, dann die Module nach ihren Abhängigkeiten, innerhalb eines Moduls die älteste zuerst.
- - Ausgeführte Migrationen stehen in der Tabelle `forga_migrations` unter dem Namen `<modul>/<Klasse>`.
+ - Leere Datenbank: Baseline in einer Transaktion. Eine Datenbank aus der Zeit vor dem Migrator (alle 16 Schemas, `public.forga_migrations` mit genau den 18 bekannten Namen): nichts wird verändert, Version 1 wird eingetragen; die alte Tabelle bleibt unberührt. Ältere Stände (`migration.databaseTooOld`), unbekannte Stände (`migration.unknownState`), eine geänderte Datei (`migration.checksumMismatch`) und eine neuere Datenbank (`migration.databaseNewer`) beenden den Start mit einer Meldung. Jede spätere Datei läuft in einer eigenen Transaktion (`migration.failed` bei einem Fehler, nichts bleibt zurück).
+ - Der Migrator läuft mit der Rolle der Anwendung (`forga_app`, Besitzerin der Datenbank, kein Superuser; `tools/migrate-app-role-check.sh`). `tools/schema-diff.sh` vergleicht die Struktur, die der Migrator anlegt, mit der einer anderen Datenbank (z. B. einer Strukturkopie der Produktion).
 
 ## Historie
 
-- Der `HistorySubscriber` schreibt in `onFlush` für jede Änderung an einer historisierten Entität einen Eintrag in `core.history`. Er läuft in derselben Transaktion wie die Änderung (`libs/core/core-api/src/lib/history/history.subscriber.ts`).
+- Jede Änderung an einer historisierten Tabelle schreibt einen Eintrag in `core.history`, in derselben Transaktion wie die Änderung (`forga_core::history`: `record_created`, `record_updated`, `record_deleted`; `rust/crates/forga-core/src/history.rs`).
 - Ein Eintrag hat diese Felder:
 
  | Feld | Inhalt |
@@ -112,10 +90,10 @@ export const masterdataModule = defineModule({
 
  Eine Änderung ohne geänderte Fachfelder erzeugt keinen Eintrag.
 - **Historisiert sind:**
- - im Core: `User`, `Role`, `RoleAssignment` (mit Elternbezug `user`) und `Setting`
- - in den Modulen: die unter `historized` gemeldeten Entitäten
-- **Elternbezug:** Ein Eintrag in `historized` kann `{ entity, parent }` sein (`HistorizedEntity`). `parent` ist die Many-to-one-Eigenschaft zum übergeordneten Datensatz. Die Einträge erscheinen dann auch in dessen Historie, z. B. Mitgliedschaften, Qualifikationen, Dienstgrade, Ehrungen, Lehrgangsteilnahmen und Vormerkungen in der Historie der Person.
-- **Lesezugriff:** Module registrieren in der `HistoryAccessRegistry` je Entität eine Prüfung, unter dem Historiennamen `<schema>.<tabelle>` (z. B. `respiratory_protection.evidence`). Sie entscheidet, ob der Benutzer die Historie lesen darf, und kann Felder maskieren (`{ old: null, new: null, hidden: true }`). `registerPermission(name, recht)` genügt für Stammdaten wie Kataloge. Ohne Prüfung wird abgelehnt (`404`), auch für Kind-Entitäten, die nur in der Historie ihres Elternteils erscheinen.
+ - im Core: Benutzer, Rollen, Rollenzuweisungen (mit Elternbezug `user`) und Einstellungen
+ - in den Modulen: die Tabellen, deren Schreibzugriffe `history::record_*` aufrufen
+- **Elternbezug:** Ein Eintrag kann einen übergeordneten Datensatz nennen (`parent_entity`, `parent_id`). Die Einträge erscheinen dann auch in dessen Historie, z. B. Mitgliedschaften, Qualifikationen, Dienstgrade, Ehrungen, Lehrgangsteilnahmen und Vormerkungen in der Historie der Person.
+- **Lesezugriff:** Module registrieren (`history_api::register`, `register_permission`) je Tabelle eine Prüfung, unter dem Historiennamen `<schema>.<tabelle>` (z. B. `respiratory_protection.evidence`). Sie entscheidet, ob der Benutzer die Historie lesen darf, und kann Felder maskieren (`{ old: null, new: null, hidden: true }`). `registerPermission(name, recht)` genügt für Stammdaten wie Kataloge. Ohne Prüfung wird abgelehnt (`404`), auch für Kind-Entitäten, die nur in der Historie ihres Elternteils erscheinen.
 - **Vollständigkeit:** Beim Start bricht der Server ab, wenn eine historisierte Entität ohne Elternbezug keine Prüfung hat oder eine Prüfung unter einem unbekannten Namen registriert ist.
 - **Geheimnisse:** Nur schreibbare Felder der Einstellungen (`SECRET_SETTING_FIELDS`, z. B. das SMTP-Passwort) stehen in der Historie als `••••••`.
 - Der Benutzer kommt aus dem `UserContext` (AsyncLocalStorage). Eine Middleware öffnet ihn je Anfrage, der Auth-Guard füllt ihn.
@@ -172,7 +150,7 @@ Danach ist der Benutzer angemeldet, und der Endpunkt antwortet mit `409`.
 
 **Zweiter Faktor (Step-up).** Berechtigungen mit `stepUp` (Verwaltung, sensible Personendaten, Eignungsuntersuchungen, Datensicherung, Datenschutz) und Endpunkte mit `@StepUp()` wirken nur in einer Sitzung, die in den letzten 30 Minuten mit dem zweiten Faktor (TOTP) bestätigt wurde; sonst `403` `auth.stepUpRequired`. Unter Einstellungen → Sicherheit → Anmeldung wird er für die Feuerwehr eingeschaltet (`security.mfaEnabled`, Standard aus; solange er aus ist, wirken Rechte und Endpunkte mit Step-up ohne Code). Einzelheiten in [datenschutz.md](datenschutz.md#zweiter-faktor-bei-sensiblen-daten-step-up).
 
-**Schnittstellen für den Datenschutz.** Der Core bringt die Sicherheit selbst mit (Step-up, Sitzungen, HTTPS, Anfragebegrenzung, Passwortregeln, Verschlüsselung, Aufbewahrungsplan). Für die Verwaltung des Datenschutzes stellt er Schnittstellen mit optionalem Anbieter bereit, die das Modul [Datenschutz](#modul-datenschutz-privacy) belegt; ohne aktives Modul wirken sie nicht (`libs/core/core-api/src/lib/privacy/`):
+**Schnittstellen für den Datenschutz.** Der Core bringt die Sicherheit selbst mit (Step-up, Sitzungen, HTTPS, Anfragebegrenzung, Passwortregeln, Verschlüsselung, Aufbewahrungsplan). Für die Verwaltung des Datenschutzes stellt er Schnittstellen mit optionalem Anbieter bereit, die das Modul [Datenschutz](#modul-datenschutz-privacy) belegt; ohne aktives Modul wirken sie nicht (`rust/crates/forga-core/src`):
 - `ProcessingRestrictions` (`restrictedIds(ids?)`, `isRestricted(id)`, `register({ module, restrictedIds })`): wer eingeschränkt ist (Art. 18). Genutzt von der Personensuche und den Listen der Stammdaten (`PersonsService.notRestricted`, `PERSON_DIRECTORY.isRestricted`/`restrictedIds`), der globalen Suche und dem `DeadlineRegistry`. `assertNotRestricted(user, restricted)` öffnet die Seiten einer eingeschränkten Person mit `RESTRICTED_PERSONS_PERMISSION` (`privacy.manage`), `refuseRestricted` lehnt neue Einträge ab. Ohne Anbieter ist niemand eingeschränkt.
 - `AccessLog` (`registerArea`, `record`, `areaLabel`): Module melden Lesezugriffe auf besonders geschützte Daten; der Core reicht sie an den Anbieter weiter (`registerRecorder`). Ohne Anbieter wird nichts protokolliert. Bereich des Core: `core.export`.
 - `Consents` hinter dem Token `CONSENTS` (`ConsentLookup`: `has`, `withEffect`; Wirkungen `CONSENT_EFFECTS`): ohne Anbieter keine Einwilligungsverwaltung, `has` ist `false`, `withEffect` liefert alle Personen.
@@ -190,13 +168,13 @@ Danach ist der Benutzer angemeldet, und der Endpunkt antwortet mit `409`.
 
  Unbekannte Muster werden abgelehnt.
 - Eine Rollenzuweisung gilt für die Gesamtwehr (`departmentId: null`) oder für eine Abteilung. Bei einer Zuweisung für eine Abteilung wirken nur Berechtigungen mit Bereich `department`, und zwar auch in allen Abteilungen darunter (`parentId`, rekursiv): Der Abteilungskommandant einer Einsatzabteilung ist damit auch für deren Jugendfeuerwehr und Altersabteilung zuständig (Personen lesen und bearbeiten, Übernahmen, gemeinsame Dienste planen).
-- Die Hierarchie kennt der Core nicht selbst: Das Stammdatenmodul meldet beim Start einen Anbieter am `OrganizationDirectory` an (`libs/core/core-api/src/lib/security/organization-directory.ts`) mit Abteilungen und Oberabteilung, Personen (Name, E-Mail) und der Zahl der Katalogeinträge. Der Core prüft damit auch Verweise der Benutzerverwaltung (Abteilung einer Rollenzuweisung: `users.unknownDepartment`; verknüpfte Person: `users.unknownPerson`). Eine Person gehört zu höchstens einem Benutzer (`users.personTaken`, eindeutiger Index auf `core.user.person_id`); die Benutzerverwaltung bietet nur Personen ohne Benutzer an. Ohne Stammdatenmodul entfallen diese Prüfungen.
+- Die Hierarchie kennt der Core nicht selbst: Das Stammdatenmodul meldet beim Start einen Anbieter am `OrganizationDirectory` an (`rust/crates/forga-core/src (Organisationsverzeichnis)`) mit Abteilungen und Oberabteilung, Personen (Name, E-Mail) und der Zahl der Katalogeinträge. Der Core prüft damit auch Verweise der Benutzerverwaltung (Abteilung einer Rollenzuweisung: `users.unknownDepartment`; verknüpfte Person: `users.unknownPerson`). Eine Person gehört zu höchstens einem Benutzer (`users.personTaken`, eindeutiger Index auf `core.user.person_id`); die Benutzerverwaltung bietet nur Personen ohne Benutzer an. Ohne Stammdatenmodul entfallen diese Prüfungen.
 - **Benutzer mit Personen verknüpfen.** Der verknüpfte Benutzer liest und ändert die eigenen Daten der Person samt sensibler Felder (`/api/masterdata/me`). Wer einen Benutzer mit einer Person verknüpft (Anlegen, Ändern, Einladen), braucht deshalb die Berechtigung, die der Anbieter nennt (`linkPermission`, beim Stammdatenmodul `masterdata.persons.sensitive`), in einer Abteilung der Person oder für die Gesamtwehr (`403` `users.personForbidden`, bei Masseneinladungen `forbidden`). Die Verknüpfung des eigenen Kontos ändert niemand, auch kein Administrator (`users.cannotRelinkSelf`). Jede Änderung steht im Audit-Log (`users.person-linked` mit `previousPersonId` und `personId`). Lösen braucht kein weiteres Recht.
 - Jede Berechtigung einer Rolle gilt entweder **im zugewiesenen Bereich** (`permissions`: die Abteilung der Zuweisung bzw. die Gesamtwehr) oder **in allen Abteilungen** (`permissionsAllDepartments`: immer für die Gesamtwehr, auch bei Zuweisung für eine Abteilung). Beispiel: Der Abteilungskommandant bearbeitet Personen (mit sensiblen Daten), Fahrzeuge und Lehrgänge seiner Abteilung und sieht von den anderen Abteilungen nur das Personenverzeichnis (`masterdata.persons.directory`).
 - `POST /api/core/roles/:id/apply-template` setzt eine Standardrolle auf die Rechte ihrer Vorlage zurück, z. B. nachdem ein Update neue Standardrechte gebracht hat.
 - `@RequirePermissions(...)` verlangt die Berechtigung in mindestens einer Abteilung. Die Prüfung für eine bestimmte Abteilung macht der Handler mit `user.can(berechtigung, departmentId)`.
 
-**Rollenvorlagen** (`RoleTemplates`, `libs/core/core-api/src/lib/security/role-templates.ts`)
+**Rollenvorlagen** (`RoleTemplates`, `rust/crates/forga-core/src/role_templates.rs`)
 - Der Core bringt die Standardrollen mit (`CORE_ROLE_TEMPLATES`): `administrator` (`*`), `commander`, `department-commander`, `group-leader`, `course-coordinator`, `breathing-apparatus-officer`, `equipment-officer`, `administration`, `member`. Namen und Beschreibungen sind `LocalizedText`.
 - Module ergänzen im Manifest unter `roles` ihre Berechtigungen zu diesen Schlüsseln oder führen neue Schlüssel mit eigenem Namen ein. Vorlagen mit gleichem `key` werden zusammengeführt (Vereinigung der Berechtigungen), unabhängig von der Reihenfolge der Module; so ergänzen Module auch die Rolle eines anderen Moduls (z. B. `clothing-officer` um `training.self`). Ergänzungen zu einem Schlüssel, den keine Vorlage benennt (Modul nicht installiert), entfallen.
 - Ergebnis der Grundausstattung:
@@ -257,7 +235,7 @@ Danach ist der Benutzer angemeldet, und der Endpunkt antwortet mit `409`.
 - Gleiches gilt für die Impersonation (`auth.impersonationWider`) und API-Tokens.
 - Nach jeder Änderung von Benutzern und Rollen muss mindestens ein aktiver Benutzer `*` für die Gesamtwehr behalten (`users.lastAdministrator`): `*` aus der letzten Administratorrolle nehmen, sie löschen, dem letzten Administrator (auch sich selbst) die Rolle nehmen oder ihn sperren wird abgelehnt und zurückgerollt.
 
-**Gleichzeitiges Bearbeiten.** Einsatzbericht, Personalakte, Dienst und Gerät schicken beim Speichern die geladene `version` mit. Hat jemand anderes inzwischen gespeichert, antwortet der Server mit `409` (`conflict.stale`, `assertVersion` in `core-api`), statt dessen Änderung zu überschreiben. Ohne `version` (Importe, API) entfällt die Prüfung; nur `PUT /incidents/reports/:id` verlangt sie immer (`ReportUpdate`).
+**Gleichzeitiges Bearbeiten.** Einsatzbericht, Personalakte, Dienst und Gerät schicken beim Speichern die geladene `version` mit. Hat jemand anderes inzwischen gespeichert, antwortet der Server mit `409` (`conflict.stale`, optimistisches Sperren über `version`), statt dessen Änderung zu überschreiben. Ohne `version` (Importe, API) entfällt die Prüfung; nur `PUT /incidents/reports/:id` verlangt sie immer (`ReportUpdate`).
 
 **Hochgeladene Dateien.** Wappen und Briefkopf müssen zum angegebenen Bildtyp passen (Signatur bzw. SVG-Dokument). Ausgeliefert werden sie mit `X-Content-Type-Options: nosniff` und einer Content-Security-Policy mit `sandbox`, sodass Skripte in einem SVG auch beim direkten Öffnen nicht laufen.
 
@@ -267,7 +245,7 @@ Danach ist der Benutzer angemeldet, und der Endpunkt antwortet mit `409`.
 
 ## Ereignisse zwischen Modulen
 
-- `DomainEvents` im Core ist ein Ereignisbus im selben Prozess (`libs/core/core-api/src/lib/events/domain-events.ts`).
+- `DomainEvents` im Core ist ein Ereignisbus im selben Prozess (`rust/crates/forga-core/src/events.rs`).
 - Ein Modul ruft `publish(name, payload)` erst nach dem `flush`, also nach dem Commit seiner Änderung.
 - Andere Module melden sich mit `subscribe(name, handler)` an. Die Handler laufen nacheinander. Schlägt einer fehl, versucht der Bus es einmal erneut. Schlägt er wieder fehl, steht das im Audit-Log (`events.handler-failed` mit Ereignis, Fehler und Daten) und als Aufgabe bei allen mit `core.audit.read`; weder der Aufrufer noch andere Handler sind betroffen. Einsatzberichte, Einsatzleiter vom Dienst und Dienste können ihre Ereignisse für einen Zeitraum erneut senden (siehe [Entschädigungen](#modul-entschädigungen-compensation)).
 
@@ -295,7 +273,7 @@ Danach ist der Benutzer angemeldet, und der Endpunkt antwortet mit `409`.
  - optional eine Unterschriftenspalte (`signatureColumn`) und das Querformat (`orientation`)
  - optional die Art der Personendaten (`personalData`: `names`, `contact`, `sensitive`, `health`) und Zwecke (`purposes`: Schlüssel, Bezeichnung, die Spalten, die der Zweck braucht, und optional ein Recht), siehe [Zweck der Listen](datenschutz.md#zweck-der-listen-und-exporte-l11)
  - `rows(user, params, language, purpose)`: liefert die Zeilen und darf eigene Spalten (z. B. eine Matrix), einen Untertitel und die genannten Personen (`personIds`) setzen. Die Zeilen müssen die Rechte des Benutzers beachten.
-- **Ausgabe** (`libs/core/core-api/src/lib/lists/`):
+- **Ausgabe** (`rust/crates/forga-core/src/lists.rs`):
  - JSON für die Vorschau
  - PDF (pdfmake), Excel (exceljs), CSV (Semikolon, UTF-8 mit BOM, damit deutsches Excel die Datei richtig öffnet)
  - Gestaltung nach `Stil.md`:
@@ -352,12 +330,12 @@ Danach ist der Benutzer angemeldet, und der Endpunkt antwortet mit `409`.
 - Hilfsfunktionen: `parseDate` versteht `TT.MM.JJJJ`, `TT.MM.JJ` und `JJJJ-MM-TT`; Excel-Datumswerte kommen bereits als `JJJJ-MM-TT`. `parseLocalDateTime` macht aus `21.10.2026 13:05`, `2026-10-21 13:05` oder `2026-10-21T13:05:00` die lokale Form `2026-10-21T13:05:00`; `berlinTime` deutet sie in Europe/Berlin (mit Sommerzeit).
 - Die hochgeladene Datei liegt bis zur Übernahme in `core.import_upload` und nur für den hochladenden Benutzer. Nach der Übernahme wird sie gelöscht, sonst nach 24 Stunden durch den täglichen Aufbewahrungslauf.
 - Jede Übernahme steht im Audit-Log (`imports.applied`) mit Profil, Quelle, Dateiname und Zählern.
-- **`ImportService.runRows`** (exportiert aus `core-api`) führt ein Profil im selben Prozess aus: Eingabe `user`, `profile`, `rows` (Feldschlüssel), `options` (fehlende mit Standardwert), `mappings`, `dryRun`, `source` und `mappingList`. Die Methode prüft das Recht des Profils (`404 imports.unknownProfile`) und die `mappings`, läuft über `ImportRegistry.run` und schreibt nach einer Übernahme `imports.applied`. Mit `mappingList: 'core'` liest und ergänzt sie die Zuordnungsliste des Tabellen-Imports (so nutzt sie der Dateiimport), mit `'none'` gibt der Aufrufer seine eigene Liste als `remembered` mit und merkt die zurückgegebenen `used` selbst (Modul MP-Feuer). Eine Zeilen-API über HTTP gibt es nicht.
+- **`ImportService.runRows`** (`forga-core`, `imports.rs`) führt ein Profil im selben Prozess aus: Eingabe `user`, `profile`, `rows` (Feldschlüssel), `options` (fehlende mit Standardwert), `mappings`, `dryRun`, `source` und `mappingList`. Die Methode prüft das Recht des Profils (`404 imports.unknownProfile`) und die `mappings`, läuft über `ImportRegistry.run` und schreibt nach einer Übernahme `imports.applied`. Mit `mappingList: 'core'` liest und ergänzt sie die Zuordnungsliste des Tabellen-Imports (so nutzt sie der Dateiimport), mit `'none'` gibt der Aufrufer seine eigene Liste als `remembered` mit und merkt die zurückgegebenen `used` selbst (Modul MP-Feuer). Eine Zeilen-API über HTTP gibt es nicht.
 - **Quelle** (`ImportContext.source`, `ImportSource`): `{ module: 'core' }` beim Tabellen-Import, `{ module: 'mp-feuer', runId }` bei Läufen des Moduls MP-Feuer. Profile können davon abhängen, z. B. setzt `incidents.personnel` `managedBy` danach.
 
 ### Kalender von einer Adresse
 
-iCal-Kalender (z. B. der EvD-Dienstplan eines Online-Kalenders) lassen sich statt als Datei auch über ihre Adresse laden (`POST /core/imports/url`, `ImportService.fromUrl`, Abruf in `libs/core/core-api/src/lib/imports/url-fetch.ts`). Rechte und Ergebnis sind wie beim Hochladen: Der Kalender wird mit `parseIcs` gelesen und in `core.import_upload` abgelegt; Probelauf und Übernahme laufen danach unverändert.
+iCal-Kalender (z. B. der EvD-Dienstplan eines Online-Kalenders) lassen sich statt als Datei auch über ihre Adresse laden (`POST /core/imports/url`, `ImportService.fromUrl`, Abruf in `rust/crates/forga-core/src`). Rechte und Ergebnis sind wie beim Hochladen: Der Kalender wird mit `parseIcs` gelesen und in `core.import_upload` abgelegt; Probelauf und Übernahme laufen danach unverändert.
 - **Adressen:** `https://`, `http://`, `webcal://` (wird `http://`) und `webcals://` (wird `https://`), höchstens 2048 Zeichen; sonst `imports.urlInvalid`. Benutzername und Passwort in der Adresse werden als HTTP-Basic-Anmeldung gesendet.
 - **Abruf durch den Server:** höchstens 15 Sekunden, höchstens 10 MB (größere Antworten werden beim Lesen abgebrochen, `imports.urlTooLarge`), höchstens drei Weiterleitungen (`imports.urlTooManyRedirects`), jede wie die erste Adresse geprüft. Nur Inhalt, der mit `BEGIN:VCALENDAR` beginnt, wird angenommen (`imports.urlNotCalendar`); Excel und CSV gibt es nur als Datei. Nicht erreichbar oder Zeitüberschreitung: `imports.urlUnreachable`, Antwort ohne 2xx: `imports.urlHttpStatus` mit `status`.
 - **Schutz vor Anfragen ins interne Netz (SSRF):** Der Server löst den Hostnamen auf und lehnt ihn ab, wenn eine seiner Adressen Loopback, Link-Local, privat (RFC 1918, RFC 4193, auch Carrier-Grade-NAT), Multicast, reserviert oder unspezifiziert ist, auch als IPv4-gemappte IPv6-Adresse (`imports.urlForbidden` mit `host`). Die Verbindung geht an die geprüfte Adresse, eine zweite DNS-Antwort kann sie also nicht umlenken. Mit `FORGA_IMPORT_URL_ALLOW_PRIVATE=true` sind private Adressen erlaubt, z. B. für einen Kalenderserver im lokalen Netz.
@@ -402,7 +380,7 @@ Passt ein Wert der Datei zu keinem Eintrag (z. B. ein Lehrgang, der nicht im Kat
 
 ### Gemerkte Zuordnungen
 
-Gewählte Zuordnungen werden nicht an den Einträgen gespeichert; Kataloge, Fahrzeuge, Alarmstichworte und Diensttypen bleiben frei von Importbezeichnungen. Gemerkt wird in zwei getrennten Listen mit gleichem Aufbau (`mappingProperties`, `MappingStore` in `libs/core/core-api/src/lib/imports/mapping-store.ts`):
+Gewählte Zuordnungen werden nicht an den Einträgen gespeichert; Kataloge, Fahrzeuge, Alarmstichworte und Diensttypen bleiben frei von Importbezeichnungen. Gemerkt wird in zwei getrennten Listen mit gleichem Aufbau (`mappingProperties`, `MappingStore` in `rust/crates/forga-core/src`):
 
 | Liste | Tabelle | Gefüllt von | Gelesen von |
 | --- | --- | --- | --- |
@@ -1139,7 +1117,7 @@ Jedes Fahrzeug der Stammdaten hat genau ein Gerät (`EquipmentItemEntity.forVehi
 - Sicht- und Funktionsprüfung durch den Maschinisten: kein gesetzliches Intervall (die Pflicht des Fahrzeugführers, den betriebssicheren Zustand zu sichern, folgt aus DGUV Vorschrift 70 und FwDV 2); die Vorlage nimmt monatlich an, je Fahrzeug über ein eigenes Intervall änderbar. Prüferart `user`.
 - Gewichtsklassen: die Stammdaten kennen die Gesamtmasse nicht. Die Klasse folgt aus dem Fahrzeugtyp mit Typwerten (`LIGHT_VEHICLE_TYPES`, `MEDIUM_VEHICLE_TYPES`); weicht ein Fahrzeug ab, hilft ein eigenes Intervall (`intervalOverrides`) oder ein anderer Typ am Gerät. Ein vom Benutzer gewählter anderer Gerätetyp bleibt beim Abgleich erhalten.
 
-**Abgleich** (`VehicleMirror`, `equipment-api/src/lib/vehicles/`; die reine Planung `planVehicleMirror` steht in `equipment-contracts`). Die Stammdaten kennen das Geräte-Modul nicht: sie senden nach jedem Speichern `masterdata.vehicle.changed`, das Geräte-Modul gleicht das Fahrzeug ab:
+**Abgleich** (`VehicleMirror`, `rust/crates/forga-module-equipment/src/vehicle_mirror.rs`; die reine Planung `planVehicleMirror` steht in `equipment-contracts`). Die Stammdaten kennen das Geräte-Modul nicht: sie senden nach jedem Speichern `masterdata.vehicle.changed`, das Geräte-Modul gleicht das Fahrzeug ab:
 - Anlegen: neues Gerät mit Typ nach Gewichtsklasse, Status einsatzbereit. Die Prüfungen stehen auf „noch nicht erfasst“, bis die letzten Prüfungen eingetragen sind (`dueFromRecording: false`).
 - Inventarnummer `FZ-<Funkrufname oder Bezeichnung>` (Leerzeichen als `-`), bei Kollision (Bezeichnungen wie „Anhänger“ wiederholen sich) mit angehängtem Kennzeichen, danach den ersten 8 Zeichen der Fahrzeug-ID; die Reihenfolge der Vergabe folgt der Fahrzeug-ID. Eine vergebene Nummer wird nie umbenannt (Etiketten).
 - Ändern: Bezeichnung (`<Bezeichnung> · <Funkrufname>`), Abteilung, Wache und Typ (nur solange das Gerät einen der drei Fahrzeug-Typen hat) folgen dem Fahrzeug.
@@ -1214,7 +1192,7 @@ Benötigt `masterdata`. Das System schlägt vor, wer zum Stichtag die Voraussetz
 
 ## Modul Kleiderkammer (`clothing`)
 
-Verwaltet die persönliche Schutzausrüstung (PSA). Backend `modules/clothing/clothing-api`, Oberfläche `clothing-web`, Verträge `clothing-contracts`.
+Verwaltet die persönliche Schutzausrüstung (PSA). Backend `rust/crates/forga-module-clothing`, Oberfläche `clothing-web`, Verträge `clothing-contracts`.
 
 **Rechte:** `clothing.read` (einsehen), `clothing.issue` (ausgeben, zurücknehmen, Wäsche und Prüfungen erfassen, Größen pflegen), `clothing.manage` (Stücke anlegen, ändern, aussondern, auch beim Zurücknehmen, Zugänge und Zählungen an Verbrauchsartikeln, fremde Einträge stornieren), alle abteilungsbezogen, `clothing.self` (eigene Ausrüstung in „Mein Bereich“; in den Rollenvorlagen `member`, `commander`, `department-commander`, `group-leader`, `course-coordinator`, `breathing-apparatus-officer`, `equipment-officer` und `administration`) und `clothing.settings.manage` (Artikelkatalog und Einstellungen der Kleiderkammer, Gesamtwehr; nicht über eine Abteilungszuweisung von `clothing.*`). Rollenvorlage „Kleiderwart“ (`clothing-officer`) mit `clothing.*` und `masterdata.persons.read`; die anderen Module geben ihr wie den übrigen Funktionsrollen die eigenen Bereiche (`masterdata.self`, `training.self`, `incidents.self`, `respiratory-protection.self`, `compensation.self`, `equipment.defects.report`). Abteilungskommandanten (`department-commander`) sehen die Kleiderkammer nur (`clothing.read`): Fristen der Wäsche und Prüfungen gehen an die Kleiderwarte.
 
@@ -1259,7 +1237,7 @@ Verwaltet die persönliche Schutzausrüstung (PSA). Backend `modules/clothing/cl
 
 ## Modul Einsatzleiter vom Dienst (`duty-officer`)
 
-Der Einsatzleiter vom Dienst (EvD) hat nach Dienstplan für die ganze Feuerwehr Bereitschaft und schreibt zu jedem Einsatz einen eigenen EvD-Bericht, der keiner Abteilung, sondern der Gesamtwehr gehört. Backend `modules/duty-officer/duty-officer-api`, Oberfläche `duty-officer-web`, Verträge `duty-officer-contracts`. Benötigt `masterdata` und `incidents`, nutzt optional `compensation`.
+Der Einsatzleiter vom Dienst (EvD) hat nach Dienstplan für die ganze Feuerwehr Bereitschaft und schreibt zu jedem Einsatz einen eigenen EvD-Bericht, der keiner Abteilung, sondern der Gesamtwehr gehört. Backend `rust/crates/forga-module-duty-officer`, Oberfläche `duty-officer-web`, Verträge `duty-officer-contracts`. Benötigt `masterdata` und `incidents`, nutzt optional `compensation`.
 
 **Rechte** (alle für die Gesamtwehr): `duty-officer.read` (EvD-Dienst und EvD-Berichte einsehen), `duty-officer.reports.write` (EvD-Berichte schreiben), `duty-officer.reports.manage` (EvD-Berichte vorprüfen, „Kein EvD bei diesem Einsatz“), `duty-officer.roster.manage` (Dienstplan pflegen), `duty-officer.settings.manage`. Rollenvorlage „Einsatzleiter vom Dienst“ (`duty-officer`) mit `duty-officer.read`, `duty-officer.reports.write`, `incidents.reports.read` und `masterdata.persons.directory` (je in allen Abteilungen: Namen im Dienstplan, auf der Einsatzseite und im Personal des EvD-Berichts) und `incidents.self`; der Kommandant bekommt `duty-officer.*`, Verwaltung / Kasse `duty-officer.read` und `duty-officer.roster.manage`.
 
@@ -1299,7 +1277,7 @@ Der Einsatzleiter vom Dienst (EvD) hat nach Dienstplan für die ganze Feuerwehr 
 
 ## Modul Infoterminal (`info-terminal`)
 
-Nach einem Einsatz oder Dienst tragen sich die Einsatzkräfte an einem Gerät in ihrer Wache selbst ein, mit Fahrzeug oder Bereitschaft, Funktion und den Angaben für die Entschädigung (in MP-Feuer „Infoterminal“). Der Verfasser des Berichts prüft das Personal nur noch. Backend `modules/info-terminal/info-terminal-api`, Oberfläche `info-terminal-web` (Verwaltung und Kiosk-Seite), Verträge `info-terminal-contracts`. Benötigt `masterdata` und `incidents`, nutzt optional `training`..
+Nach einem Einsatz oder Dienst tragen sich die Einsatzkräfte an einem Gerät in ihrer Wache selbst ein, mit Fahrzeug oder Bereitschaft, Funktion und den Angaben für die Entschädigung (in MP-Feuer „Infoterminal“). Der Verfasser des Berichts prüft das Personal nur noch. Backend `rust/crates/forga-module-info-terminal`, Oberfläche `info-terminal-web` (Verwaltung und Kiosk-Seite), Verträge `info-terminal-contracts`. Benötigt `masterdata` und `incidents`, nutzt optional `training`..
 
 **Begriffe:** Ein *Infoterminal* ist ein freigeschaltetes Gerät (Tablet, PC) an einer Wache; mehrere je Wache sind möglich. Es gehört zu einer oder mehreren *Abteilungen* (Standard und immer dabei: die Abteilung der Wache, dazu z. B. Jugendfeuerwehr und Altersabteilung im selben Feuerwehrhaus). Die am Gerät gewählte *Abteilungsansicht* bestimmt Einsätze, Dienste und Namenskacheln. Es weist sich mit seinem *Geräteschlüssel* aus. Eine *Eintragung* ist eine Zeile im Personal des Abteilungsberichts oder in der Anwesenheit eines Dienstes, gekennzeichnet „vom Infoterminal“; sie ist nur im *Zeitfenster* um den Einsatz oder Dienst möglich.
 
@@ -1361,7 +1339,7 @@ Fenster lassen sich nicht von Hand schließen oder verlängern. Außerhalb antwo
 
 | | |
 | --- | --- |
-| Pakete | `modules/mp-feuer/mp-feuer-contracts`, `mp-feuer-api`, `mp-feuer-web` |
+| Pakete | `modules/mp-feuer/mp-feuer-contracts`, `rust/crates/forga-module-mp-feuer`, `mp-feuer-web` |
 | Abhängigkeiten | `requires: ['masterdata']`, `optional: ['incidents', 'training', 'respiratory-protection', 'equipment', 'clothing']`; ohne ein optionales Modul fehlen nur dessen Datensätze |
 | Navigation | „Verwaltung → MP-Feuer“ (`section: 'administration'`), Pfad `/mp-feuer/overview`; die Einstellungsseite `/mp-feuer/settings` (`section: 'settings'`) steht zusätzlich unter „Verwaltung → Module → MP-Feuer“ |
 | Rechte | `mp-feuer.transfer` „MP-Feuer-Datenübernahme durchführen“, `mp-feuer.read` „Verlauf der Datenübernahmen lesen“ (beide Gesamtwehr; Rollenvorlage Kommandant: `mp-feuer.*`) |
@@ -1419,7 +1397,7 @@ Fenster lassen sich nicht von Hand schließen oder verlängern. Außerhalb antwo
 
 ## Modul Datensicherung (`backup`)
 
-Administratoren richten in der Oberfläche eine regelmäßige, verschlüsselte Sicherung der eigenen Instanz in einen Ordner auf dem Server ein, prüfen Sicherungen und stellen eine Sicherung ohne Konsole wieder her. Backend `modules/backup/backup-api`, Oberfläche `backup-web`, Verträge `backup-contracts`. Benötigt nur `core`.. Betrieb (Volumes, Variablen, Rücktausch von Hand): [Betrieb](betrieb.md#datensicherung).
+Administratoren richten in der Oberfläche eine regelmäßige, verschlüsselte Sicherung der eigenen Instanz in einen Ordner auf dem Server ein, prüfen Sicherungen und stellen eine Sicherung ohne Konsole wieder her. Backend `rust/crates/forga-module-backup`, Oberfläche `backup-web`, Verträge `backup-contracts`. Benötigt nur `core`.. Betrieb (Volumes, Variablen, Rücktausch von Hand): [Betrieb](betrieb.md#datensicherung).
 
 **Abgrenzung:** Das Modul sichert die eigene Instanz. `docker/backup.sh` auf dem Host sichert alle Instanzen einer Compose-Datei und `docker/.env` und hilft, wenn die Anwendung nicht mehr startet. Der Vollexport (`core.data.export`) ist JSON zur Auswertung, keine Sicherung. Bei den Stufen sichert jede Instanz in ihren eigenen Ordner, mit eigener Passphrase und eigenem `FORGA_SECRET_KEY`.
 
@@ -1475,7 +1453,7 @@ Administratoren richten in der Oberfläche eine regelmäßige, verschlüsselte S
 
 ## Modul Datenschutz (`privacy`)
 
-Die Verwaltung des Datenschutzes nach DSGVO: Betroffenenanfragen mit Frist, Einschränkung der Verarbeitung, Widerspruch, Löschprüfung, Berichtigung, Daten Dritter, Information nach Art. 13/14, Datenschutzhinweis mit Fassungen, Einwilligungen, Auskunft nach Art. 15 als PDF, Leseprotokoll, Verzeichnis der Verarbeitungstätigkeiten und Datenpannen. Backend `modules/privacy/privacy-api`, Oberfläche `privacy-web`, Verträge `privacy-contracts`. Benötigt `masterdata`. Einzelheiten der Funktionen: [Datenschutz](datenschutz.md); welche Sicherheit im Core bleibt: [Aufteilung](datenschutz.md#aufteilung-modul-datenschutz-und-sicherheit-des-core).
+Die Verwaltung des Datenschutzes nach DSGVO: Betroffenenanfragen mit Frist, Einschränkung der Verarbeitung, Widerspruch, Löschprüfung, Berichtigung, Daten Dritter, Information nach Art. 13/14, Datenschutzhinweis mit Fassungen, Einwilligungen, Auskunft nach Art. 15 als PDF, Leseprotokoll, Verzeichnis der Verarbeitungstätigkeiten und Datenpannen. Backend `rust/crates/forga-module-privacy`, Oberfläche `privacy-web`, Verträge `privacy-contracts`. Benötigt `masterdata`. Einzelheiten der Funktionen: [Datenschutz](datenschutz.md); welche Sicherheit im Core bleibt: [Aufteilung](datenschutz.md#aufteilung-modul-datenschutz-und-sicherheit-des-core).
 
 **Aktiv und abschaltbar:** Wie jedes Modul ist es aktiv, sobald der Server es zum ersten Mal sieht (neue Installation; `pnpm run seed` schaltet es zusätzlich ausdrücklich ein). Unter „Verwaltung → Module“ lässt es sich abschalten. Danach antworten `/api/privacy/…` und die Kiosk-Seite `/privacy-notice` `404 modules.inactive`, Menü, Seiten, Reiter und Abschnitte fehlen, es gibt keine Aufgaben, keinen Hinweis bei der ersten Anmeldung, keine Einschränkung, keine Einwilligungsverwaltung (Listen wie ohne Einwilligungen) und kein Leseprotokoll. Gespeicherte Daten bleiben und wirken nach dem Einschalten wieder. Der Beitrag zum `PersonDataRegistry` (Löschprüfung, Anonymisierung) läuft auch bei abgeschaltetem Modul.
 
@@ -1575,7 +1553,7 @@ Seiten mit gespeicherten Filtern (Seitenschlüssel): Geräte (`equipment.items`)
 
 ### Daten: Suche, Vollexport, Auskunft, Aufbewahrung
 
-`libs/core/core-api/src/lib/data/data.ts`. Module melden sich in `onModuleInit` an:
+`rust/crates/forga-core/src/data_api.rs`. Module melden sich in `onModuleInit` an:
 - **Suche** (`SearchRegistry`): `GET /api/core/search?q=` (ab 2 Zeichen) fragt die Quellen der Module, für die der Benutzer überhaupt Rechte hat; jede Quelle prüft die Rechte selbst. Gesucht wird wortweise (`wordsWhere` in `core-api`): Jedes Wort der Eingabe muss in einem der Felder vorkommen, Reihenfolge und Kommas sind egal, also finden „Felix“, „Felix Funke“ und „Funke, Felix“ dieselbe Person. Genauso arbeiten die Suchfelder der Listen im Browser (`matchesSearch` in `web-ui`) und alle Auswahlfelder (`wordsFilter`, im Theme als Standard für `Select`, `MultiSelect`, `Autocomplete`). Datumsfelder (`DateInput`, Anzeige `TT.MM.JJJJ`) lesen getippte Daten im Theme mit `parseDateInput` (`web-sdk`): `21.10.2026`, `1.3.26`, `21/10/2026` oder `2026-10-21`, nie mit vertauschtem Tag und Monat; Unmögliches (z. B. `31.02.`) bleibt leer. Stammdaten: Personen (sichtbare), Fahrzeuge; Einsatzberichte: Einsätze (Leitstellennummer, Stichwort, Meldebild).
 - **Code-Suche** (`CodeRegistry`): `GET /api/core/codes?code=` fragt die Quellen der Module mit gekennzeichneten Gegenständen (Geräte, Kleiderkammer) nach dem exakten Code: Barcode, RFID-Chip, Inventar- oder Seriennummer (ohne Groß-/Kleinschreibung) oder die URL eines QR-Etiketts von f.orga. Jede Quelle prüft die Rechte selbst. Codes sind `ItemCode`/`RfidCode` aus `core-contracts`: leer bedeutet keiner; RFID-Kennungen werden ohne Trennzeichen in Großbuchstaben gespeichert und verglichen (`normalizeRfid`), weil Lesegeräte sie unterschiedlich ausgeben. Eingabefelder für Codes (`CodeInput` in `web-ui`) füllen sich per Handscanner, Kamera (Barcode) oder NFC (RFID).
 - **Vollexport** (`ExportRegistry`, Recht `core.data.export`): `GET /api/core/export/:modul` liefert alle Daten des Moduls mit IDs als JSON (`{ format: 'forga.export', version: 1, module, exportedAt, data }`), `GET /api/core/export/person/:personId` alles zu einer Person über alle Module (Auskunft nach Art. 15 DSGVO). Beides steht im Audit-Log (`data.exported`, `data.person-exported`).
@@ -1599,7 +1577,7 @@ Seiten mit gespeicherten Filtern (Seitenschlüssel): Geräte (`equipment.items`)
 - Quelle und Lizenz stehen als JSON in `core.attachment.source` und im `Attachment` (`source`); `EntityPhoto` zeigt Urheber, Lizenz und Quelle unter dem Foto.
 - `GET /api/core/attachments/capabilities` meldet `{ imageSearch }`. `FORGA_IMAGE_SEARCH=false` schaltet Suche und Automatik ab (Oberfläche blendet die Schaltflächen aus, die Endpunkte antworten `403 imageSearch.disabled`); das Hinzufügen per Adresse bleibt.
 - Die Suchbegriffe stellt die Oberfläche aus den Angaben des Datensatzes zusammen (`imageSearchText`): Gerät aus Bezeichnung und Hersteller, Fahrzeug aus Fahrzeugtyp und Bezeichnung, Kleidungsartikel aus dem Namen. Personendaten gehören nie dazu.
-- Tests: `libs/core/core-api/src/lib/attachments/image-search.spec.ts` (Antworten der Anbieter, Bewertung, Signaturprüfung), `imports/url-fetch.spec.ts` (`safeFetch`), `apps/server/src/image-search.integration.ts` (Adresse, Suche mit Ersatz-Anbieter, Rechte, Schalter).
+- Tests: `rust/crates/forga-core/src` (Antworten der Anbieter, Bewertung, Signaturprüfung), `imports/url-fetch.spec.ts` (`safeFetch`), `apps/server/src/image-search.integration.ts` (Adresse, Suche mit Ersatz-Anbieter, Rechte, Schalter).
 
 **Wappen und Briefkopf** (`settings/assets.ts`): `PUT /api/core/assets/logo|letterhead` (PNG, JPEG, WebP, SVG, bis 2 MB), öffentlich lesbar über `GET /api/core/assets/:key` (die Anmeldeseite zeigt das Wappen). Kopfzeile und Anmeldung nutzen das hochgeladene Wappen, sonst das neutrale f.orga-Symbol; f.orga bringt kein Wappen einer bestimmten Feuerwehr mit. Alle PDFs (Listen, Abrechnungen, Kostenbescheide, Urkunden) zeigen das Wappen; PNG, JPEG und SVG sind möglich, WebP nicht.
 
@@ -1877,7 +1855,7 @@ Der Core zeigt in Mein Bereich zusätzlich „Anmeldungen als Sie“ (`GET /api/
 
 ## Modul Persönlicher Zugang (`personal`)
 
-Jede Person kann einen eigenen Link bekommen und damit auf dem Handy die eigenen Daten sehen, ohne Benutzerkonto. Die Seite `/personal` ist wie das Infoterminal eine Kiosk-Seite ohne Shell-Rahmen und ohne Anmeldung (`frontend.kiosk`, `./Kiosk`). Backend `modules/personal/personal-api`, Oberfläche `personal-web`, Verträge `personal-contracts`. Benötigt `masterdata`, nutzt optional `respiratory-protection`, `incidents`, `training` und `clothing`.
+Jede Person kann einen eigenen Link bekommen und damit auf dem Handy die eigenen Daten sehen, ohne Benutzerkonto. Die Seite `/personal` ist wie das Infoterminal eine Kiosk-Seite ohne Shell-Rahmen und ohne Anmeldung (`frontend.kiosk`, `./Kiosk`). Backend `rust/crates/forga-module-personal`, Oberfläche `personal-web`, Verträge `personal-contracts`. Benötigt `masterdata`, nutzt optional `respiratory-protection`, `incidents`, `training` und `clothing`.
 
 **Rechte:** `personal.read` (Abteilung: Zugänge sehen, deren Person einer eigenen Abteilung angehört), `personal.manage` (Abteilung: Link erzeugen, erneut anzeigen, per E-Mail senden, widerrufen). Rollenvorlagen: `commander` `personal.*`, `department-commander` `personal.read` und `.manage`, `group-leader` `personal.read`. Der Zugang selbst hat keine Rolle.
 
