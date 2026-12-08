@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { DigestService, MailService } from '@forga/core-api';
+import { MailService } from '@forga/core-api';
 import { ADMIN, setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 /**
@@ -74,7 +74,8 @@ describe('HTTPS and security headers (L1)', () => {
     }
   });
 
-  it('sets HSTS and Secure cookies behind a trusted TLS proxy', async () => {
+  // Switches `trust proxy` of the Nest process; against Rust the same is tested with the start variable in trust-proxy.integration.ts.
+  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('sets HSTS and Secure cookies behind a trusted TLS proxy', async () => {
     // Without FORGA_TRUST_PROXY the header of the proxy is not believed.
     const plain = await test.http.post('/api/core/login').set(UI).set('X-Forwarded-Proto', 'https').send(ADMIN).expect(200);
     expect(plain.headers['strict-transport-security']).toBeUndefined();
@@ -99,7 +100,8 @@ describe('HTTPS and security headers (L1)', () => {
     await get('/core/security/status', reader).expect(403);
   });
 
-  it('shows the API documentation only to signed-in users', async () => {
+  // The Rust server has no API documentation (`/api/docs`): the page was dropped with the Node server.
+  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('shows the API documentation only to signed-in users', async () => {
     expect((await test.http.get('/api/docs').expect(401)).body.code).toBe('auth.required');
     await test.http.get('/api/docs/openapi.json').expect(401);
     const document = await get('/docs/openapi.json', reader).expect(200);
@@ -247,7 +249,7 @@ describe('e-mails without health details (L18)', () => {
     expect(tasks.find((t) => t.kind === 'breathing-apparatus-examination' && t.subject.id === ids.jonas)?.health).toBe(true);
 
     const mail = test.app.get(MailService);
-    await test.app.get(DigestService).send(asOf, { resend: true });
+    await post('/core/tasks/digest', {}).expect(200);
     const text = mail.sent.at(-1)!.text;
     expect(text).not.toContain('Eignungsuntersuchung erforderlich – Test, Jonas');
     expect(text).toMatch(/\d+ Frist(en)? im Bereich Atemschutz.* – in f\.orga ansehen/);
@@ -256,11 +258,11 @@ describe('e-mails without health details (L18)', () => {
 
     // All deadlines without names.
     await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: true }).expect(200);
-    await test.app.get(DigestService).send(asOf, { resend: true });
+    await post('/core/tasks/digest', {}).expect(200);
     expect(mail.sent.at(-1)!.text).not.toContain('Test, Jonas');
     // Switched off: names again.
     await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: false, mailAllWithoutNames: false }).expect(200);
-    await test.app.get(DigestService).send(asOf, { resend: true });
+    await post('/core/tasks/digest', {}).expect(200);
     expect(mail.sent.at(-1)!.text).toContain('Eignungsuntersuchung erforderlich – Test, Jonas');
     await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: false }).expect(200);
     // Only managers read the section.

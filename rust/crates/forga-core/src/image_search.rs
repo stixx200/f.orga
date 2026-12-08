@@ -207,13 +207,24 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
+/// Tests: `FORGA_IMAGE_SEARCH_TEST_URL` replaces the two providers by `<url>/openverse` and `<url>/commons` (a fake
+/// server, no internet). Only with `FORGA_IMPORT_URL_ALLOW_PRIVATE=true` and never in production.
+fn provider_test_base() -> Option<String> {
+    let production = std::env::var("FORGA_STAGE").map(|s| s == "production").unwrap_or(false);
+    if production || !allow_private() {
+        return None;
+    }
+    std::env::var("FORGA_IMAGE_SEARCH_TEST_URL").ok().map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty())
+}
+
 async fn get_json(url: &str) -> Result<Value, UrlImportError> {
     let fetched = safe_fetch(
         url,
         &SafeFetchOptions {
             accept: "application/json".to_string(),
             user_agent: IMAGE_USER_AGENT.to_string(),
-            protocols: vec!["https"],
+            protocols: if provider_test_base().is_some() { vec!["https", "http"] } else { vec!["https"] },
+            allow_private: provider_test_base().is_some(),
             max_bytes: 2 * 1024 * 1024,
             timeout_ms: 10_000,
             ..SafeFetchOptions::default()
@@ -228,7 +239,8 @@ async fn get_json(url: &str) -> Result<Value, UrlImportError> {
 
 async fn search_openverse(query: &str, limit: usize) -> Result<Vec<RawImage>, UrlImportError> {
     let url = format!(
-        "https://api.openverse.org/v1/images/?{}",
+        "{}?{}",
+        provider_test_base().map(|b| format!("{b}/openverse")).unwrap_or_else(|| "https://api.openverse.org/v1/images/".to_string()),
         query_string(&[
             ("q", query.to_string()),
             ("page_size", (limit * 2).to_string()),
@@ -241,7 +253,8 @@ async fn search_openverse(query: &str, limit: usize) -> Result<Vec<RawImage>, Ur
 
 async fn search_commons(query: &str, limit: usize) -> Result<Vec<RawImage>, UrlImportError> {
     let url = format!(
-        "https://commons.wikimedia.org/w/api.php?{}",
+        "{}?{}",
+        provider_test_base().map(|b| format!("{b}/commons")).unwrap_or_else(|| "https://commons.wikimedia.org/w/api.php".to_string()),
         query_string(&[
             ("action", "query".to_string()),
             ("format", "json".to_string()),

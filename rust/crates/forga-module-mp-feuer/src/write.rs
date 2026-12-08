@@ -39,6 +39,19 @@ const RUN_ENTITY: &str = "mp_feuer.run";
 const MAPPING_ENTITY: &str = "mp_feuer.mapping";
 const REMEMBERED: &str = "mp-feuer.remembered";
 const PART_SIZE: usize = 2000;
+
+/// Tests: `FORGA_MP_FEUER_PART_SIZE` and `FORGA_MP_FEUER_PART_DELAY_MS` (pause before each part, so a test can act
+/// between two parts); ignored in production.
+fn test_knob(name: &str) -> Option<u64> {
+    if std::env::var("FORGA_STAGE").map(|s| s == "production").unwrap_or(false) {
+        return None;
+    }
+    std::env::var(name).ok().and_then(|v| v.trim().parse().ok())
+}
+
+fn part_size() -> usize {
+    test_knob("FORGA_MP_FEUER_PART_SIZE").map(|n| n.max(1) as usize).unwrap_or(PART_SIZE)
+}
 const RUNNING: [&str; 2] = ["dry-running", "applying"];
 
 /// Catalog of the profiles (names and options), shared with the table import.
@@ -1556,7 +1569,7 @@ async fn work(state: &RunState, user: &AuthedUser, id: Uuid, dry_run: bool) -> R
             profile,
             options: options.as_object().map(|m| m.iter().filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b))).collect()).unwrap_or_default(),
             definition,
-            parts: split_into_parts(prepared, PART_SIZE, definition.groups),
+            parts: split_into_parts(prepared, part_size(), definition.groups),
         });
     }
     let total: usize = plans.iter().map(|p| p.parts.iter().map(Vec::len).sum::<usize>()).sum();
@@ -1597,6 +1610,9 @@ async fn work(state: &RunState, user: &AuthedUser, id: Uuid, dry_run: bool) -> R
                 json!({ "dataset": plan.profile, "part": index + 1, "parts": parts, "rowsDone": rows_done, "rows": total })
             };
             set_progress(pool, id, &progress(rows_done)).await.map_err(db)?;
+            if let Some(ms) = test_knob("FORGA_MP_FEUER_PART_DELAY_MS") {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            }
             let archive_of: HashMap<u32, String> = part.iter().map(|r| (r.row, r.archive.clone())).collect();
             let part_len = part.len();
             let rows: Vec<ImportRow> = part.into_iter().map(|r| ImportRow { row: r.row, values: r.values }).collect();
