@@ -441,9 +441,14 @@ describe('backup', { timeout: 120_000 }, () => {
       await test.http.get('/api/core/health').expect(200);
       await new Promise((resolve) => setTimeout(resolve, 1500));
       expect(existsSync(join(root, 'forga', real.fileName!))).toBe(true);
+      // The job cleans up once per day and server start: after the deadline, a new start does it.
       await test.sql(`update backup.restore set real_data_until = now() - interval '1 minute' where real_data_until is not null`);
+      process.env.FORGA_INSTANCE = `after-deadline-${Date.now()}`;
+      await test.http.get('/api/core/health').expect(200);
       for (let i = 0; i < 100 && existsSync(join(root, 'forga', real.fileName!)); i++) await new Promise((resolve) => setTimeout(resolve, 100));
       expect(existsSync(join(root, 'forga', real.fileName!))).toBe(false);
+      // The files go first, then the schemas: wait for the end before the server is stopped.
+      for (let i = 0; i < 100 && (await test.sql(`select 1 from information_schema.schemata where schema_name = 'core'`)).length; i++) await new Promise((resolve) => setTimeout(resolve, 100));
       // The Rust server drops its version table with the schemas (jobs.rs, `delete_expired_real_data`): the migrator then builds an empty database.
       await test.sql('drop table if exists public.forga_schema_migrations');
       await test.close();
@@ -452,6 +457,7 @@ describe('backup', { timeout: 120_000 }, () => {
     } finally {
       delete process.env.FORGA_STAGE;
       delete process.env.FORGA_BACKUP_SCHEDULER_TICK_MS;
+      process.env.FORGA_INSTANCE = 'test';
     }
   });
 });

@@ -132,6 +132,8 @@ export async function startTestApp(start: { keepDatabase?: boolean } = {}): Prom
   process.env.DATABASE_URL = TEST_DATABASE_URL;
   let rust: RustBackend = spawnRust(TEST_DATABASE_URL);
   const db = new Client({ connectionString: TEST_DATABASE_URL });
+  // A restore swaps the database away under the connection: that is no error of the test.
+  db.on('error', () => undefined);
   await db.connect();
   const sql = async <T>(statement: string, params: unknown[] = []): Promise<T[]> => (await db.query(numbered(statement), params as unknown[])).rows as T[];
   const insert = async (table: string, row: Record<string, unknown>): Promise<void> => {
