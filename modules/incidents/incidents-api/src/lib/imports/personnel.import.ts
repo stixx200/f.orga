@@ -351,9 +351,10 @@ export class PersonnelImport {
           departedAt: time(first['departed']),
           weather: weatherOf(first['weather']),
           status,
-          locked: status !== 'draft',
-          lockedBy: status !== 'draft' ? (mpFeuer ? 'MP-Feuer' : 'Import') : null,
-          lockedAt: status !== 'draft' ? new Date() : null,
+          // Only a report released for billing is locked; every other status stays editable.
+          locked: status === 'released-billing',
+          lockedBy: status === 'released-billing' ? (mpFeuer ? 'MP-Feuer' : 'Import') : null,
+          lockedAt: status === 'released-billing' ? new Date() : null,
           managedBy: mpFeuer ? 'mp-feuer' : 'import',
         });
         // Chargeable applies to the whole incident; one department's report marking it is enough.

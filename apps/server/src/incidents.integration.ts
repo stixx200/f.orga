@@ -412,6 +412,12 @@ describe('deleting organization objects', () => {
   });
 });
 
+const reportOf = async (dispatch: string) => {
+  const list = (await get('/incidents/incidents?from=2025-10-22&to=2025-10-22')).body as { dispatchNumber: string; reports: { id: string }[] }[];
+  const id = list.find((i) => i.dispatchNumber === dispatch)!.reports[0].id;
+  return (await get(`/incidents/reports/${id}`)).body as { id: string; status: string; locked: boolean; lockedBy: string | null; lockedAt: string | null; managedBy: string | null };
+};
+
 describe('Import of incident personnel (table)', () => {
   const header = 'Personalnummer;Name;Person von;Person bis;Bereitschaft;Atemschutz;Verdienstausfall;Fahrzeug;Einsatznummer;Beginn;Ende;Alarmstichwort;Leitstellennummer;Lage;Verlauf;Bericht;Hauptbericht;Freigabestatus;Abteilung;Funktion;Statistik: Einsatzhauptart;Statistik: Brandgröße;Statistik: gerettete Personen';
   const rows = [
@@ -493,6 +499,43 @@ describe('Import of incident personnel (table)', () => {
     await save(ahornfeld.id, content([{ personId: ids.lena, standbyStationId: ids.station }])).expect(200);
     const third = await run(false);
     expect(third.body.rows.filter((r: { action: string }) => r.action === 'unchanged')).toHaveLength(2);
+  });
+
+  it('locks an imported report only when it is released for billing and follows the source on a re-import', async () => {
+    const cases = [
+      ['2025-661', 'Entwurf', 'draft', false],
+      ['2025-662', 'Freigabe Entschädigung', 'released-compensation', false],
+      ['2025-663', 'zur Abrechnung freigegeben', 'released-billing', true],
+      ['2025-664', 'irgendwas Unbekanntes', 'draft', false],
+    ] as const;
+    const build = (statusOf: (dispatch: string, text: string) => string) =>
+      [header, ...cases.map(([dispatch, text], i) => `;Test Jonas;22.10.2025 1${i}:05;22.10.2025 1${i}:50;Nein;Nein;Nein;LF 20/16;17;22.10.2025 1${i}:05;22.10.2025 1${i}:50;B3-MP;${dispatch};Lage;;Text;Ja;${statusOf(dispatch, text)};Abt. Musterstadt;;;;`)].join('\r\n');
+    const runCsv = async (text: string) => {
+      const upload = await test.http.post('/api/core/imports').set('Cookie', admin).set(UI).attach('file', Buffer.from(text), 'Einsatzpersonal.csv').expect(201);
+      return post(`/core/imports/${upload.body.id}/apply`, { profile: 'incidents.personnel', mapping: upload.body.suggestions['incidents.personnel'] }).expect(200);
+    };
+
+    await runCsv(build((_d, text) => text));
+    for (const [dispatch, , status, locked] of cases) {
+      const report = await reportOf(dispatch);
+      expect(report).toMatchObject({ status, locked, managedBy: 'import' });
+      expect(report.lockedBy).toBe(locked ? 'Import' : null);
+      expect(report.lockedAt === null).toBe(!locked);
+    }
+
+    // The source changes: the draft is released for billing (locked now), the billing release is taken back (unlocked now).
+    await runCsv(build((dispatch, text) => (dispatch === '2025-661' ? 'Freigabe Abrechnung' : dispatch === '2025-663' ? 'Entwurf' : text)));
+    expect(await reportOf('2025-661')).toMatchObject({ status: 'released-billing', locked: true, lockedBy: 'Import' });
+    expect(await reportOf('2025-663')).toMatchObject({ status: 'draft', locked: false, lockedBy: null, lockedAt: null });
+    expect(await reportOf('2025-662')).toMatchObject({ status: 'released-compensation', locked: false });
+
+    // A report released for compensation stays editable: it can be unlocked back to review in f.orga.
+    const compensation = await reportOf('2025-662');
+    expect((await post(`/incidents/reports/${compensation.id}/unlock`, { reason: 'Nachbearbeitung', toStatus: 'review' }).expect(200)).body).toMatchObject({ status: 'review', locked: false, managedBy: null });
+
+    // Once a person took the report over, a re-import changes neither status nor lock.
+    await runCsv(build((dispatch, text) => (dispatch === '2025-662' ? 'Freigabe Abrechnung' : text)));
+    expect(await reportOf('2025-662')).toMatchObject({ status: 'review', locked: false });
   });
 });
 
