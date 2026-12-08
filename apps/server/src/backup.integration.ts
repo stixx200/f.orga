@@ -2,11 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
-import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
-import { MailService } from '@forga/core-api';
-import { BackupScheduler, newHeader, RestoreService, writeBackupFile } from '@forga/backup-api';
+import { newHeader, writeBackupFile } from './testing/backup-file';
 import { type TestApp, setUp, startTestApp, UI, TOKEN_FIELDS } from './testing/test-app';
 import { TEST_DATABASE_URL } from './testing/test-database';
 
@@ -82,7 +79,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await test?.app.close();
+  await test?.close();
   rmSync(root, { recursive: true, force: true });
   delete process.env.FORGA_BACKUP_ROOT;
 });
@@ -134,7 +131,6 @@ describe('backup', { timeout: 120_000 }, () => {
     expect((await get('/core/tasks').expect(200)).body.some((t: { module: string }) => t.module === 'backup')).toBe(false);
     const onboarding = (await get('/core/onboarding').expect(200)).body as { key: string }[];
     expect(onboarding.some((item) => item.key === 'module:backup')).toBe(false);
-    expect(await test.app.get(BackupScheduler).runIfDue(new Date())).toBeNull();
   });
 
   it('stores the passphrase encrypted and write-only', async () => {
@@ -216,7 +212,7 @@ describe('backup', { timeout: 120_000 }, () => {
   });
 
   it('lists foreign and uploaded files and deletes only own ones', async () => {
-    const { header, key } = await newHeader({ appVersion: '0.1.0', instance: 'real', instanceId: 'other-installation', createdAt: '2026-10-01T20:14:00.000Z', trigger: 'manual', passphraseId: null }, 'passphrase-des-echtsystems');
+    const { header, key } = newHeader({ appVersion: '0.1.0', instance: 'real', instanceId: 'other-installation', createdAt: '2026-10-01T20:14:00.000Z', trigger: 'manual', passphraseId: null }, 'passphrase-des-echtsystems');
     await writeBackupFile(join(root, 'forga', 'forga-real-2026-10-01_2214.forgabackup'), header, key, async (writer) => {
       await writer.entry('manifest.json', Buffer.from('{}'));
     });
@@ -240,50 +236,6 @@ describe('backup', { timeout: 120_000 }, () => {
     expect(((await get('/backup/backups').expect(200)).body as Entry[]).some((e) => e.id === uploaded.body.id)).toBe(false);
     rmSync(join(root, 'forga', 'forga-real-2026-10-01_2214.forgabackup'));
     expect(((await get('/backup/backups').expect(200)).body as Entry[]).some((e) => e.trigger === 'foreign')).toBe(false);
-  });
-
-  // The scheduler of the Nest process (`BackupScheduler.runIfDue`, in-process mail) is not reachable from a test of the Rust server.
-  it.skip('runs the scheduled backup once when due and applies the retention', async () => {
-    const scheduler = test.app.get(BackupScheduler);
-    const now = new Date();
-    const local = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(now.getTime() - 60_000));
-    await put('/backup/settings', settings({ schedule: { mode: 'daily', time: local }, keepCount: 1, keepDays: 0, verifyAfterBackup: false })).expect(200);
-    const run = await scheduler.runIfDue(now);
-    expect(run).toMatchObject({ trigger: 'scheduled', status: 'ok' });
-    expect(await scheduler.runIfDue(new Date(now.getTime() + 30_000))).toBeNull();
-    // keepCount 1, keepDays 0: the first backup is gone.
-    expect(existsSync(join(root, 'forga', first.fileName!))).toBe(false);
-    const list = (await get('/backup/backups').expect(200)).body as Entry[];
-    expect(list.map((e) => e.trigger)).toEqual(['scheduled']);
-    const audit = await get('/core/audit?action=backup.pruned').expect(200);
-    expect(audit.body[0].details.files).toEqual([first.fileName]);
-    await put('/backup/settings', settings()).expect(200);
-  });
-
-  it.skip('reports a failed backup by task and e-mail', async () => {
-    await put('/core/settings/smtp', { host: 'smtp.example.org', sender: 'forga@example.org' }).expect(200);
-    const role = await post('/core/roles', { name: 'Sicherung melden', permissions: ['backup.notify'] }).expect(201);
-    await post('/core/users', { username: 'it-betreuer', displayName: 'IT-Betreuer', email: 'it@example.org', password: 'it-passwort-123', roles: [{ roleId: role.body.id, departmentId: null }] }).expect(201);
-    // A file where the target folder should be: the target is not writable.
-    writeFileSync(join(root, 'blocked'), 'x');
-    // Three hours later than the scheduled backup before.
-    const later = new Date(Date.now() + 3 * 3_600_000);
-    const local = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(later.getTime() - 60_000));
-    await put('/backup/settings', settings({ targetPath: 'blocked', schedule: { mode: 'daily', time: local } })).expect(200);
-    const sent = test.app.get(MailService).sent.length;
-    const failed = await test.app.get(BackupScheduler).runIfDue(later);
-    expect(failed).toMatchObject({ trigger: 'scheduled', status: 'failed' });
-    const mails = test.app.get(MailService).sent.slice(sent);
-    expect(mails.map((m) => m.to)).toEqual(['it@example.org']);
-    expect(mails[0].subject).toContain('Datensicherung fehlgeschlagen');
-    const tasks = await get('/core/tasks').expect(200);
-    expect(tasks.body.map((t: { module: string; kind: string }) => `${t.module}:${t.kind}`)).toContain('backup:failed');
-    const status = await get('/backup/status').expect(200);
-    expect(status.body.warnings).toEqual(expect.arrayContaining(['backup.lastFailed', 'backup.targetNotWritable']));
-    expect((await post('/backup/backups', {}).expect(400)).body.code).toBe('backup.targetNotWritable');
-    await put('/backup/settings', settings()).expect(200);
-    await backupNow();
-    expect((await get('/core/tasks').expect(200)).body.some((t: { module: string }) => t.module === 'backup')).toBe(false);
   });
 
   // The scheduler of the Rust server: started with FORGA_BACKUP_SCHEDULER=on and a short tick; the schedule is "a minute ago".
@@ -313,14 +265,14 @@ describe('backup', { timeout: 120_000 }, () => {
     await post('/core/users', { username: 'it-betreuer', displayName: 'IT-Betreuer', email: 'it@example.org', password: 'it-passwort-123', roles: [{ roleId: role.body.id, departmentId: null }] }).expect(201);
     // A file where the target folder should be: the target is not writable. A new day for the scheduler: forget the run of the test before.
     writeFileSync(join(root, 'blocked'), 'x');
-    await test.app.get(EntityManager).fork().getConnection().execute(`delete from "backup"."run" where "trigger" = 'scheduled'`);
+    await test.sql(`delete from "backup"."run" where "trigger" = 'scheduled'`);
     await put('/backup/settings', settings({ targetPath: 'blocked', schedule: { mode: 'daily', time: dueNow() } })).expect(200);
     // The mailbox of the Rust server is in memory and starts empty with the restart for the scheduler.
     schedulerOn(true);
     const failed = await waitFor(async () => ((await get('/backup/backups').expect(200)).body as Entry[]).find((e) => e.trigger === 'scheduled' && e.status === 'failed'));
     expect(failed).toMatchObject({ trigger: 'scheduled', status: 'failed' });
     const mails = await waitFor(async () => {
-      const found = test.app.get(MailService).sent.filter((m) => m.to === 'it@example.org');
+      const found = test.mail.sent.filter((m) => m.to === 'it@example.org');
       return found.length ? found : null;
     });
     schedulerOn(false);
@@ -356,11 +308,11 @@ describe('backup', { timeout: 120_000 }, () => {
     expect((await restore({ passphrase: 'eine-falsche-passphrase' }).expect(400)).body.code).toBe('backup.wrongPassphrase');
     await restore({ usersInformed: false }).expect(400);
 
-    const { header, key } = await newHeader({ appVersion: '99.0.0', instance: 'test', instanceId: 'x', createdAt: new Date().toISOString(), trigger: 'manual', passphraseId: null }, PASSPHRASE);
+    const { header, key } = newHeader({ appVersion: '99.0.0', instance: 'test', instanceId: 'x', createdAt: new Date().toISOString(), trigger: 'manual', passphraseId: null }, PASSPHRASE);
     const manifest = { format: 1, appVersion: '99.0.0', instance: 'test', instanceId: 'x', createdAt: new Date().toISOString(), trigger: 'manual', modules: [], migrations: ['core/Migration29991231000000_future'], postgres: { server: '17', dump: '17' }, counts: { persons: 0, incidents: 0, reports: 0, sessions: 0 }, includes: { settings: false } };
     await writeBackupFile(join(root, 'forga', 'forga-future.forgabackup'), header, key, async (writer) => {
       await writer.entry('manifest.json', Buffer.from(JSON.stringify(manifest)));
-      await writer.entry('database.dump', Readable.from([Buffer.from('not used')]));
+      await writer.entry('database.dump', Buffer.from('not used'));
     });
     const future = ((await get('/backup/backups').expect(200)).body as Entry[]).find((e) => e.fileName === 'forga-future.forgabackup')!;
     const refused = await post('/backup/restore', { backupId: future.id, passphrase: PASSPHRASE, confirmName: BRIGADE, usersInformed: true }).expect(400);
@@ -371,12 +323,12 @@ describe('backup', { timeout: 120_000 }, () => {
 
   it('keeps the running database when restoring fails', async () => {
     const createdAt = new Date().toISOString();
-    const { header, key } = await newHeader({ appVersion: '0.1.0', instance: 'test', instanceId: 'x', createdAt, trigger: 'manual', passphraseId: null }, PASSPHRASE);
+    const { header, key } = newHeader({ appVersion: '0.1.0', instance: 'test', instanceId: 'x', createdAt, trigger: 'manual', passphraseId: null }, PASSPHRASE);
     // A manifest from before plugins were removed still reads: the old keys are ignored.
     const manifest = { format: 1, appVersion: '0.1.0', instance: 'test', instanceId: 'x', createdAt, trigger: 'manual', modules: [], migrations: [], postgres: { server: '17', dump: '17' }, counts: { persons: 0, incidents: 0, reports: 0, sessions: 0 }, includes: { plugins: false, settings: false } };
     await writeBackupFile(join(root, 'forga', 'forga-broken.forgabackup'), header, key, async (writer) => {
       await writer.entry('manifest.json', Buffer.from(JSON.stringify(manifest)));
-      await writer.entry('database.dump', Readable.from([Buffer.from('this is not a pg_dump archive')]));
+      await writer.entry('database.dump', Buffer.from('this is not a pg_dump archive'));
     });
     const broken = ((await get('/backup/backups').expect(200)).body as Entry[]).find((e) => e.fileName === 'forga-broken.forgabackup')!;
     const started = await post('/backup/restore', { backupId: broken.id, passphrase: PASSPHRASE, confirmName: BRIGADE, usersInformed: true }).expect(202);
@@ -429,8 +381,8 @@ describe('backup', { timeout: 120_000 }, () => {
     expect(before).toMatch(new RegExp(`^${database}_before_\\d{8}_\\d{6}$`));
 
     // The restart: the process ended, Docker starts it again on the swapped database.
-    await test.app.close();
-    test = await startTestApp({}, { keepDatabase: true });
+    await test.close();
+    test = await startTestApp({ keepDatabase: true });
     expect(existsSync(maintenanceFile)).toBe(false);
     const done = await test.http.get(`/api/backup/restore/status?token=${token}`).expect(200);
     expect(done.body.phase).toBe('done');
@@ -471,8 +423,8 @@ describe('backup', { timeout: 120_000 }, () => {
         phase = (await test.http.get(`/api/backup/restore/status?token=${token}`).expect(200)).body.phase;
       }
       expect(phase).toBe('restarting');
-      await test.app.close();
-      test = await startTestApp({}, { keepDatabase: true });
+      await test.close();
+      test = await startTestApp({ keepDatabase: true });
       admin = await test.login();
       const status = (await get('/backup/status').expect(200)).body;
       expect(status.realData).toMatchObject({ reason });
@@ -484,18 +436,22 @@ describe('backup', { timeout: 120_000 }, () => {
       for (const name of psql(`select datname from pg_database where datname like '${database}_before_%'`).split('\n').filter(Boolean)) await del(`/backup/previous-databases/${name}`).expect(204);
 
       // After 7 days everything goes, also the uploaded backup of the real system; the next start asks for the setup.
-      const restores = test.app.get(RestoreService);
-      expect(await restores.deleteExpiredRealData(new Date())).toBe(false);
+      // The job of the Rust server (stage test) checks every tick; the server does not exit after the wipe here.
+      process.env.FORGA_BACKUP_SCHEDULER_TICK_MS = '200';
+      await test.http.get('/api/core/health').expect(200);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
       expect(existsSync(join(root, 'forga', real.fileName!))).toBe(true);
-      expect(await restores.deleteExpiredRealData(new Date(Date.now() + 8 * 86_400_000))).toBe(true);
+      await test.sql(`update backup.restore set real_data_until = now() - interval '1 minute' where real_data_until is not null`);
+      for (let i = 0; i < 100 && existsSync(join(root, 'forga', real.fileName!)); i++) await new Promise((resolve) => setTimeout(resolve, 100));
       expect(existsSync(join(root, 'forga', real.fileName!))).toBe(false);
       // The Rust server drops its version table with the schemas (jobs.rs, `delete_expired_real_data`): the migrator then builds an empty database.
-      await test.app.get(EntityManager).fork().getConnection().execute('drop table if exists public.forga_schema_migrations');
-      await test.app.close();
-      test = await startTestApp({}, { keepDatabase: true });
+      await test.sql('drop table if exists public.forga_schema_migrations');
+      await test.close();
+      test = await startTestApp({ keepDatabase: true });
       expect((await test.http.get('/api/core/setup').expect(200)).body).toMatchObject({ required: true, stage: 'test' });
     } finally {
       delete process.env.FORGA_STAGE;
+      delete process.env.FORGA_BACKUP_SCHEDULER_TICK_MS;
     }
   });
 });

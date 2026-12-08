@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { EntityManager } from '@mikro-orm/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -20,7 +19,7 @@ const post = (path: string, body: unknown, cookie = admin) => test.http.post(`/a
 const put = (path: string, body: unknown, cookie = admin) => test.http.put(`/api${path}`).set('Cookie', cookie).set(UI).send(body as object);
 const get = (path: string, cookie = admin) => test.http.get(`/api${path}`).set('Cookie', cookie);
 const kiosk = (body: object, cookie = terminal) => test.http.post('/api/info-terminal/kiosk/driver-license').set('Cookie', cookie).set(UI).send(body);
-const sql = (statement: string, params: unknown[] = []) => test.app.get(EntityManager).getConnection().execute(statement, params);
+const sql = (statement: string, params: unknown[] = []) => test.sql(statement, params);
 
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -83,7 +82,7 @@ beforeAll(async () => {
   member = await user('tobias', 'Tobias Rief', 'member', ids.musterstadt, ids.tobias);
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('driving licence checks: on-occasion mode', () => {
   it('starts in the on-occasion mode with C1, C1E, C, CE and the machinist as target group', async () => {

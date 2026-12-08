@@ -35,7 +35,7 @@ beforeAll(async () => {
   commander = await test.login({ username: 'abtkdt', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('promotions', () => {
   it('evaluates the next promotion with the missing conditions', async () => {

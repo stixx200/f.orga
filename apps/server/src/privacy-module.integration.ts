@@ -42,7 +42,7 @@ beforeAll(async () => {
   await put(`/privacy/persons/${ids.carla}/restriction`, { reason: 'accuracy-contested', until: today() }).expect(200);
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('module privacy active', () => {
   it('restricts, filters lists by consent and logs reads', async () => {

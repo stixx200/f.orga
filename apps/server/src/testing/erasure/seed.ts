@@ -1,12 +1,18 @@
-import { type EntityName, EntityManager } from '@mikro-orm/core';
-import { AccessReportService } from '@forga/privacy-api';
-import { INSTALLED_MODULES } from '../../app/installed-modules';
 import { createFixture, type AccessReportFixture } from '../access-report/fixture';
 import { SEEDS } from '../access-report/seeds';
 import type { TestApp } from '../test-app';
 
-// The entities of the modules are not exported; MikroORM resolves them by name.
-const entity = (name: string) => name as unknown as EntityName<object>;
+/** The schemas of the core and of all modules. */
+const MODULE_SCHEMAS = ['core', 'masterdata', 'incidents', 'training', 'respiratory_protection', 'compensation', 'equipment', 'cost_recovery', 'promotions', 'clothing', 'duty_officer', 'info_terminal', 'mp_feuer', 'backup', 'privacy', 'personal'];
+
+/** Waits until no access report is being generated any more (the Rust server generates in the background). */
+async function settleReports(test: TestApp): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const [{ n }] = await test.sql<{ n: number }>(`select count(*)::int as n from privacy.document where status = 'pending'`);
+    if (n === 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
 
 /**
  * What identifies the made-up member „Tobias Probe“ of the access report seeds: first name, e-mail address, mobile
@@ -24,7 +30,7 @@ export async function seedEverything(test: TestApp, admin: string): Promise<{ fx
   const fx = await createFixture(test, admin);
   for (const [, seed] of SEEDS) await seed(fx);
   await fx.post('/privacy/access-reports', { personId: fx.ids.person, language: 'de', includeJson: true }).expect(202);
-  await test.app.get(AccessReportService).idle();
+  await settleReports(test);
   const request = await fx.post('/privacy/requests', {
     personId: fx.ids.person,
     kind: 'erasure',
@@ -34,22 +40,20 @@ export async function seedEverything(test: TestApp, admin: string): Promise<{ fx
     identityNote: 'Unterschrift von Tobias Probe verglichen',
     content: 'Bitte löschen Sie alle Daten von Tobias Probe, Lindenweg 4.',
   }).expect(201);
-  const em = test.app.get(EntityManager).fork();
   const at = new Date('2026-10-01T08:00:00Z');
-  const modules = new Set(INSTALLED_MODULES.map((m) => m.manifest.id));
-  if (modules.has('backup')) {
-    await em.insert(entity('BackupRun'), { id: '0190b000-0000-7000-8000-000000000001', fileName: 'forga-2026-10-01.backup', trigger: 'manual', userId: fx.ids.memberUser, userName: 'Tobias Probe', startedAt: at, finishedAt: at, status: 'ok' });
-    await em.insert(entity('BackupRestore'), { id: '0190b000-0000-7000-8000-000000000002', fileName: 'forga-2026-10-01.backup', userId: fx.ids.memberUser, userName: 'Tobias Probe', startedAt: at, method: 'full', phase: 'done', steps: [] });
+  {
+    await test.insert('backup.run', { id: '0190b000-0000-7000-8000-000000000001', fileName: 'forga-2026-10-01.backup', trigger: 'manual', userId: fx.ids.memberUser, userName: 'Tobias Probe', startedAt: at, finishedAt: at, status: 'ok' });
+    await test.insert('backup.restore', { id: '0190b000-0000-7000-8000-000000000002', fileName: 'forga-2026-10-01.backup', userId: fx.ids.memberUser, userName: 'Tobias Probe', startedAt: at, method: 'full', phase: 'done', steps: [] });
   }
-  if (modules.has('info-terminal')) {
-    await em.insert(entity('TerminalEntity'), {
+  {
+    await test.insert('info_terminal.terminal', {
       id: '0190b000-0000-7000-8000-000000000003', stationId: '0190b000-0000-7000-8000-000000000009', name: 'Gerätehaus', departmentIds: [fx.ids.department],
       keyHash: 'erasure-test', keyPrefix: 'erase', userId: fx.ids.otherUser, createdAt: at, createdBy: 'Tobias Probe', revokedAt: at, revokedBy: 'Tobias Probe', version: 1,
     });
   }
-  if (modules.has('mp-feuer')) {
-    await em.nativeUpdate(entity('MpFeuerRunEntity'), { id: '0190a000-0000-7000-8000-000000000001' }, { createdBy: 'Tobias Probe' });
-    await em.insert(entity('MpFeuerMappingEntity'), { id: '0190b000-0000-7000-8000-000000000004', kind: 'person', value: 'Probe, Tobias', normalized: 'probe tobias', key: fx.ids.person, profile: 'incidents.personnel', createdBy: 'Max Dritter', createdAt: at, lastUsedAt: at });
+  {
+    await test.sql(`update mp_feuer.run set created_by = 'Tobias Probe' where id = '0190a000-0000-7000-8000-000000000001'`);
+    await test.insert('mp_feuer.mapping', { id: '0190b000-0000-7000-8000-000000000004', kind: 'person', value: 'Probe, Tobias', normalized: 'probe tobias', key: fx.ids.person, profile: 'incidents.personnel', createdBy: 'Max Dritter', createdAt: at, lastUsedAt: at });
   }
   return { fx, requestId: request.body.id as string };
 }
@@ -59,20 +63,18 @@ export async function seedEverything(test: TestApp, admin: string): Promise<{ fx
  * and the seeds record data after this day).
  */
 export async function leaveLongAgo(test: TestApp, personId: string, leftOn = '2000-06-30'): Promise<void> {
-  await test.app.get(EntityManager).fork().nativeUpdate(entity('Person'), { id: personId }, { status: 'left', leftOn, exitReason: 'own-request' });
+  await test.sql(`update masterdata.person set status = 'left', left_on = ?, exit_reason = 'own-request' where id = ?`, [leftOn, personId]);
 }
 
 /** Every text and JSON value in the tables of the core and the modules that contains one of `needles`. */
 export async function findAnywhere(test: TestApp, needles: readonly string[]): Promise<string[]> {
-  const connection = test.app.get(EntityManager).getConnection();
-  const schemas = ['core', ...INSTALLED_MODULES.map((m) => m.manifest.id.replace(/-/g, '_'))];
-  const tables: { table_schema: string; table_name: string }[] = await connection.execute(
-    `select table_schema, table_name from information_schema.tables where table_schema in (?) and table_type = 'BASE TABLE'`,
-    [schemas],
+  const tables = await test.sql<{ table_schema: string; table_name: string }>(
+    `select table_schema, table_name from information_schema.tables where table_schema = any(?) and table_type = 'BASE TABLE'`,
+    [MODULE_SCHEMAS],
   );
   const found: string[] = [];
   for (const { table_schema: schema, table_name: table } of tables) {
-    const rows: { row: string }[] = await connection.execute(`select row_to_json(t)::text as row from "${schema}"."${table}" t`);
+    const rows = await test.sql<{ row: string }>(`select row_to_json(t)::text as row from "${schema}"."${table}" t`);
     for (const { row } of rows) {
       for (const needle of needles) if (row.includes(needle)) found.push(`${schema}.${table} contains „${needle}“: ${row.slice(0, 300)}`);
     }

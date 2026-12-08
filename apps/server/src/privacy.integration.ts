@@ -61,7 +61,7 @@ beforeAll(async () => {
   member = await test.login({ username: 'mia', password: PASSWORD });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('permission and settings', () => {
   it('declares privacy.manage as privileged and with step-up', async () => {

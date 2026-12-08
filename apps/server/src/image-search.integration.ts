@@ -1,7 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { overrideImageSearchProviders, type RawImage } from '@forga/core-api';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -12,6 +11,20 @@ let server: Server;
 let origin: string;
 let article: string;
 let generation = 0;
+
+/** What an image search provider found (shape of the fake server below). */
+interface RawImage {
+  providerId: string;
+  title: string;
+  creator: string | null;
+  license: string | null;
+  licenseUrl: string | null;
+  sourceUrl: string;
+  imageUrl: string;
+  thumbnailUrl: string | null;
+  width: number | null;
+  height: number | null;
+}
 
 /** 1x1 PNG. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
@@ -94,11 +107,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  overrideImageSearchProviders(null);
   delete process.env['FORGA_IMAGE_SEARCH_TEST_URL'];
   delete process.env['FORGA_IMPORT_URL_ALLOW_PRIVATE'];
   delete process.env['FORGA_IMAGE_SEARCH'];
-  await test?.app.close();
+  await test?.close();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 

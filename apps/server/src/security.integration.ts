@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
-import { DomainEvents, ModuleState, ModuleStateService } from '@forga/core-api';
 import { ADMIN, SETUP_TOKEN, startTestApp, type TestApp, TOKEN_FIELDS, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -16,7 +14,7 @@ beforeAll(async () => {
   http = test.http;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('setup and login', () => {
   it('requires a setup on first start and rejects anonymous access', async () => {
@@ -187,21 +185,25 @@ describe('modules', () => {
 
   it('adds new template permissions to roles once and never re-adds removed ones', async () => {
     const admin = await login(ADMIN);
-    const em = test.app.get(EntityManager).fork();
     const commander = async () => ((await http.get('/api/core/roles').set('Cookie', admin)).body as { id: string; templateKey: string; permissions: string[] }[]).find((r) => r.templateKey === 'commander')!;
     const role = await commander();
     // The administrator removes a permission of the training module.
     await http.put(`/api/core/roles/${role.id}`).set('Cookie', admin).set(UI).send({ name: 'Kommandant', description: '', permissions: role.permissions.filter((p) => p !== 'training.*'), permissionsAllDepartments: [] }).expect(200);
 
+    // The server grants new template permissions when it starts: a changed environment restarts it with the next request.
+    const restart = async () => {
+      process.env.FORGA_INSTANCE = `restart-${Date.now()}`;
+      await http.get('/api/core/health').expect(200);
+    };
     // Restart after an upgrade from a version without bookkeeping: only a baseline is recorded.
-    await em.nativeUpdate(ModuleState, { id: 'training' }, { grantedTemplates: null });
-    await test.app.get(ModuleStateService).onApplicationBootstrap();
+    await test.sql(`update core.module set granted_templates = null where id = 'training'`);
+    await restart();
     expect((await commander()).permissions).not.toContain('training.*');
 
     // A module update with a new template permission: added once.
-    const state = await em.findOneOrFail(ModuleState, 'training');
-    await em.nativeUpdate(ModuleState, { id: 'training' }, { grantedTemplates: { ...state.grantedTemplates, commander: { permissions: [], permissionsAllDepartments: [] } } });
-    await test.app.get(ModuleStateService).onApplicationBootstrap();
+    const [state] = await test.sql<{ granted_templates: Record<string, unknown> }>(`select granted_templates from core.module where id = 'training'`);
+    await test.sql(`update core.module set granted_templates = ?::jsonb where id = 'training'`, [JSON.stringify({ ...state.granted_templates, commander: { permissions: [], permissionsAllDepartments: [] } })]);
+    await restart();
     expect((await commander()).permissions).toContain('training.*');
   });
 });
@@ -304,25 +306,6 @@ describe('sessions after password changes', () => {
     const { body } = await http.get(`/api/core/users/${user.body.id}`).set('Cookie', admin);
     await http.put(`/api/core/users/${user.body.id}`).set('Cookie', admin).set(UI).send({ ...body, active: false }).expect(200);
     await http.get('/api/core/session').set('Cookie', first).expect(401);
-  });
-});
-
-describe('domain events', () => {
-  it('records handlers that fail twice in the audit log and as a task', async () => {
-    const admin = await login(ADMIN);
-    const events = test.app.get(DomainEvents);
-    let calls = 0;
-    const unsubscribe = events.subscribe('test.event', () => {
-      calls++;
-      throw new Error('kaputt');
-    });
-    await events.publish('test.event', { id: 'x' });
-    unsubscribe();
-    expect(calls).toBe(2);
-    const audit = (await http.get('/api/core/audit').set('Cookie', admin).expect(200)).body as { action: string; details: { event: string; error: string } }[];
-    expect(audit.find((e) => e.action === 'events.handler-failed')).toMatchObject({ details: { event: 'test.event', error: 'kaputt' } });
-    const tasks = (await http.get('/api/core/tasks').set('Cookie', admin).expect(200)).body as { kind: string }[];
-    expect(tasks.some((t) => t.kind === 'event-handler-failed')).toBe(true);
   });
 });
 

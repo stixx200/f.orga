@@ -1,4 +1,3 @@
-import { EntityManager } from '@mikro-orm/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MpFeuerRun } from '@forga/mp-feuer-contracts';
 import { countsOf, mpFeuerClient, mpPerson as person, transferZip } from './testing/mp-feuer';
@@ -112,7 +111,7 @@ beforeAll(async () => {
   ids.mtw = (await post('/masterdata/vehicles', { designation: 'MTW', vehicleType: 'mtw', departmentId: ids.musterstadt }).expect(201)).body.id;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 /** The part size and a pause before each part are start variables of the Rust server. */
 const setPartSize = (size: number, delayMs = 0) => {
@@ -235,7 +234,7 @@ describe('MP-Feuer: a run from upload to apply', () => {
 
     // The rows read are gone after the apply; the run stays in the history.
     expect((await get('/mp-feuer/runs').expect(200)).body[0]).toMatchObject({ id: run.id, status: 'applied', files: FILES.map((f) => f[1]) });
-    const rows = await test.app.get(EntityManager).fork().getConnection().execute(`select count(*)::int as n from mp_feuer.run_dataset where run_id = ? and rows is not null`, [run.id]);
+    const rows = await test.sql(`select count(*)::int as n from mp_feuer.run_dataset where run_id = ? and rows is not null`, [run.id]);
     expect(rows[0].n).toBe(0);
 
     // Audit: the run and every part, with the source.
@@ -462,7 +461,6 @@ describe('MP-Feuer: background run in parts', () => {
     expect(cancelled.datasets.find((d) => d.profile === 'incidents.personnel')).toMatchObject({ parts: 4, partsDone: 2, counts: { create: 6 } });
     expect((await audit('mp-feuer.run-cancelled'))[0].details).toMatchObject({ runId: run.id });
     expect((await get('/incidents/incidents?from=2025-08-01&to=2025-08-01')).body).toHaveLength(2);
-    mp.runs().beforePart = undefined;
     setPartSize(3);
 
     // The finished parts stay; a new run with the same files completes the rest without duplicating.
@@ -504,9 +502,9 @@ describe('MP-Feuer: background run in parts', () => {
 
   it('marks a run that worked when the server stopped as interrupted', async () => {
     const run = await mp.upload([FILE]);
-    const em = test.app.get(EntityManager).fork();
-    await em.getConnection().execute(`update mp_feuer.run set status = 'applying', lock = 'running' where id = ?`, [run.id]);
-    expect(await mp.runs().recoverInterrupted()).toBe(1);
+    await test.sql(`update mp_feuer.run set status = 'applying', lock = 'running' where id = ?`, [run.id]);
+    // The server finds the run at its start: a changed environment restarts it with the next request.
+    process.env.FORGA_INSTANCE = `restart-${Date.now()}`;
     expect(await mp.get(run.id)).toMatchObject({ status: 'failed', error: 'mp-feuer.interrupted' });
     expect((await get('/mp-feuer/runs').expect(200)).body[0]).toMatchObject({ id: run.id, status: 'failed', error: 'mp-feuer.interrupted' });
   });
@@ -571,10 +569,7 @@ describe('MP-Feuer: only switched-on fields of the person file (L10, L28)', () =
     await mp.dryRun(run.id);
     const applied = await mp.apply(run.id);
     expect(countsOf(applied, 'masterdata.persons')).toMatchObject({ create: 1, error: 0 });
-    const stored: { gender: string; phone_private: string; email: string }[] = await test.app
-      .get(EntityManager)
-      .getConnection()
-      .execute(`select gender, phone_private, email from masterdata.person where last_name = 'Feldsparsam'`);
+    const stored = await test.sql<{ gender: string; phone_private: string; email: string }>(`select gender, phone_private, email from masterdata.person where last_name = 'Feldsparsam'`);
     expect(stored).toEqual([{ gender: 'unspecified', phone_private: '', email: 'frieda@example.org' }]);
     await put('/core/settings/masterdata.personFields', { disabled: [] }).expect(200);
   });

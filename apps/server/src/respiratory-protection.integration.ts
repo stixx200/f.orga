@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DomainEvents, MailService } from '@forga/core-api';
 import { INCIDENTS_EVENTS, type ReportReleasedEvent, type ReportSavedEvent } from '@forga/incidents-contracts';
 import { RESPIRATORY_PROTECTION_EVENTS, type StatusChangedEvent } from '@forga/respiratory-protection-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
@@ -25,7 +24,7 @@ const color = async (personId: string, cookie = admin) => (await get(`/respirato
 beforeAll(async () => {
   test = await startTestApp();
   admin = await setUp(test);
-  test.app.get(DomainEvents).subscribe<StatusChangedEvent>(RESPIRATORY_PROTECTION_EVENTS.statusChanged, (e) => {
+  test.events.subscribe<StatusChangedEvent>(RESPIRATORY_PROTECTION_EVENTS.statusChanged, (e) => {
     changes.push(e);
   });
   await post('/masterdata/catalog/templates/bw', {}).expect(201);
@@ -56,7 +55,7 @@ beforeAll(async () => {
   officer = await test.login({ username: 'agw', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('respiratory protection', () => {
   it('lists the wearers of the visible departments with a red light at first', async () => {
@@ -120,8 +119,8 @@ describe('respiratory protection', () => {
       ],
       vehicleIds: [],
     };
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, event);
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, { ...event, level: 'billing' });
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, event);
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, { ...event, level: 'billing' });
     view = (await get(`/respiratory-protection/persons/${ids.jonas}`, officer)).body;
     expect(view.evidence.filter((e: { kind: string }) => e.kind === 'incident')).toHaveLength(1);
     // In a chemical protective suit the incident also counts as chemical suit evidence.
@@ -132,9 +131,9 @@ describe('respiratory protection', () => {
     expect(changes).toContainEqual({ personId: ids.jonas, previous: 'red', color: 'green' });
 
     // Unlocking the report withdraws the evidence.
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportUnlocked, { reportId: event.reportId, incidentId: event.incidentId, reason: 'Korrektur' });
+    await test.events.publish(INCIDENTS_EVENTS.reportUnlocked, { reportId: event.reportId, incidentId: event.incidentId, reason: 'Korrektur' });
     expect(await color(ids.jonas, officer)).toBe('red');
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, event);
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, event);
     expect(await color(ids.jonas, officer)).toBe('green');
 
     // A report that is only saved (draft) already shows in the record and counts; taking the person out removes it.
@@ -143,9 +142,9 @@ describe('respiratory protection', () => {
       personnel: [{ personId: ids.jonas, breathingApparatus: true, breathingMinutes: 12, chemicalSuit: false, breathingDevice: 'compressed-air' }],
     };
     const fromSaved = async () => ((await get(`/respiratory-protection/persons/${ids.jonas}`, officer)).body.evidence as { kind: string; sourceId: string; minutes: number | null; note: string }[]).filter((e) => e.sourceId === saved.reportId);
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportSaved, saved);
+    await test.events.publish(INCIDENTS_EVENTS.reportSaved, saved);
     expect(await fromSaved()).toEqual([expect.objectContaining({ kind: 'incident', minutes: 12, note: 'B1 · Nr. 2026-2' })]);
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportSaved, { ...saved, personnel: [] });
+    await test.events.publish(INCIDENTS_EVENTS.reportSaved, { ...saved, personnel: [] });
     expect(await fromSaved()).toEqual([]);
   });
 
@@ -157,7 +156,7 @@ describe('respiratory protection', () => {
     await put(`/respiratory-protection/evidence/${briefing.id}`, { personId: ids.jonas, kind: 'briefing', date: daysAgo(400) }, officer).expect(200);
     expect(await color(ids.jonas, officer)).toBe('red');
     // The officer (brigade-wide) is told by e-mail, without the name (health reference, setting `security`).
-    const mail = test.app.get(MailService).sent.at(-1)!;
+    const mail = test.mail.sent.at(-1)!;
     expect(mail).toMatchObject({ to: 'agw@example.org', subject: 'Atemschutz: Ein Geräteträger ist nicht mehr einsatzbereit' });
     expect(mail.text).not.toContain('Jonas');
     await del(`/respiratory-protection/evidence/${briefing.id}`, officer).expect(204);
@@ -166,14 +165,14 @@ describe('respiratory protection', () => {
     // With the setting switched off the e-mail names the person.
     await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: false }).expect(200);
     await put(`/respiratory-protection/evidence/${fresh.id}`, { personId: ids.jonas, kind: 'briefing', date: daysAgo(400) }, officer).expect(200);
-    expect(test.app.get(MailService).sent.at(-1)).toMatchObject({ to: 'agw@example.org', subject: 'Atemschutz: Jonas Test ist nicht mehr einsatzbereit' });
+    expect(test.mail.sent.at(-1)).toMatchObject({ to: 'agw@example.org', subject: 'Atemschutz: Jonas Test ist nicht mehr einsatzbereit' });
     await put(`/respiratory-protection/evidence/${fresh.id}`, { personId: ids.jonas, kind: 'briefing', date: daysAgo(10) }, officer).expect(200);
     await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true }).expect(200);
     expect(await color(ids.jonas, officer)).toBe('green');
   });
 
   it('shows concerns only to those allowed to see examinations and does not lose the e-mail when sending fails', async () => {
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const sent = mail.sent.length;
     mail.failWith = 'mail.connectionFailed';
     const concerns = (await post('/respiratory-protection/evidence', { personId: ids.jonas, kind: 'examination', date: daysAgo(1), result: 'concerns' }, officer).expect(201)).body;

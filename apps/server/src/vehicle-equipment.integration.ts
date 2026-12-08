@@ -45,7 +45,7 @@ beforeAll(async () => {
   reporter = await login('melder');
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('vehicle equipment', () => {
   it('creates the vehicle category and types and an item when a vehicle is created', async () => {

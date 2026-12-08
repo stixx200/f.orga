@@ -1,8 +1,6 @@
-import { EntityManager } from '@mikro-orm/core';
 import { strFromU8, unzipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SAMPLE_STATUTE } from '@forga/compensation-contracts';
-import { Attachments } from '@forga/core-api';
 import { RETENTION_TEMPLATE_MUNICIPAL, type RetentionCase, type RetentionRuleInput } from '@forga/core-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -16,7 +14,6 @@ const ids: Record<string, string> = {};
 const post = (path: string, body: unknown, cookie = admin) => test.http.post(`/api${path}`).set('Cookie', cookie).set(UI).send(body as object);
 const put = (path: string, body: unknown, cookie = admin) => test.http.put(`/api${path}`).set('Cookie', cookie).set(UI).send(body as object);
 const get = (path: string, cookie = admin) => test.http.get(`/api${path}`).set('Cookie', cookie);
-const sql = () => test.app.get(EntityManager).getConnection();
 const rules = (retention: Record<string, RetentionRuleInput>) => put('/core/settings/retention', { retention }).expect(200);
 const run = async (dryRun: boolean, retention?: Record<string, RetentionRuleInput>, cookie = admin) =>
   (await post('/core/retention/run', { dryRun, ...(retention ? { settings: { retention } } : {}) }, cookie).expect(200)).body as {
@@ -95,7 +92,7 @@ beforeAll(async () => {
   writer = await test.login({ username: 'gf.test', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('retention plan', () => {
   it('deletes nothing until periods are chosen; only protocols and locked accounts without person have a default', async () => {
@@ -197,7 +194,7 @@ describe('retention plan', () => {
     expect(report.involvedParties).toEqual([expect.objectContaining({ role: 'owner', name: '', street: '', licensePlate: '' })]);
     // Members stay as references (their names follow the retention of the persons), guests lose their names.
     expect(report.personnel.map((p: { personId: string | null; guestName: string }) => [p.personId, p.guestName])).toEqual([[ids.jonas, ''], [null, '']]);
-    expect(await test.app.get(Attachments).list('incidents.report', [reportId])).toEqual([]);
+    expect(await test.sql(`select id from core.attachment where owner_type = 'incidents.report' and owner_id = ?`, [reportId])).toEqual([]);
     expect((await get(`/core/history/incidents.report/${reportId}`)).body).toEqual([]);
     expect((await get(`/incidents/reports/${reportId}/revisions`)).body).toEqual([]);
     // An anonymised incident is not anonymised again, and its checkbox cannot be set any more.
@@ -247,8 +244,8 @@ describe('retention plan', () => {
     expect(executed).toEqual({ executed: 1, failed: [] });
     await get(`/training/sessions/${meeting.body.id}`).expect(404);
     // Attachments follow their record.
-    expect(await test.app.get(Attachments).list('training.session', [meeting.body.id])).toEqual([]);
-    expect(await sql().execute('select id from core.history where entity_id = ? or parent_id = ?', [meeting.body.id, meeting.body.id])).toEqual([]);
+    expect(await test.sql(`select id from core.attachment where owner_type = 'training.session' and owner_id = ?`, [meeting.body.id])).toEqual([]);
+    expect(await test.sql('select id from core.history where entity_id = ? or parent_id = ?', [meeting.body.id, meeting.body.id])).toEqual([]);
     // The case stays as proof.
     const proof = (await cases()).find((c) => c.id === due.id)!;
     expect(proof).toMatchObject({ status: 'done', executedAction: 'delete', decidedOn: '2026-10-28', archive: 'Kreisarchiv' });
@@ -263,7 +260,7 @@ describe('retention plan', () => {
   it('defers special cases and takes over by the archive before anonymising persons', async () => {
     await post(`/masterdata/persons/${ids.otto}/leave`, { leftOn: '1990-06-30', exitReason: 'own-request' }).expect(201);
     // What other modules keep about the person goes with the file (here a note on a duty of the duty officer roster).
-    await sql().execute(`insert into duty_officer.duty_assignment (id, person_id, kind, "from", "to", notes, version) values ('0190c0de-0000-7000-8000-00000000d0d0', ?, 'evd', '1989-01-01T00:00:00Z', '1989-01-08T00:00:00Z', 'krank gemeldet', 1)`, [ids.otto]);
+    await test.sql(`insert into duty_officer.duty_assignment (id, person_id, kind, "from", "to", notes, version) values ('0190c0de-0000-7000-8000-00000000d0d0', ?, 'evd', '1989-01-01T00:00:00Z', '1989-01-08T00:00:00Z', 'krank gemeldet', 1)`, [ids.otto]);
     await rules({
       'masterdata.person-file': { years: 30, action: 'offer-archive', afterDecision: 'anonymize', specialCase: true },
       'masterdata.person-core': { years: 15, action: 'offer-archive', afterDecision: 'anonymize' },
@@ -285,7 +282,7 @@ describe('retention plan', () => {
     // The file is anonymised, the name stays with the basic data until their case is decided.
     const person = (await get(`/masterdata/persons/${ids.otto}`).expect(200)).body;
     expect(person).toMatchObject({ firstName: 'Otto', lastName: 'Test', email: '', anonymizedAt: null });
-    expect(await sql().execute('select notes from duty_officer.duty_assignment where person_id = ?', [ids.otto])).toEqual([{ notes: '' }]);
+    expect(await test.sql('select notes from duty_officer.duty_assignment where person_id = ?', [ids.otto])).toEqual([{ notes: '' }]);
     const done = (await cases()).find((c) => c.id === file.id)!;
     // Without names of persons after the execution.
     expect(done).toMatchObject({ status: 'done', label: 'P-77', executedAction: 'anonymize' });
@@ -294,7 +291,7 @@ describe('retention plan', () => {
 
   it('does not delete incidents with an open cost notice', async () => {
     const blocked = await incident('2012-000005', '2012-02-02');
-    await sql().execute(
+    await test.sql(
       `insert into cost_recovery.notice (id, number, incident_id, dispatch_number, alarm_keyword, alarmed_at, offense_key, status, version, created_at) values ('0190c0de-0000-7000-8000-00000000c0de', 'KE-2012-001', ?, '2012-000005', 'B2', '2012-02-02T11:05:00Z', 'x', 'issued', 1, now())`,
       [blocked.id],
     );
@@ -306,7 +303,7 @@ describe('retention plan', () => {
     await get(`/incidents/incidents/${blocked.id}`).expect(200);
     expect(await caseOf(blocked.id)).toMatchObject({ status: 'due', blockedBy: 'retention.costNoticeOpen' });
     // Settled, the notice no longer blocks: the next run deletes the incident.
-    await sql().execute(`update cost_recovery.notice set status = 'paid', paid_on = '2012-05-01' where id = '0190c0de-0000-7000-8000-00000000c0de'`);
+    await test.sql(`update cost_recovery.notice set status = 'paid', paid_on = '2012-05-01' where id = '0190c0de-0000-7000-8000-00000000c0de'`);
     await run(false);
     await get(`/incidents/incidents/${blocked.id}`).expect(404);
     expect((await cases()).find((c) => c.recordId === blocked.id)).toMatchObject({ status: 'done', label: '2012-000005', executedAction: 'delete' });
@@ -322,7 +319,7 @@ describe('retention plan', () => {
     await run(false);
     expect(await caseOf(ids.marked)).toBeUndefined();
 
-    await sql().execute(`update core.history set timestamp = '2001-01-01' where entity = 'masterdata.vehicle'`);
+    await test.sql(`update core.history set timestamp = '2001-01-01' where entity = 'masterdata.vehicle'`);
     const preview = await run(true, { 'core.history': { years: 10, action: 'delete' } });
     expect(preview.counts['core.history']).toBeGreaterThanOrEqual(1);
     await rules({ 'core.history': { years: 10, action: 'delete' } });

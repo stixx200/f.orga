@@ -1,7 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
-import { MailService, Setting } from '@forga/core-api';
-import { PrivacyRegister } from '@forga/privacy-api';
 import type { AffectedPersons, BreachSourceEntry, PrivacyBreach, PrivacyRequest, ProcessingRegister, RecipientOption } from '@forga/privacy-contracts';
 import { setUp, startTestApp, type TestApp, UI, TOKEN_FIELDS } from './testing/test-app';
 
@@ -70,7 +67,7 @@ beforeAll(async () => {
   reader = await test.login({ username: 'leser', password: PASSWORD });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('register of processing activities (L8)', () => {
   it('needs privacy.manage with the second factor', async () => {
@@ -149,14 +146,12 @@ describe('register of processing activities (L8)', () => {
   });
 
   it('moves the former recipients list (privacy.recipients) into the register', async () => {
-    const em = test.app.get(EntityManager).fork();
-    em.create(Setting, { section: 'privacy.recipients', value: { recipients: [{ id: 'treasury', name: 'Stadtkasse (Beispiel)', note: 'Bankverbindung' }, { id: '', name: 'ungültig' }] } });
-    await em.flush();
-    expect(await test.app.get(PrivacyRegister).migrateLegacyRecipients()).toBe(1);
-    expect(await test.app.get(EntityManager).fork().findOne(Setting, { section: 'privacy.recipients' })).toBeNull();
+    await test.sql(`insert into core.setting (section, value) values ('privacy.recipients', ?::jsonb)`, [JSON.stringify({ recipients: [{ id: 'treasury', name: 'Stadtkasse (Beispiel)', note: 'Bankverbindung' }, { id: '', name: 'ungültig' }] })]);
+    // Reading the register moves the list.
     expect((await register()).general).toEqual([{ id: 'treasury', name: 'Stadtkasse (Beispiel)', note: 'Bankverbindung' }]);
-    // Running again changes nothing.
-    expect(await test.app.get(PrivacyRegister).migrateLegacyRecipients()).toBe(0);
+    expect(await test.sql(`select 1 from core.setting where section = 'privacy.recipients'`)).toEqual([]);
+    // Reading again changes nothing.
+    expect((await register()).general).toEqual([{ id: 'treasury', name: 'Stadtkasse (Beispiel)', note: 'Bankverbindung' }]);
     await get('/core/settings/privacy.recipients', privacy).expect(404);
   });
 
@@ -206,12 +201,12 @@ describe('data breaches (L20)', () => {
     expect((await post('/privacy/breaches', { ...base(), discoveredAt: new Date(Date.now() + 86_400_000).toISOString() }, privacy).expect(400)).body.code).toBe('privacy.discoveredInFuture');
     expect((await post('/privacy/breaches', { ...base(), activityKeys: ['unknown.activity'] }, privacy).expect(400)).body.code).toBe('privacy.activityUnknown');
     await post('/privacy/breaches', { ...base(), title: 'x' }, privacy).expect(400);
-    const mails = test.app.get(MailService).sent.length;
+    const mails = test.mail.sent.length;
     breach = (await post('/privacy/breaches', base(), privacy).expect(201)).body;
     expect(breach).toMatchObject({ status: 'open', createdByName: 'Datenschutz Verwaltung', version: 1 });
     expect(new Date(breach.notifyBy).getTime() - new Date(breach.discoveredAt).getTime()).toBe(72 * 3_600_000);
     expect((await audit('privacy.breach-recorded'))[0].details).toEqual({ breachId: breach.id });
-    const sent = test.app.get(MailService).sent.slice(mails);
+    const sent = test.mail.sent.slice(mails);
     expect(sent.map((m) => m.to)).toEqual(['dsb@example.org']);
     expect(sent[0].text).not.toContain('Telefonliste');
     // The task names no content and shows up also before the step-up.

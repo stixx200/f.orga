@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { VWV_2022_RULES } from '@forga/promotions-contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
 import { ADMIN, setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 /**
@@ -30,7 +29,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   delete process.env.FORGA_PUBLIC_URL;
-  await test?.app.close();
+  await test?.close();
 });
 
 describe('role templates', () => {
@@ -110,7 +109,7 @@ describe('lists', () => {
 describe('privacy', () => {
   it('shows only the known fields of the controller and the access areas of the modules', async () => {
     // Old keys in the stored setting (e.g. from an earlier version) are dropped when the register is built.
-    await test.app.get(EntityManager).fork().getConnection().execute(
+    await test.sql(
       `insert into "core"."setting" ("section", "value") values ('privacy.contacts', '{"controller":{"name":"Stadt Musterstadt","address":"Markt 1","representedBy":"OB","email":"info@example.org","phone":"123","website":"https://example.org"}}'::jsonb)
        on conflict ("section") do update set "value" = excluded."value"`,
     );
@@ -158,16 +157,15 @@ describe('compensation', () => {
 
 describe('training sessions', () => {
   it('cuts the list at 1000 sessions in the same order on both servers (ties on the start broken by id)', async () => {
-    const em = test.app.get(EntityManager).fork();
     const start = new Date(Date.UTC(2031, 0, 1, 8, 0, 0)).toISOString();
     const first = (await post('/training/sessions', { type: 'exercise', title: 'Übung', startsAt: start, endsAt: new Date(Date.parse(start) + 7_200_000).toISOString(), departmentIds: [ids.musterstadt] }).expect(201)).body as { id: string };
-    const columns = (await em.getConnection().execute(`select column_name from information_schema.columns where table_schema = 'training' and table_name = 'session'`)) as { column_name: string }[];
+    const columns = (await test.sql(`select column_name from information_schema.columns where table_schema = 'training' and table_name = 'session'`)) as { column_name: string }[];
     const names = columns.map((c) => c.column_name);
     const list = names.map((n) => `"${n}"`).join(', ');
     const values = names.map((n) => (n === 'id' ? 'gen_random_uuid()' : n === 'starts_at' ? `s."starts_at" + (g / 3) * interval '1 hour'` : n === 'ends_at' ? `s."ends_at" + (g / 3) * interval '1 hour'` : `s."${n}"`)).join(', ');
     // 1100 more sessions, three on each start: the cut at 1000 falls inside a group of equal starts.
-    await em.getConnection().execute(`insert into "training"."session" (${list}) select ${values} from "training"."session" s, generate_series(1, 1100) g where s."id" = '${first.id}'`);
-    const expected = ((await em.getConnection().execute(`select "id" from "training"."session" order by "starts_at" asc, "id" asc limit 1000`)) as { id: string }[]).map((r) => r.id);
+    await test.sql(`insert into "training"."session" (${list}) select ${values} from "training"."session" s, generate_series(1, 1100) g where s."id" = '${first.id}'`);
+    const expected = ((await test.sql(`select "id" from "training"."session" order by "starts_at" asc, "id" asc limit 1000`)) as { id: string }[]).map((r) => r.id);
     const listed = ((await get('/training/sessions').expect(200)).body as { id: string }[]).map((s) => s.id);
     expect(listed).toHaveLength(1000);
     expect(listed).toEqual(expected);
@@ -194,12 +192,11 @@ describe('promotions: facts of the career', () => {
 
 describe('training attendance', () => {
   it('lists the attendance of a session in the order of the entries (id), not by person', async () => {
-    const em = test.app.get(EntityManager).fork();
     const start = new Date(Date.UTC(2025, 0, 7, 8, 0, 0)).toISOString();
     const session = (await post('/training/sessions', { type: 'exercise', title: 'Reihenfolge', startsAt: start, endsAt: new Date(Date.parse(start) + 7_200_000).toISOString(), departmentIds: [ids.musterstadt] }).expect(201)).body as { id: string };
     const people = [await paulPerson('Zeta'), await paulPerson('Alpha'), await paulPerson('Mitte')];
     await put(`/training/sessions/${session.id}/attendance`, people.map((personId) => ({ personId, status: 'present' }))).expect(200);
-    const expected = ((await em.getConnection().execute(`select "person_id" from "training"."attendance" where "session_id" = '${session.id}' order by "id" asc`)) as { person_id: string }[]).map((r) => r.person_id);
+    const expected = ((await test.sql(`select "person_id" from "training"."attendance" where "session_id" = '${session.id}' order by "id" asc`)) as { person_id: string }[]).map((r) => r.person_id);
     expect(expected).toHaveLength(3);
     const detail = (await get(`/training/sessions/${session.id}`).expect(200)).body as { attendance: { personId: string }[] };
     expect(detail.attendance.map((a) => a.personId)).toEqual(expected);
