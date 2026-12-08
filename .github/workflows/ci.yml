@@ -56,7 +56,7 @@ jobs:
         # Dockerfile rebuilds the app; needs the runner's Docker.
         run: pnpm exec nx run @forga/image:"docker:build":ci
 
-  # The Rust backend (rust/): builds, its unit tests, the integration tests (all apps/server/src/*.integration.ts) and
+  # The Rust backend (rust/): builds, its unit tests, the integration tests (all *.integration.ts) and
   # all Playwright e2e tests, both against the release binary. Independent of the job above (own Postgres).
   rust:
     name: Rust backend (build, unit, integration and e2e tests)
@@ -91,7 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Same version as rust/Dockerfile (ARG RUST_VERSION).
+      # Same version as docker/Dockerfile (ARG RUST_VERSION).
       - name: Rust toolchain
         run: |
           rustup toolchain install 1.91 --profile minimal

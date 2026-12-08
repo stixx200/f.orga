@@ -1,33 +1,81 @@
-# Builds server, shell and all module frontends into one image.
-FROM node:24-alpine AS build
+# syntax=docker/dockerfile:1
+# f.orga Rust server (forga-server), release build.
+#
+# Build context is the repository root (the image also contains the built frontends):
+#   docker build -f docker/Dockerfile -t forga:latest .
+#
+# Dependencies are compiled in a separate layer (cargo-chef), so a change to the sources only rebuilds the
+# workspace crates. The server migrates the database schema itself at every start.
+ARG RUST_VERSION=1.91
+
+FROM lukemathwalker/cargo-chef:latest-rust-${RUST_VERSION}-bookworm AS chef
+WORKDIR /rust
+
+# Reduces the workspace to its dependency graph (recipe.json); changes only when Cargo.toml/Cargo.lock change.
+FROM chef AS planner
+COPY rust/ .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS build
+COPY --from=planner /rust/recipe.json recipe.json
+# Cached layer: all third-party dependencies.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    cargo chef cook --release --locked -p forga-server --recipe-path recipe.json
+COPY rust/ .
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    cargo build --release --locked -p forga-server \
+ && strip target/release/forga-server
+
+# Frontends (shell and module apps).
+FROM node:24-alpine AS web
 WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps apps
 COPY libs libs
 COPY modules modules
 COPY tools tools
-# Playwright configs under *-e2e import the shared base; Nx loads them while building the graph.
 COPY e2e e2e
 COPY nx.json tsconfig.base.json tsconfig.json ./
 RUN corepack enable && pnpm install --frozen-lockfile
 ENV NX_DAEMON=false NX_NO_CLOUD=true
-RUN pnpm exec nx run-many -t build -p shell masterdata-web incidents-web training-web respiratory-protection-web compensation-web equipment-web cost-recovery-web promotions-web clothing-web duty-officer-web info-terminal-web mp-feuer-web backup-web privacy-web personal-web \
- && pnpm exec nx run @forga/server:prune
+RUN pnpm exec nx run-many -t build -p shell masterdata-web incidents-web training-web respiratory-protection-web compensation-web equipment-web cost-recovery-web promotions-web clothing-web duty-officer-web info-terminal-web mp-feuer-web backup-web privacy-web personal-web
 RUN mkdir -p /web/modules \
  && cp -r apps/shell/dist /web/shell \
  && for m in modules/*/*-web; do cp -r "$m/dist" "/web/modules/$(basename "$m" -web)"; done
 
-FROM node:24-alpine
-# pg_dump, pg_restore and psql in the version of the database server (module backup).
-RUN apk add --no-cache postgresql17-client
-WORKDIR /app
-# Real data unless the container says otherwise (FORGA_STAGE=test for the test system).
-ENV NODE_ENV=production FORGA_WEB_DIR=/app/web PORT=3000 FORGA_STAGE=production
-COPY --from=build /repo/apps/server/dist ./
-COPY --from=build /repo/.npmrc ./.npmrc
-RUN corepack enable && corepack prepare pnpm@10.9.0 --activate && pnpm install --frozen-lockfile --prod && rm -rf /root/.local/share/pnpm
-COPY --from=build /web ./web
-RUN mkdir -p /backups && chown node:node /backups
-USER node
+FROM debian:bookworm-slim AS runtime
+# ca-certificates: outgoing HTTPS (OIDC, import by URL); curl: container health check.
+# postgresql-client-17 (PGDG): pg_dump, pg_restore and psql in the version of the database server (module backup).
+# Without them, create/verify answer `backup.toolsMissing`.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+ && install -d /usr/share/keyrings \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
+ && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client-17 \
+ && apt-get purge -y gnupg && apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 1000 --create-home forga \
+ && mkdir -p /backups \
+ && chown forga:forga /backups
+COPY --from=build /rust/target/release/forga-server /usr/local/bin/forga-server
+COPY --from=web /web /app/web
+
+# Variables: see docker/compose.yml. Required: DATABASE_URL. Optional, among others:
+#   FORGA_SECRET_KEY, FORGA_SETUP_TOKEN, FORGA_PUBLIC_URL, FORGA_TRUST_PROXY, FORGA_SECURE_COOKIES,
+#   FORGA_RUST_MODULES, FORGA_BACKUP_ROOT,
+#   FORGA_{RETENTION,DIGEST,STATUS,PRIVACY,BACKUP}_SCHEDULER=off (disable one background job).
+# FORGA_LISTEN wins over PORT; the image listens on 3000 (docker/compose.yml maps it, Caddy points to forga:3000).
+ENV FORGA_STAGE=production \
+    FORGA_WEB_DIR=/app/web \
+    FORGA_LISTEN=0.0.0.0:3000 \
+    FORGA_BACKUP_ROOT=/backups \
+    RUST_LOG=info
+USER forga
 EXPOSE 3000
-CMD ["node", "main.js"]
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=5 \
+  CMD curl -fsS http://127.0.0.1:3000/api/core/health || exit 1
+CMD ["forga-server"]

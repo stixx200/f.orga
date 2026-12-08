@@ -278,7 +278,7 @@ Nx Release legt die feste Semver-Version für den Workspace fest, schreibt den C
 2. Release ausführen: `pnpm exec nx release --first-release --skip-publish --specifier=X.Y.Z` bzw. `pnpm exec nx release --skip-publish --specifier=X.Y.Z` (`--yes` geht hier nicht, es schließt `--skip-publish` aus).
 3. Commit und Tag hochladen: `git push origin main vX.Y.Z`.
 
-Der Workflow prüft, dass der Tag zur Version von `apps/server` passt und auf `main` liegt, baut das Image aus `docker/Dockerfile` und veröffentlicht es als `ghcr.io/stixx200/f.orga:X.Y.Z`. Lokal ist kein Login bei der Registry nötig. Fortlaufende Tags `:main` / `:<Commit>` kommen weiter aus `.github/workflows/image.yml`, siehe [Betrieb](betrieb.md).
+Der Workflow prüft, dass der Tag zur Version in `docker/package.json` passt (Nx Release hält sie fest) und auf `main` liegt, baut das Image aus `docker/Dockerfile` und veröffentlicht es als `ghcr.io/stixx200/f.orga:X.Y.Z`. Lokal ist kein Login bei der Registry nötig. Fortlaufende Tags `:main` / `:<Commit>` kommen weiter aus `.github/workflows/image.yml`, siehe [Betrieb](betrieb.md).
 
 ## Neues Modul anlegen
 
