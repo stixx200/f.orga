@@ -39,15 +39,11 @@ services:
       FORGA_SECURE_COOKIES: ${FORGA_SECURE_COOKIES:-false}
       FORGA_SECRET_KEY: ${FORGA_SECRET_KEY:-}
       FORGA_IMPORT_URL_ALLOW_PRIVATE: ${FORGA_IMPORT_URL_ALLOW_PRIVATE:-false}
-      # Plugin packages (.tgz) and the trusted keys of their publishers (comma separated, base64).
-      FORGA_PLUGIN_DIR: /plugins
-      FORGA_PLUGIN_KEYS: ${FORGA_PLUGIN_KEYS:-}
       # Backups (module backup): target folders lie below /backups. FORGA_BACKUP_DIR: folder on the host (e.g. a NAS
       # mounted there, owned by UID 1000); without it a Docker volume. The container restarts after a restore.
       FORGA_BACKUP_ROOT: /backups
       FORGA_INSTANCE: ${FORGA_INSTANCE:-forga}
     volumes:
-      - forga-plugins:/plugins
       - ${FORGA_BACKUP_DIR:-forga-backups}:/backups
     ports:
       # Behind Caddy only on the host: FORGA_PORT=127.0.0.1:8080
@@ -92,7 +88,6 @@ services:
 
 volumes:
   forga-db:
-  forga-plugins:
   forga-backups:
   caddy-data:
   caddy-config:

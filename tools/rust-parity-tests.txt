@@ -2,7 +2,6 @@
 # relative to apps/server. Add a file when it passes against Rust; remove none without a reason.
 # backup.integration.ts is in the list; its two tests of the scheduler (BackupScheduler.runIfDue in process) are skipped against Rust.
 # Not in the list because they read or change state inside the Nest process (not transferable to a test of the Rust server):
-#  plugins (plugin loading in process),
 #  mp-feuer / mp-feuer-parallel (part size, hooks, domain events in process), audit (spies and event capture),
 #  data-protection (Express trust proxy toggled in process; digest sent by the Nest service), equipment (events, digest),
 #  hardening (attachment type registered in process), image-search (in-process image fetcher).

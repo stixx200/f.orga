@@ -1,6 +1,6 @@
 import { createReadStream, createWriteStream, type ReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { BadRequestException, ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EntityManager } from '@mikro-orm/core';
@@ -10,10 +10,7 @@ import {
   forgaStage,
   type ForgaCoreOptions,
   Notifications,
-  readTarGz,
-  safePath,
   Setting,
-  writeTarGz,
 } from '@forga/core-api';
 import { FORGA_VERSION, SECRET_SETTING_FIELDS } from '@forga/core-contracts';
 import {
@@ -42,7 +39,6 @@ export interface Actor {
 
 /** Safety backups before a restore are kept at least this long. */
 const SAFETY_KEEP_DAYS = 30;
-const MAX_PLUGINS = 50 * 1024 * 1024;
 
 export function toEntry(run: BackupRun): BackupEntry {
   return {
@@ -293,7 +289,6 @@ export class BackupsService {
           exit.catch(() => undefined);
           await writer.entry('database.dump', dump.stdout);
           await exit;
-          if (manifest.includes.plugins) await writer.entry('plugins.tgz', await this.packPlugins());
           if (manifest.includes.settings) await writer.entry('settings.json', Buffer.from(JSON.stringify(await this.settingsCopy(), null, 2), 'utf8'));
         });
         run.manifest = manifest;
@@ -373,7 +368,6 @@ export class BackupsService {
   private async manifest(trigger: BackupTrigger, at: Date, loaded: LoadedSettings): Promise<BackupManifest> {
     const connection = this.em.fork().getConnection();
     const migrations = (await connection.execute<{ name: string }[]>('select name from forga_migrations order by id')).map((r: { name: string }) => r.name);
-    const plugins = new Set((this.options.plugins?.states ?? []).filter((s) => s.status === 'loaded').map((s) => s.id));
     return {
       format: 1,
       appVersion: FORGA_VERSION,
@@ -382,53 +376,12 @@ export class BackupsService {
       stage: forgaStage(),
       createdAt: at.toISOString(),
       trigger,
-      modules: this.options.modules.map(({ manifest }) => ({ id: manifest.id, version: manifest.version, plugin: plugins.has(manifest.id) })),
+      modules: this.options.modules.map(({ manifest }) => ({ id: manifest.id, version: manifest.version })),
       migrations,
       postgres: { server: await this.pg.serverVersion(), dump: await this.pg.clientVersion() },
       counts: await this.currentCounts(),
-      includes: { plugins: loaded.settings.include.plugins && Boolean(this.pluginDir), settings: loaded.settings.include.settingsCopy },
+      includes: { settings: loaded.settings.include.settingsCopy },
     };
-  }
-
-  get pluginDir(): string | null {
-    return this.options.plugins?.config.dir ?? null;
-  }
-
-  /** The plugin folder as `tar.gz` (packages, unpacked plugins, trusted keys). */
-  private async packPlugins(): Promise<Buffer> {
-    const dir = this.pluginDir;
-    const files = new Map<string, Buffer>();
-    if (!dir) return writeTarGz(files);
-    let total = 0;
-    const walk = async (folder: string) => {
-      for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
-        const path = join(folder, entry.name);
-        if (entry.name.startsWith('.staging-')) continue;
-        if (entry.isDirectory()) await walk(path);
-        else if (entry.isFile()) {
-          const content = await readFile(path);
-          total += content.length;
-          if (total > MAX_PLUGINS) throw new BackupError('backup.pluginsTooLarge');
-          files.set(relative(dir, path).split(sep).join('/'), content);
-        }
-      }
-    };
-    await walk(dir);
-    return writeTarGz(files);
-  }
-
-  /** Writes the plugins of a backup back: the folder gets exactly the contents of the backup. */
-  async restorePlugins(archive: Buffer): Promise<boolean> {
-    const dir = this.pluginDir;
-    if (!dir) return false;
-    const files = readTarGz(archive);
-    for (const entry of await readdir(dir).catch(() => [])) await rm(join(dir, entry), { recursive: true, force: true });
-    for (const [path, content] of files) {
-      const target = join(dir, safePath(path));
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, content);
-    }
-    return true;
   }
 
   /** All settings without passwords and secrets, as a readable copy. */
@@ -451,7 +404,7 @@ export class BackupsService {
     const installed = new Set(this.options.modules.map((m) => m.manifest.id));
     return {
       newer: isNewer(manifest.appVersion, FORGA_VERSION) || manifest.migrations.some((m) => known.size > 0 && !known.has(m)),
-      missingModules: manifest.modules.filter((m) => !installed.has(m.id) && !(m.plugin && manifest.includes.plugins)).map((m) => m.id),
+      missingModules: manifest.modules.filter((m) => !installed.has(m.id)).map((m) => m.id),
     };
   }
 
@@ -529,15 +482,14 @@ export class BackupsService {
 
   /**
    * Restores the database dump of a backup into a database (`clean`: replacing the contents of the running one in a
-   * single transaction). Returns the manifest and the plugins of the backup.
+   * single transaction). Returns the manifest. Entries other than manifest and dump (e.g. the `plugins.tgz` of backups
+   * from before plugins were removed) are skipped.
    */
-  async restoreInto(path: string, passphrase: string | null, database: string, clean: boolean, checkedList?: string): Promise<{ manifest: BackupManifest; plugins: Buffer | null }> {
+  async restoreInto(path: string, passphrase: string | null, database: string, clean: boolean, checkedList?: string): Promise<{ manifest: BackupManifest }> {
     // The table of contents is checked before anything is restored (also for backups made by f.orga itself).
     if (checkedList === undefined) await this.readList(path, passphrase);
     const opened = await openBackupFile(path, passphrase);
     const manifestSink = bufferSink(1024 * 1024);
-    const pluginsSink = bufferSink(MAX_PLUGINS * 2);
-    let plugins = false;
     const restore = this.pg.spawn('pg_restore', ['--no-owner', '--no-privileges', '--exit-on-error', ...(clean ? ['--clean', '--if-exists', '--single-transaction'] : []), '--dbname', database], database);
     const stderr = new OutputTail();
     restore.stdout.resume();
@@ -552,10 +504,6 @@ export class BackupsService {
           dumpSeen = true;
           return stdinSink(restore);
         }
-        if (name === 'plugins.tgz') {
-          plugins = true;
-          return pluginsSink;
-        }
         return discardSink;
       });
     } catch (error) {
@@ -567,7 +515,7 @@ export class BackupsService {
     }
     await exit;
     if (!dumpSeen) throw new BackupError('backup.corrupt', 'no database dump');
-    return { manifest: BackupManifest.parse(JSON.parse(manifestSink.data().toString('utf8'))), plugins: plugins ? pluginsSink.data() : null };
+    return { manifest: BackupManifest.parse(JSON.parse(manifestSink.data().toString('utf8'))) };
   }
 
   /** Reads only the manifest of a backup (checks the passphrase on the way). */

@@ -26,7 +26,21 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .init();
 
+    // The schema first. `forga-server migrate` and FORGA_MIGRATE_ONLY=1 only migrate and exit (they need nothing but
+    // DATABASE_URL: no secret key, no setup token).
+    let migrate_only = std::env::args().nth(1).as_deref() == Some("migrate")
+        || std::env::var("FORGA_MIGRATE_ONLY").ok().as_deref() == Some("1");
+    if migrate_only {
+        let url = std::env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL is missing"))?;
+        let report = forga_core::migrate::run(&url).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        tracing::info!(kind = report.kind, version = report.version, applied = ?report.applied, "migrations done (migrate only), exiting");
+        return Ok(());
+    }
     let config = Config::from_env()?;
+    let report = forga_core::migrate::run(&config.database_url)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    tracing::info!(kind = report.kind, version = report.version, applied = ?report.applied, "schema ready");
     let listen = config.listen.clone();
     let db = Db::connect(&config.database_url).await?;
     let auth = forga_core::auth::AuthState {
@@ -237,7 +251,6 @@ async fn main() -> anyhow::Result<()> {
         .merge(forga_core::mfa_enrolment::routes(auth.clone()))
         .merge(forga_core::assets_write::routes(auth.clone()))
         .merge(forga_core::modules_api::routes(auth.clone()))
-        .merge(forga_core::plugins_api::routes(auth.clone()))
         .merge(forga_core::audit_api::routes(auth.clone()))
         .merge(forga_core::attachments::routes(auth.clone()))
         .merge(forga_core::image_search::routes(auth.clone()))

@@ -11,7 +11,6 @@
 //! Restore: maintenance file + safety backup + clean (in-place) or swap path; status via token.
 //! `FORGA_RESTORE_EXIT=off` finishes in-process (no process exit). Global API `503 maintenance`
 //! middleware lives in `restore::maintenance_middleware` and is layered in `forga-server`.
-//! Plugin packing / restore (`plugins.tgz`) stays stubbed: create writes `includes.plugins: false`.
 
 use std::path::{Path as FsPath, PathBuf};
 
@@ -234,7 +233,6 @@ struct ScheduleBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct IncludeBody {
-    plugins: Option<bool>,
     settings_copy: Option<bool>,
 }
 
@@ -289,7 +287,6 @@ fn parse_settings(body: &SettingsBody) -> ApiResult<Value> {
         "verifyAfterBackup": body.verify_after_backup.unwrap_or(true),
         "encryption": body.encryption.unwrap_or(true),
         "include": {
-            "plugins": body.include.as_ref().and_then(|i| i.plugins).unwrap_or(true),
             "settingsCopy": body.include.as_ref().and_then(|i| i.settings_copy).unwrap_or(true),
         },
         "notify": {

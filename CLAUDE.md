@@ -17,7 +17,9 @@
 - **Modulgrenzen:** Module importieren voneinander nur `*-contracts`-Pakete. Verträge (Zod) liegen in `*-contracts` und werden von Backend und Frontend genutzt. Geprüft wird das mit `tools/module-boundaries.mjs` über die Nx-Tags `scope:*` und `type:*`.
 - **ESM:** Backend-Bibliotheken sind ESM (`nodenext`). Relative Importe enden auf `.js`.
 - **Historie:** Neue Entitäten werden im Modul unter `historized` gemeldet, damit die Historie entsteht.
-- **Migrationen:** Bis zum ersten Release nur eine `initial` je Modul: nach Änderungen an Entitäten `pnpm run migration:reset` und die Entwicklungsdatenbank neu anlegen (danach `pnpm run seed`). Migrationen nie von Hand schreiben.
+- **Migrationen:** Das Schema des Rust-Servers liegt in nummerierten SQL-Dateien (`rust/crates/forga-core/migrations`: `0001_baseline.sql`, danach `0002_…`); der Migrator (`migrate.rs`) spielt sie beim Start ein. Jede Schemaänderung ist eine neue Datei (von Hand, `0001` nie ändern) und in `MIGRATIONS` eingetragen.
+  - Solange der Nest-Server im Repository steht, gilt zusätzlich die alte Regel für seine Entitäten: bis zum ersten Release nur eine `initial` je Modul, nach Änderungen an Entitäten `pnpm run migration:reset` und die Entwicklungsdatenbank neu anlegen (danach `pnpm run seed`), Nest-Migrationen nie von Hand. `tools/schema-diff.sh` (CI) prüft, dass beide Wege dasselbe Schema ergeben.
+  - Mit dem Entfernen des Nest-Servers entfällt dieser zweite Teil.
 - **Vor jedem Commit:** `pnpm run check` (Lint, Modulgrenzen, Typprüfung, Unit- und Integrationstests, Build).
 
 <!-- nx configuration start-->

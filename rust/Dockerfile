@@ -59,8 +59,8 @@ RUN apt-get update \
  && apt-get purge -y gnupg && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 1000 --create-home forga \
- && mkdir -p /backups /plugins \
- && chown forga:forga /backups /plugins
+ && mkdir -p /backups \
+ && chown forga:forga /backups
 COPY --from=build /rust/target/release/forga-server /usr/local/bin/forga-server
 COPY --from=web /web /app/web
 

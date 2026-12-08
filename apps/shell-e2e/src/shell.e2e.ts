@@ -41,7 +41,7 @@ test('global search, data protection and export', async ({ browser }) => {
   await expect(page.getByLabel('Aussteller (Issuer)')).toBeVisible();
   await expect(page.getByRole('switch', { name: 'Anmeldung mit dem Konto der Gemeinde anbieten' })).not.toBeChecked();
 
-  // Plugins: without a plugin directory (development) the panel says how to switch them on.
+  // The modules page lists the installed modules.
   await page.goto('/admin/modules');
-  await expect(page.getByText(/Plugins sind aus/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Module', level: 1 })).toBeVisible();
 });

@@ -21,7 +21,7 @@ export const SETUP_TOKEN = 'test-setup-token';
 /** Environment the Rust server reads once at start; Nest reads it per request, so a change restarts the server. */
 const WATCHED_ENV = [
   'FORGA_SECRET_KEY', 'FORGA_BACKUP_ROOT', 'FORGA_STAGE', 'FORGA_PG_BIN', 'FORGA_MAINTENANCE_FILE', 'FORGA_BACKUP_SCHEDULER',
-  'FORGA_RESTORE_EXIT', 'FORGA_IMPORT_URL_ALLOW_PRIVATE', 'FORGA_INSTANCE', 'FORGA_IMAGE_SEARCH', 'FORGA_TRUST_PROXY', 'FORGA_PUBLIC_URL', 'FORGA_PLUGINS_DIR',
+  'FORGA_RESTORE_EXIT', 'FORGA_IMPORT_URL_ALLOW_PRIVATE', 'FORGA_INSTANCE', 'FORGA_IMAGE_SEARCH', 'FORGA_TRUST_PROXY', 'FORGA_PUBLIC_URL',
 ];
 
 interface RustBackend {
@@ -77,7 +77,7 @@ async function elevateSession(app: INestApplication, cookie: string): Promise<vo
 }
 
 /**
- * Starts the full server against an empty test database; `register` options e.g. add plugin modules. With
+ * Starts the full server against an empty test database; `register` options select the modules. With
  * `keepDatabase` it starts like after a restart: the data stays, pending migrations run as in `main.ts`.
  */
 export async function startTestApp(options: Parameters<typeof import('../app/app.module.js').AppModule.register>[0] = {}, start: { keepDatabase?: boolean } = {}): Promise<TestApp> {
@@ -95,7 +95,7 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
   const { configureHttp } = await import('../app/http.js');
   const moduleRef = await Test.createTestingModule({ imports: [AppModule.register(options)] }).compile();
   const app = moduleRef.createNestApplication();
-  configureHttp(app, options.plugins?.states ?? []);
+  configureHttp(app);
   if (start.keepDatabase) await app.get(MikroORM).migrator.up();
   await app.init();
   // The second factor is off by default; the tests of step-up and of sensitive data run with it switched on.

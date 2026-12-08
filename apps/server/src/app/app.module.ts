@@ -1,9 +1,8 @@
-import { type DynamicModule, type INestApplication, Module } from '@nestjs/common';
-import express from 'express';
+import { type DynamicModule, Module } from '@nestjs/common';
 import { MikroOrmModule } from '@mikro-orm/nestjs';
 import { ServeStaticModule, type ServeStaticModuleOptions } from '@nestjs/serve-static';
 import { join } from 'node:path';
-import { type ForgaModule, ForgaCoreModule, type PluginConfig, type PluginState } from '@forga/core-api';
+import { type ForgaModule, ForgaCoreModule } from '@forga/core-api';
 import { INSTALLED_MODULES } from './installed-modules';
 import { ormConfig } from './orm';
 
@@ -22,17 +21,10 @@ function frontends(): DynamicModule[] {
   return [ServeStaticModule.forRoot(...roots)];
 }
 
-/** Serves the frontends of loaded plugins at `/modules/<id>/` (also during development). Call before `init`. */
-export function servePluginFrontends(app: INestApplication, plugins: PluginState[]): void {
-  for (const plugin of plugins) {
-    if (plugin.status === 'loaded' && plugin.frontendDir) app.use(`/modules/${plugin.id}`, express.static(plugin.frontendDir, { fallthrough: false }));
-  }
-}
-
 @Module({})
 export class AppModule {
-  /** The server with the built-in modules and, if given, the modules of loaded plugins. */
-  static register(options: { modules?: ForgaModule[]; plugins?: { config: PluginConfig; states: PluginState[] } } = {}): DynamicModule {
+  /** The server with the built-in modules (or the given ones). */
+  static register(options: { modules?: ForgaModule[] } = {}): DynamicModule {
     const modules = options.modules ?? INSTALLED_MODULES;
     return {
       module: AppModule,
@@ -42,7 +34,6 @@ export class AppModule {
           modules,
           frontendEntry: (id) => `/modules/${id}/remoteEntry.js`,
           secureCookies: process.env.FORGA_SECURE_COOKIES === 'true',
-          plugins: options.plugins,
         }),
         ...frontends(),
       ],
