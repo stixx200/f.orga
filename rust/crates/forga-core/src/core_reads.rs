@@ -147,10 +147,10 @@ pub async fn user_dtos(auth: &AuthState, only: Option<Uuid>) -> ApiResult<Vec<Va
             }
         }
         if directory_usable {
-            let privileged = held.as_ref().is_some_and(crate::oidc::is_privileged);
+            let excluded = held.as_ref().is_some_and(crate::oidc::is_administrator_account);
             if let Some(Value::Object(dto)) = out.last_mut() {
-                dto.insert("directory".into(), json!(directory.binds_account(id, privileged)));
-                dto.insert("directoryAllowed".into(), json!(!privileged));
+                dto.insert("directory".into(), json!(directory.binds_account(id, excluded)));
+                dto.insert("directoryAllowed".into(), json!(!excluded));
             }
         }
     }

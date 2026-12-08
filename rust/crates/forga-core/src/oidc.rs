@@ -1,7 +1,7 @@
 //! Sign-in with an OpenID Connect provider (Nest `oidc.ts`): authorization code flow with PKCE, state and nonce.
 //!
 //! Only existing, active users can sign in. The first sign-in links the account by verified e-mail address, except for
-//! privileged accounts and with `matchBy: username`: these accounts are linked manually from the profile.
+//! administrator accounts (`core.*` rights) and with `matchBy: username`: these accounts are linked manually from the profile.
 //! Pending sign-ins are kept in memory (one server instance, 10 minutes), like in Nest.
 
 use std::collections::HashMap;
@@ -176,12 +176,13 @@ pub fn provider_elevation(claims: &Value, now: DateTime<Utc>) -> Option<DateTime
     (until > now).then_some(until)
 }
 
-/// Accounts that are only linked manually: administration of f.orga (`core.*`) and brigade-wide management of a
-/// module (`….manage`) (Nest `isPrivileged`).
-pub(crate) fn is_privileged(grants: &HashMap<String, Value>) -> bool {
-    grants
-        .iter()
-        .any(|(id, grant)| id.starts_with("core.") || (id.ends_with(".manage") && grant == "brigade"))
+/// Administrator account of f.orga: it holds at least one `core.*` right (administration of f.orga itself; the role
+/// Administrator with `*` expands to all rights, including `core.*`). Such accounts always stay on the local sign-in
+/// (user name and password): they are never linked automatically to an OIDC account and never verified by the
+/// directory (Active Directory), so f.orga stays reachable without an external service. Brigade-wide `….manage` rights
+/// of a module do not make an administrator. Not to be confused with `auth::is_privileged_account` (step-up, sessions).
+pub(crate) fn is_administrator_account(grants: &HashMap<String, Value>) -> bool {
+    grants.keys().any(|id| id.starts_with("core."))
 }
 
 impl OidcState {
@@ -573,10 +574,10 @@ impl OidcState {
                 if !active {
                     return Err("auth.oidcUnknownUser".into());
                 }
-                // Privileged accounts are never linked automatically: a matching e-mail address at the provider
+                // Administrator accounts are never linked automatically: a matching e-mail address at the provider
                 // must not be enough to take them over. Their owners link them from the profile.
                 let grants = auth.held_permissions(*candidate).await.map_err(|_| "auth.oidcFailed".to_string())?;
-                if is_privileged(&grants) {
+                if is_administrator_account(&grants) {
                     return Err("auth.oidcLinkManually".into());
                 }
                 // Auto-link on first OIDC sign-in: public callback → Nest UserContext has no user (system actor).
@@ -625,16 +626,17 @@ mod tests {
     }
 
     #[test]
-    fn privileged_accounts_are_not_linked_automatically() {
+    fn only_administrator_accounts_are_not_linked_automatically() {
         let mut grants = HashMap::new();
         grants.insert("training.read".to_string(), json!("brigade"));
         grants.insert("training.settings.manage".to_string(), json!(["d1"]));
-        assert!(!is_privileged(&grants));
+        assert!(!is_administrator_account(&grants));
+        // A brigade-wide management right of a module is no administrator.
         grants.insert("clothing.manage".to_string(), json!("brigade"));
-        assert!(is_privileged(&grants));
+        assert!(!is_administrator_account(&grants));
         let mut core = HashMap::new();
         core.insert("core.users.manage".to_string(), json!("brigade"));
-        assert!(is_privileged(&core));
+        assert!(is_administrator_account(&core));
     }
 
     #[test]

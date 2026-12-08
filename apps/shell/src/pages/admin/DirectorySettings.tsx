@@ -99,7 +99,7 @@ function DirectoryForm({ initial }: { initial: DirectoryValue }) {
   const example = (text: string) => t('settings.directory.example', { value: text });
   // What the saved settings lack, when the directory is switched on but cannot be used.
   const missing = status && status.enabled && !status.usable ? status.problems : [];
-  // Accounts the mode "all" would take over (those without administrative rights; shown as an upper bound).
+  // Accounts the mode "all" would take over (all but administrator accounts; shown as an upper bound).
   const affected = users.filter((u) => u.active && !u.technical && u.directoryAllowed !== false).length;
   const modeAllNew = value.mode === 'all' && (initial.mode !== 'all' || !initial.enabled) && value.enabled;
   return (

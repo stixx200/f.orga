@@ -927,7 +927,7 @@ impl AuthState {
         Ok(())
     }
 
-    /// Nest `isPrivilegedAccount` for a user id (session rules, OIDC auto-linking).
+    /// Nest `isPrivilegedAccount` for a user id (session rules: idle time, "remember me"; not the sign-in path exceptions).
     pub async fn is_privileged_user(&self, user_id: Uuid) -> ApiResult<bool> {
         Ok(is_privileged_account(self.load_permissions(user_id).await?.keys()))
     }

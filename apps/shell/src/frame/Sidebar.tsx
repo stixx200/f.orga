@@ -63,11 +63,13 @@ export function Sidebar({ modules, session, onNavigate }: { modules: LoadedModul
   const localized = useLocalized();
   // Only modules with labeled items (equipment, clothing) resolve codes; the server knows which the user may search.
   const { data: codeModules = [] } = useQuery({ queryKey: ['core', 'codes', 'modules'], queryFn: () => api<string[]>('core/codes/modules'), staleTime: Infinity });
+  // Same query (cache) as the lists page: the entry is only shown when the roles give at least one list.
+  const { data: availableLists = [] } = useQuery({ queryKey: ['core', 'lists'], queryFn: () => api<unknown[]>('core/lists') });
   const overview: Entry[] = [
     { to: '/', label: t('nav.start'), icon: 'home', end: true },
     // "My area" for members linked to a person.
     ...(session.user.personId ? [{ to: '/me', label: t('me.title'), icon: 'user' }] : []),
-    { to: '/lists', label: t('nav.lists'), icon: 'list' },
+    ...(availableLists.length ? [{ to: '/lists', label: t('nav.lists'), icon: 'list' }] : []),
     ...(codeModules.length ? [{ to: '/scan', label: t('nav.scan'), icon: 'barcode' }] : []),
     ...(Object.keys(session.permissions).some((p) => p.endsWith('.write') || p.endsWith('.manage')) ? [{ to: '/import', label: t('nav.import'), icon: 'import' }] : []),
   ];

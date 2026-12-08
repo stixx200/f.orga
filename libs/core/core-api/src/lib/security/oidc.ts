@@ -65,11 +65,11 @@ export class OidcDiscoveryError extends Error {}
 const isLocal = (url: URL) => url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 
 /**
- * Accounts that are only linked manually: administration of f.orga (`*`, `core.*`) and brigade-wide management of a
- * module (`….manage`), counting deactivated modules as well.
+ * Accounts that are only linked manually: administrator accounts, i.e. those holding a `core.*` right
+ * (administration of f.orga, includes `*`). Brigade-wide `….manage` rights of a module do not count.
  */
 export function isPrivileged(grants: ReadonlyMap<string, Grant>): boolean {
-  return [...grants].some(([permission, grant]) => permission.startsWith('core.') || (permission.endsWith('.manage') && grant === 'brigade'));
+  return [...grants].some(([permission]) => permission.startsWith('core.'));
 }
 
 /**

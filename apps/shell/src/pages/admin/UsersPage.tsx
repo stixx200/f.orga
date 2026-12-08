@@ -86,6 +86,7 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
   const [found, setFound] = useState<DirectoryLookup | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [confirmRisk, setConfirmRisk] = useState(false);
+  const [confirmNoRoles, setConfirmNoRoles] = useState(false);
   const lookup = useAction(() => send<DirectoryLookup>('POST', 'core/settings/directory/lookup', { username: draft.username }), {
     // The reason (unclear name, other domain, no connection) is shown under the field, not only as a message that goes away.
     onError: (error) => setLookupError(error instanceof ApiError ? error.translated() : t('users.lookupFailed')),
@@ -117,6 +118,14 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
     },
   );
 
+  // A role chosen in the add row but not yet added would be dropped silently on save: block the save with a hint.
+  const rolePending = Boolean(roleId) && !draft.roles.some((r) => r.roleId === roleId && (r.departmentId ?? '') === departmentId);
+  // Saving an existing account that had roles with none left: confirm first.
+  const removesAllRoles = Boolean(user && user.roles.length > 0 && draft.roles.length === 0);
+  // The account loses a role with rights to administer f.orga (patterns `*` or `core.…`): the AD hint is relevant then only.
+  const draftLosesAdministrator = Boolean(
+    user?.roles.some((assignment) => roles.find((r) => r.id === assignment.roleId)?.permissions.some((p) => p === '*' || p.startsWith('core.'))),
+  );
   const tooShort = draft.username.trim().length < 3;
   const foundName = found?.displayName || found?.username || '';
   const lookupProblem = found?.found ? (found.disabled ? 'users.lookupDisabled' : found.inGroup === false ? 'users.lookupNotInGroup' : null) : null;
@@ -141,7 +150,9 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
           event.preventDefault();
           setPasswordTouched(true);
           if ((switchingToLocal || (!user && !draft.directory)) && draft.password.length === 0) return;
-          if (!user && draft.directory && lookupProblem) setConfirmRisk(true);
+          if (rolePending) return;
+          if (removesAllRoles) setConfirmNoRoles(true);
+          else if (!user && draft.directory && lookupProblem) setConfirmRisk(true);
           else save.mutate(draft);
         }}
       >
@@ -235,16 +246,23 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
             </Group>
           ))}
           <Group align="end" gap="xs" wrap="nowrap">
-            <Select label={t('users.role')} data={roles.map((r) => ({ value: r.id, label: localized(r.name) }))} value={roleId} onChange={setRoleId} style={{ flex: 1 }} />
+            <Select label={t('users.role')} data={roles.map((r) => ({ value: r.id, label: localized(r.name) }))} value={roleId} onChange={setRoleId} clearable style={{ flex: 1 }} />
             <Select label={t('users.area')} data={departmentOptions} value={departmentId} onChange={(value) => setDepartmentId(value ?? '')} allowDeselect={false} style={{ flex: 1 }} />
           </Group>
           <Button
             variant="outline"
             disabled={!roleId || draft.roles.some((r) => r.roleId === roleId && (r.departmentId ?? '') === departmentId)}
-            onClick={() => roleId && set('roles', [...draft.roles, { roleId, departmentId: departmentId || null }])}
+            onClick={() => {
+              if (!roleId) return;
+              set('roles', [...draft.roles, { roleId, departmentId: departmentId || null }]);
+              // The add row starts empty again: a role that was added (and maybe removed later) is not "pending".
+              setRoleId(null);
+              setDepartmentId('');
+            }}
           >
             {t('users.assignRole')}
           </Button>
+          {rolePending && <Notice kind="warning">{t('users.rolePending')}</Notice>}
 
           <Text size="xs" c="dimmed" ta="right" mt="md">{t('users.saveHint')}</Text>
           <Group justify="flex-end" mt={4}>
@@ -261,7 +279,7 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
                 <Button variant="default" onClick={() => save.mutate({ ...draft, active: true })}>{t('users.unlock')}</Button>
               )
             )}
-            <Button type="submit" loading={save.isPending}>{common('actions.save')}</Button>
+            <Button type="submit" loading={save.isPending} disabled={rolePending}>{common('actions.save')}</Button>
           </Group>
         </Stack>
       </form>
@@ -284,6 +302,18 @@ function UserEditor({ user, onDone }: { user: User | null; onDone: (id: string |
         confirmLabel={t('users.mfaResetConfirm')}
         loading={resetMfa.isPending}
         onConfirm={(reason) => resetMfa.mutate(reason)}
+      />
+      <ConfirmDialog
+        opened={confirmNoRoles}
+        onClose={() => setConfirmNoRoles(false)}
+        title={t('users.noRolesTitle')}
+        description={draft.directory && !(user?.directory ?? false) && draftLosesAdministrator ? t('users.noRolesDirectoryText') : t('users.noRolesText')}
+        confirmLabel={t('users.noRolesConfirm')}
+        loading={save.isPending}
+        onConfirm={() => {
+          setConfirmNoRoles(false);
+          save.mutate(draft);
+        }}
       />
       <ConfirmDialog
         opened={confirmRisk}

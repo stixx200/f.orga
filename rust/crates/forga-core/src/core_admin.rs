@@ -467,14 +467,14 @@ fn parse_user_input(body: &Value, creating: bool) -> ApiResult<(String, String, 
     Ok((username, display_name, email, person_id, language, receive_digest, active, roles, password))
 }
 
-/// An account from the directory needs a usable directory and no administrative rights (those accounts stay local).
+/// An account from the directory needs a usable directory and no administrator rights (those accounts stay local).
 async fn assert_directory_account_possible(auth: &AuthState, _actor: &AuthedUser, roles: &[Assignment]) -> ApiResult<()> {
     if !auth.directory_settings().await?.usable() {
         return Err(ForgaError::bad_request("users.directoryUnavailable"));
     }
     let grants = load_role_grants(&auth.db.pool, roles).await?;
     let subs = crate::auth::sub_department_map(&auth.db.pool).await?;
-    if crate::oidc::is_privileged(&crate::auth::grants_from_assignments(&grants, &subs)) {
+    if crate::oidc::is_administrator_account(&crate::auth::grants_from_assignments(&grants, &subs)) {
         return Err(ForgaError::bad_request("users.directoryNotForAdministrators"));
     }
     Ok(())

@@ -140,7 +140,7 @@ describe('OIDC sign-in', () => {
     expect((await signIn()).headers['location']).toBe('/');
   });
 
-  it('never links administrative accounts automatically, only from their own profile', async () => {
+  it('never links administrator accounts (core rights) automatically, only from their own profile', async () => {
     const own = (await test.http.get('/api/core/users').set('Cookie', admin).expect(200)).body.find((u: { username: string }) => u.username === 'admin');
     await test.http.put(`/api/core/users/${own.id}`).set('Cookie', admin).set(UI).send({ ...own, email: 'admin@example.org' }).expect(200);
     next.sub = 'admin-at-provider';
@@ -155,6 +155,15 @@ describe('OIDC sign-in', () => {
     // The provider account cannot be linked to a second user.
     const jonas = await test.login({ username: 'jonas', password: 'auch-sehr-geheim' });
     expect((await signIn({ link: jonas })).headers['location']).toBe('/?oidcError=auth.oidcLinkedElsewhere');
+  });
+
+  it('links accounts with a brigade-wide management right of a module automatically (they are no administrators)', async () => {
+    const role = (await test.http.post('/api/core/roles').set('Cookie', admin).set(UI).send({ name: 'Kleiderkammer OIDC', permissions: ['clothing.manage'] }).expect(201)).body.id;
+    await test.http.post('/api/core/users').set('Cookie', admin).set(UI).send({ username: 'kleiderwart', displayName: 'Kleiderwart', email: 'kleiderwart@example.org', password: 'auch-sehr-geheim', roles: [{ roleId: role, departmentId: null }] }).expect(201);
+    next.sub = 'kleiderwart-at-provider';
+    next.email = 'kleiderwart@example.org';
+    next.emailVerified = true;
+    expect((await signIn()).headers['location']).toBe('/');
   });
 
   it('tests the settings against the provider and names a failed discovery', async () => {

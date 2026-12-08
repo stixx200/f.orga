@@ -12,7 +12,7 @@ use crate::settings_change::without_secrets;
 
 /// Puts the account on the list `users` (`bound`) or takes it off. Returns whether the stored section changed (the
 /// caller tells the listeners of the settings after the commit). Nothing changes when there is no section yet or
-/// when the mode is "all accounts" (then every account without administrative rights is verified anyway).
+/// when the mode is "all accounts" (then every account except administrator accounts is verified anyway).
 pub async fn set_bound(conn: &mut PgConnection, actor: &HistoryActor, user_id: Uuid, bound: bool) -> ApiResult<bool> {
     let stored: Option<Value> = sqlx::query_scalar("select value from core.setting where section = 'directory' for update")
         .fetch_optional(&mut *conn)
