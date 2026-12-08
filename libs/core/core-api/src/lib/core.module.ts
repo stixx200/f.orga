@@ -51,7 +51,6 @@ import { ModuleGateMiddleware, ModulesController, ModuleState, ModuleStateServic
 import { FORGA_CORE_OPTIONS, type ForgaCoreOptions } from './options.js';
 import { AuthController } from './security/auth.controller.js';
 import { OidcController, OidcService } from './security/oidc.js';
-import { PluginsController } from './plugins/plugins.controller.js';
 import { AuthGuard } from './security/auth.guard.js';
 import { CookiePolicy } from './security/cookie-policy.js';
 import { SecurityStatusController } from './security/security-status.js';
@@ -199,7 +198,6 @@ export class ForgaCoreModule implements NestModule, OnModuleInit, OnApplicationB
         DataController,
         RetentionController,
         OidcController,
-        PluginsController,
         OnboardingController,
         SecurityStatusController,
         ImpersonationsController,

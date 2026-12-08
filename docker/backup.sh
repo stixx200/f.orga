@@ -1,5 +1,5 @@
 #!/bin/sh
-# Backup of a complete f.orga installation: one pg_dump per database service and the plugin volumes,
+# Backup of a complete f.orga installation: one pg_dump per database service,
 # optionally docker/.env, into a dated folder; older backups beyond the retention are deleted.
 #
 #   docker/backup.sh [-f docker/compose.stages.yml] [-d /srv/backup/forga] [-k 30] [--with-env] [--encrypt]
@@ -59,13 +59,6 @@ umask 077
 for service in $(docker compose -f "$COMPOSE" config --services | grep '^db'); do
   docker compose -f "$COMPOSE" exec -T "$service" pg_dump -U forga -d forga -Fc | store "$DIR/$service.dump"
   echo "$service: $(du -h "$DIR/$service.dump"* | cut -f1)"
-done
-
-# Plugins: straight from the running application containers that have a plugin folder.
-for service in $(docker compose -f "$COMPOSE" config --services | grep -v '^db'); do
-  docker compose -f "$COMPOSE" exec -T "$service" test -d /plugins 2> /dev/null || continue
-  docker compose -f "$COMPOSE" exec -T "$service" tar czf - -C /plugins . | store "$DIR/$service-plugins.tgz"
-  echo "$service plugins: $(du -h "$DIR/$service-plugins.tgz"* | cut -f1)"
 done
 
 if [ "$WITH_ENV" = true ] && [ -f docker/.env ]; then store "$DIR/env" < docker/.env; fi

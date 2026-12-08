@@ -27,7 +27,7 @@ COPY --from=build /repo/apps/server/dist ./
 COPY --from=build /repo/.npmrc ./.npmrc
 RUN corepack enable && corepack prepare pnpm@10.9.0 --activate && pnpm install --frozen-lockfile --prod && rm -rf /root/.local/share/pnpm
 COPY --from=build /web ./web
-RUN mkdir -p /plugins /backups && chown node:node /plugins /backups
+RUN mkdir -p /backups && chown node:node /backups
 USER node
 EXPOSE 3000
 CMD ["node", "main.js"]
