@@ -226,7 +226,7 @@ async fn render_person_report(
 }
 
 /// Nest `AccessReportService.history`: change protocol + origins from `created` history entries.
-async fn history_protocol(
+pub(crate) async fn history_protocol(
     sections: &[PersonDataSection],
     ctx: &DescribeContext,
     pool: &PgPool,

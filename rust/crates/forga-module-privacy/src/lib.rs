@@ -319,10 +319,14 @@ fn test_routes(auth: AuthState) -> Router {
             .await?;
         let language = Language::parse(q.language.as_deref().unwrap_or("de"));
         let ctx = create_describe_context(auth.db.pool.clone(), language, Utc::now(), q.person_id.clone(), name, own);
-        let sections = describe_person(&auth.db.pool, &q.person_id, &ctx).await.map_err(|e| {
+        let internal = |e: &dyn std::fmt::Display| {
             forga_core::error::ForgaError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal.error")
                 .with_params(json!({ "error": e.to_string() }))
-        })?;
+        };
+        let mut sections = describe_person(&auth.db.pool, &q.person_id, &ctx).await.map_err(|e| internal(&e))?;
+        // The change protocol of the report (what the PDF shows after the sections of the modules).
+        let (protocol, _origins) = access_report::history_protocol(&sections, &ctx, &auth.db.pool).await.map_err(|e| internal(&e))?;
+        sections.extend(protocol);
         Ok(Json(section_summaries(sections)))
     }
     #[derive(Deserialize)]
