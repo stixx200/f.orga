@@ -37,7 +37,7 @@ const del = (path: string, cookie = admin) => test.http.delete(`/api${path}`).se
 
 type Entry = { id: string; fileName: string | null; trigger: string; status: string; size: number | null; errorCode: string | null; passphraseId: string | null; verification: { ok: boolean; error: string | null; objects: number | null; restoreTested: boolean; restoredCounts: Record<string, number | null> | null } | null };
 
-const settings = (extra: object = {}) => ({ targetPath: 'forga', schedule: { mode: 'daily', time: '02:30' }, keepCount: 14, keepDays: 30, verifyAfterBackup: true, encryption: true, include: { plugins: true, settingsCopy: true }, notify: { onFailure: true, staleHours: 36 }, ...extra });
+const settings = (extra: object = {}) => ({ targetPath: 'forga', schedule: { mode: 'daily', time: '02:30' }, keepCount: 14, keepDays: 30, verifyAfterBackup: true, encryption: true, include: { settingsCopy: true }, notify: { onFailure: true, staleHours: 36 }, ...extra });
 
 /** Waits until a backup is no longer running. */
 async function finished(id: string): Promise<Entry> {
@@ -357,7 +357,7 @@ describe('backup', { timeout: 120_000 }, () => {
     await restore({ usersInformed: false }).expect(400);
 
     const { header, key } = await newHeader({ appVersion: '99.0.0', instance: 'test', instanceId: 'x', createdAt: new Date().toISOString(), trigger: 'manual', passphraseId: null }, PASSPHRASE);
-    const manifest = { format: 1, appVersion: '99.0.0', instance: 'test', instanceId: 'x', createdAt: new Date().toISOString(), trigger: 'manual', modules: [], migrations: ['core/Migration29991231000000_future'], postgres: { server: '17', dump: '17' }, counts: { persons: 0, incidents: 0, reports: 0, sessions: 0 }, includes: { plugins: false, settings: false } };
+    const manifest = { format: 1, appVersion: '99.0.0', instance: 'test', instanceId: 'x', createdAt: new Date().toISOString(), trigger: 'manual', modules: [], migrations: ['core/Migration29991231000000_future'], postgres: { server: '17', dump: '17' }, counts: { persons: 0, incidents: 0, reports: 0, sessions: 0 }, includes: { settings: false } };
     await writeBackupFile(join(root, 'forga', 'forga-future.forgabackup'), header, key, async (writer) => {
       await writer.entry('manifest.json', Buffer.from(JSON.stringify(manifest)));
       await writer.entry('database.dump', Readable.from([Buffer.from('not used')]));
@@ -372,6 +372,7 @@ describe('backup', { timeout: 120_000 }, () => {
   it('keeps the running database when restoring fails', async () => {
     const createdAt = new Date().toISOString();
     const { header, key } = await newHeader({ appVersion: '0.1.0', instance: 'test', instanceId: 'x', createdAt, trigger: 'manual', passphraseId: null }, PASSPHRASE);
+    // A manifest from before plugins were removed still reads: the old keys are ignored.
     const manifest = { format: 1, appVersion: '0.1.0', instance: 'test', instanceId: 'x', createdAt, trigger: 'manual', modules: [], migrations: [], postgres: { server: '17', dump: '17' }, counts: { persons: 0, incidents: 0, reports: 0, sessions: 0 }, includes: { plugins: false, settings: false } };
     await writeBackupFile(join(root, 'forga', 'forga-broken.forgabackup'), header, key, async (writer) => {
       await writer.entry('manifest.json', Buffer.from(JSON.stringify(manifest)));
@@ -423,7 +424,7 @@ describe('backup', { timeout: 120_000 }, () => {
     expect(progress.error, progress.errorDetail ?? '').toBeNull();
     expect(progress.phase).toBe('restarting');
     expect(sawMaintenance).toBe(true);
-    expect(progress.steps.map((s) => `${s.step}:${s.state}`)).toEqual(['maintenance:done', 'safetyBackup:done', 'restore:done', 'swap:done', 'plugins:done', 'restart:running']);
+    expect(progress.steps.map((s) => `${s.step}:${s.state}`)).toEqual(['maintenance:done', 'safetyBackup:done', 'restore:done', 'swap:done', 'restart:running']);
     const before = psql(`select datname from pg_database where datname like '${database}_before_%'`);
     expect(before).toMatch(new RegExp(`^${database}_before_\\d{8}_\\d{6}$`));
 

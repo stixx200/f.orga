@@ -1,21 +1,14 @@
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { MikroORM } from '@mikro-orm/core';
-import { assertStage, loadPlugins, pluginConfig } from '@forga/core-api';
+import { assertStage } from '@forga/core-api';
 import { AppModule } from './app/app.module';
 import { configureHttp } from './app/http';
-import { INSTALLED_MODULES } from './app/installed-modules';
-
-// Function keeps TypeScript and webpack from rewriting the dynamic import of plugin code.
-const importModule = new Function('s', 'return import(s)') as (s: string) => Promise<{ default?: unknown }>;
 
 async function bootstrap() {
   assertStage();
-  // Plugins from the plugin directory become modules like the built-in ones.
-  const config = pluginConfig();
-  const plugins = await loadPlugins(config, new Set(INSTALLED_MODULES.map((m) => m.manifest.id)), importModule);
-  const app = await NestFactory.create(AppModule.register({ modules: [...INSTALLED_MODULES, ...plugins.modules], plugins: { config, states: plugins.states } }));
-  configureHttp(app, plugins.states);
+  const app = await NestFactory.create(AppModule.register());
+  configureHttp(app);
   app.enableShutdownHooks();
 
   // Apply pending migrations of core and modules before serving the first request.

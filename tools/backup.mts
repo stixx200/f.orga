@@ -3,7 +3,7 @@
  *
  *   pnpm run backup -- info <file>                 header: installation, version, time, encryption
  *   pnpm run backup -- decrypt <file> [<folder>]   decrypts and unpacks into <folder> (default: <file> without extension):
- *                                                 manifest.json, database.dump (pg_dump custom format), plugins.tgz,
+ *                                                 manifest.json, database.dump (pg_dump custom format),
  *                                                 settings.json; checks all checksums
  *
  * The passphrase comes from FORGA_BACKUP_PASSPHRASE or is asked for. Restoring the dump by hand:

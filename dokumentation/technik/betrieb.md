@@ -18,7 +18,7 @@ Sicherung (`pg_dump` / Modul Datensicherung), Updates (neues Image, Neustart) un
 
 | Container | Inhalt |
 | --- | --- |
-| `forga` | Ein Node-Prozess: API unter `/api`, Shell unter `/`, Modul-Frontends unter `/modules/<id>/`; dazu die PostgreSQL-17-Clientwerkzeuge (`pg_dump`, `pg_restore`, `psql`) für die Datensicherung. Volumes `forga-plugins` (`/plugins`) und `forga-backups` (`/backups`) |
+| `forga` | Ein Node-Prozess: API unter `/api`, Shell unter `/`, Modul-Frontends unter `/modules/<id>/`; dazu die PostgreSQL-17-Clientwerkzeuge (`pg_dump`, `pg_restore`, `psql`) für die Datensicherung. Volume `forga-backups` (`/backups`) |
 | `db` | PostgreSQL 17, Daten im Volume `forga-db` |
 | `caddy` bzw. `caddy-internal` | optional (Profile `https`, `https-internal`): HTTPS vor f.orga, siehe [HTTPS](#https) |
 
@@ -36,7 +36,7 @@ docker compose -f docker/compose.yml up -d --build
 ```
 
 - **Adresse:** Die Anwendung ist danach unter `http://<server>:8080` erreichbar. Im Echtbetrieb gehört HTTPS davor ([HTTPS](#https)); solange sie über `http://` aufgerufen wird, warnen die Einrichtungsliste und „Einstellungen → Sicherheit“.
-- **Migrationen:** Beim Start spielt der Server ausstehende Datenbank-Migrationen ein. Für ein Update genügen ein neues Image und ein Neustart.
+- **Migrationen:** Beim Start spielt der Server ausstehende Schemaänderungen ein (Nest-Server: MikroORM-Migrationen; Rust-Server: nummerierte SQL-Dateien, Version in `public.forga_schema_migrations`). Für ein Update genügen ein neues Image und ein Neustart.
 - **Ersteinrichtung:** Beim ersten Aufruf mit leerer Datenbank fragt die Anwendung den Einrichtungsschlüssel, den Namen der Feuerwehr und das erste Administratorkonto (mit E-Mail-Adresse) ab. Der Schlüssel verhindert, dass jemand, der die frische Installation zuerst erreicht, sich zum Administrator macht. Ist `FORGA_SETUP_TOKEN` gesetzt, ist er dessen Wert; sonst erzeugt der Server beim Start einen zufälligen Schlüssel und schreibt ihn ins Protokoll (`docker compose -f docker/compose.yml logs forga`, Zeile „Setup token: …“). Nach einem Neustart gilt ein neuer Schlüssel. Sobald ein Benutzer existiert, ist die Einrichtung gesperrt.
 - **Nach der Einrichtung:** Die Startseite zeigt Administratoren eine Liste, was noch fehlt: Adresse von f.orga, E-Mail-Versand, Abteilungen, Kataloge, die Einstellungen jedes aktiven Moduls und weitere Benutzer. Weitere Benutzer lädt man unter „Verwaltung → Benutzer“ aus der Personalakte ein; dafür müssen Adresse und E-Mail-Versand eingerichtet sein.
 - **Image:** Nach einem grünen Lauf von `CI` auf `main` liegt das fortlaufende Image unter `ghcr.io/stixx200/f.orga:<Commit>` und `ghcr.io/stixx200/f.orga:main` (unveröffentlicht / Continuous). Versions-Tags für den Produktivbetrieb entstehen mit einem Git-Tag `vX.Y.Z` und lauten `ghcr.io/stixx200/f.orga:X.Y.Z` (Workflow `release.yml`, siehe [Entwicklung – Release](entwicklung.md#release)). Compose baut weiter lokal. Zum Ziehen statt Bauen `image: ghcr.io/stixx200/f.orga:main` bzw. ein Versions-Tag setzen und `build` weglassen. Solange das Paket privat ist, braucht der Server ein Lese-Token. Ein Update bleibt: neues Image, Neustart; Migrationen laufen beim Start.
@@ -54,9 +54,6 @@ docker compose -f docker/compose.yml up -d --build
 | `FORGA_RETENTION_SCHEDULER` | `off`: Aufbewahrungsplan (Audit-Log kürzen, Uploads löschen, Fristen je Datenkategorie, neue Fälle der Aussonderung) nicht automatisch anwenden, sondern nur über „Einstellungen → Aufbewahrung → Jetzt anwenden“ oder „Aussonderung → Liste aktualisieren“. Sonst laufen sie eine Minute nach dem Start und danach täglich. | an |
 | `FORGA_SETUP_TOKEN` | Einrichtungsschlüssel für die Ersteinrichtung. Ohne Angabe erzeugt der Server einen und schreibt ihn ins Protokoll. Compose reicht ihn an den Container durch. | zufällig |
 | `FORGA_DOMAIN`, `FORGA_TLS`, `FORGA_CERT_DIR` | Nur Compose, Dienst `caddy`: Hostname, Zertifikat (E-Mail-Adresse = Let's Encrypt, `"/certs/forga.crt /certs/forga.key"` = eigenes Zertifikat), Ordner der eigenen Zertifikate (Standard `docker/certs`). Siehe [HTTPS](#https). | – |
-| `FORGA_PLUGIN_DIR` | Plugin-Verzeichnis; im Container das Volume `forga-plugins` unter `/plugins`. Ohne Angabe sind Plugins aus. | `/plugins` (Compose) |
-| `FORGA_PLUGIN_KEYS` | Öffentliche Schlüssel vertrauenswürdiger Plugin-Herausgeber (Base64, kommagetrennt); alternativ die Datei `trusted-keys` im Plugin-Verzeichnis | – |
-| `FORGA_PLUGINS_ALLOW_UNSIGNED` | `true`: auch unsignierte Plugin-Pakete annehmen. Nur für die Entwicklung. | `false` |
 | `FORGA_TRUST_PROXY` | Reverse Proxy vor f.orga, dem `X-Forwarded-For` und `X-Forwarded-Proto` geglaubt werden (Express `trust proxy`): `true` (jeder), Anzahl der Proxys (z. B. `1`) oder Adressen/Netze, kommagetrennt (z. B. `loopback`, `uniquelocal`, `10.0.0.0/8`). Nur dann gelten Anfragebegrenzung und Anmeldesperre für die Adresse des Benutzers statt für die des Proxys (sonst sperren Fehlversuche einen Benutzernamen für alle), und nur dann erkennt f.orga HTTPS (HSTS, `Secure`-Cookies, Einrichtungsliste). Nur setzen, wenn wirklich ein Proxy davor steht, sonst kann jeder seine Adresse fälschen. Compose reicht ihn an den Container durch. | aus |
 | `FORGA_PUBLIC_URL` | Adresse von f.orga, falls nicht in den Einstellungen (`brigade.publicUrl`); für Links in E-Mails und die Rücksprungadresse der OIDC-Anmeldung. In den Einstellungen nur `https://…` (`http://` nur für `localhost`). Mit `https://` gehen Cookies nur verschlüsselt. Compose reicht sie an den Container durch (bei den Stufen `FORGA_PUBLIC_URL_REAL`, `_TEST`). | – |
 | `FORGA_SECRET_KEY` | Server-Schlüssel (32 Byte, Base64, z. B. `openssl rand -base64 32`). Verschlüsselt die Geräteschlüssel der Infoterminals (AES-256-GCM), damit sich ihr Link wieder anzeigen lässt, die beim Import gemerkten Kalenderadressen (ohne ihn wird keine Adresse gemerkt), die Passphrase der Datensicherung und die Geheimnisse des zweiten Faktors (TOTP). Er ist außerdem der Schlüssel des HMAC der Führerschein-Aufkleber (Transponder-Kennungen werden nur als HMAC gespeichert): Nach einer Änderung müssen die Aufkleber neu registriert werden. **Pflicht für den zweiten Faktor, das Modul Infoterminal und geplante Sicherungen:** Ohne ihn lässt sich kein zweiter Faktor einrichten (`auth.mfaNoSecretKey`), Bereiche mit Step-up (Verwaltung, sensible Daten) bleiben gesperrt; wird er geändert, müssen alle Benutzer ihren Faktor nach Zurücksetzen neu einrichten. Ohne ihn lässt sich kein Terminal anlegen (`info-terminal.noSecretKey`) und keine Passphrase speichern (`backup.noSecretKey`, dann nur „Jetzt sichern“ mit Eingabe der Passphrase). Wird er geändert, lassen sich vorhandene Links nicht mehr anzeigen (die Geräte arbeiten weiter, bis ein neuer Link erzeugt wird) und die Passphrase muss neu eingegeben werden. Er steht in keiner Sicherung: getrennt im Passwortsafe aufbewahren. Je System ein eigener Wert. | – |
@@ -111,9 +108,7 @@ Jedes System sichert sich selbst in einen eigenen Ordner (`FORGA_BACKUP_DIR_REAL
 
 Die Datei hat den eigenen Projektnamen `forga-stages` und feste Volumenamen (`forga_real_db`, `forga_test_db` …), damit sie nicht mit `docker/compose.dev.yml` im selben Verzeichnis kollidiert. Das Testsystem lässt sich jederzeit neu aufsetzen, ohne das Echtsystem zu berühren: `docker compose -f docker/compose.stages.yml rm -sf forga-test db-test && docker volume rm forga_test_db`, danach `up -d` und erneut `pnpm run seed`.
 
-### Plugins, E-Mail, Anmeldung
-
-**Plugins:** Ein signiertes Paket wird unter „Verwaltung → Module“ hochgeladen oder als `.tgz` in das Volume `/plugins` gelegt. Es wirkt nach einem Neustart des Containers (`docker compose -f docker/compose.yml restart forga`); Migrationen des Plugins laufen dabei mit. Abgelehnte Pakete heißen danach `*.tgz.rejected`, der Grund steht im Protokoll des Containers.
+### E-Mail, Anmeldung
 
 **E-Mail:** Für die wöchentliche Sammel-E-Mail mit den Fristen, Einladungen und „Passwort vergessen“ braucht es in den Einstellungen (Abschnitt `smtp`) Server und Absender. Wochentag und Uhrzeit stehen im Abschnitt `reminders`. Benutzer bekommen die E-Mail nur mit hinterlegter E-Mail-Adresse. Scheitert der Versand, nennt die Meldung die Ursache (`mail.authFailed`: Benutzer/Passwort, `mail.connectionFailed`: Server/Port, `mail.tlsFailed`: Port/STARTTLS, `mail.rejected`: Absender/Empfänger); Einzelheiten stehen im Protokoll des Containers. Der Knopf „Test-E-Mail an mich senden“ prüft die gespeicherten Einstellungen.
 
@@ -172,11 +167,10 @@ COMPOSE_PROFILES=https-internal docker/switch-backend.sh node     # zurück auf 
 Beim Umschalten auf Rust gilt:
 
 - **Vorher sichern** (`docker/backup.sh`); das Skript erinnert daran.
-- **Schema:** Der Rust-Server migriert nicht selbst. Das Skript baut das Nest-Image des aktuellen Standes, behält das bisherige als `forga:node-previous` und führt mit dem neuen Image nur die Migrationen aus (`FORGA_MIGRATE_ONLY=1`, Dienst `forga-migrate` in `docker/compose.rust-switch.yml`, alle Hintergrundjobs aus, keine Anfragen). Danach startet der Dienst `forga` mit dem Rust-Image und das Skript wartet auf dessen Gesundheitsprüfung (`/api/core/health`).
+- **Schema:** Der Rust-Server migriert beim Start selbst (eine leere Datenbank bekommt die Baseline, eine vom Nest-Server migrierte Datenbank mit allen 18 Migrationen wird ohne Änderung übernommen und nur die Version eingetragen; der Dienst `forga-migrate-rust` in `docker/compose.rust-switch.yml` führt nur das aus). Das Skript baut außerdem das Nest-Image des aktuellen Standes, behält das bisherige als `forga:node-previous` und führt mit dem neuen Image nur die Migrationen aus (`FORGA_MIGRATE_ONLY=1`, Dienst `forga-migrate` in `docker/compose.rust-switch.yml`, alle Hintergrundjobs aus, keine Anfragen). Danach startet der Dienst `forga` mit dem Rust-Image und das Skript wartet auf dessen Gesundheitsprüfung (`/api/core/health`).
 - **Rückweg:** `switch-backend.sh node` startet das Nest-Image `forga:latest` wieder, ohne neu zu bauen. Das Schema bleibt dabei bestehen, der Rust-Server ändert es nicht.
 - **Hintergrundjobs** (Aufbewahrungsfristen, Wochenübersicht, Atemschutz-Ampel, Datenschutz-Bereinigung, Datensicherung) laufen im jeweils bedienenden Server mit denselben Schaltern `FORGA_RETENTION_SCHEDULER`, `FORGA_DIGEST_SCHEDULER`, `FORGA_STATUS_SCHEDULER`, `FORGA_PRIVACY_SCHEDULER` und `FORGA_BACKUP_SCHEDULER` (`off` schaltet einen Job aus). Beim Umschalten läuft nur einer der beiden Server, die Jobs laufen also nie doppelt.
 - **Gleichzeitiger Betrieb** (Rust neben Nest zum Vergleich, z. B. auf Port 3002): `docker/compose.rust.yml`. Dort sind alle Hintergrundjobs des Rust-Servers aus (`FORGA_RUST_SCHEDULERS=off`), damit nichts doppelt läuft.
-- **Plugins** unterstützt der Rust-Server nicht: die Liste ist leer, ein Hochladen antwortet mit `plugins.disabled`.
 
 ### Anmeldung mit Active Directory (nur Rust-Server)
 
@@ -208,7 +202,7 @@ Beispiel für die Domäne `example.local` (NetBIOS `EXAMPLE`):
 
 ## Datensicherung
 
-**Was gesichert werden muss:** Alle Daten liegen in der PostgreSQL-Datenbank, auch Binärdaten: Anhänge (Fotos, Alarmfax, Unterlagen; `core.attachment`), Wappen und Briefkopf, die erlassenen PDF-Kostenbescheide und hochgeladene Importdateien. Außerhalb der Datenbank liegen nur die Plugins (Volume `forga-plugins` bzw. `forga_real_plugins`). Eine Sicherung besteht deshalb aus einem Abzug je Datenbank und, falls Plugins installiert sind, dem Plugin-Ordner. Die Umgebungsdatei `docker/.env` (Passwörter, `FORGA_SECRET_KEY`) gehört getrennt und geschützt aufbewahrt; ohne den alten `FORGA_SECRET_KEY` lassen sich die Links der Infoterminals nach einer Wiederherstellung nicht mehr anzeigen (neuer Link nötig).
+**Was gesichert werden muss:** Alle Daten liegen in der PostgreSQL-Datenbank, auch Binärdaten: Anhänge (Fotos, Alarmfax, Unterlagen; `core.attachment`), Wappen und Briefkopf, die erlassenen PDF-Kostenbescheide und hochgeladene Importdateien. Eine Sicherung besteht deshalb aus einem Abzug je Datenbank. Die Umgebungsdatei `docker/.env` (Passwörter, `FORGA_SECRET_KEY`) gehört getrennt und geschützt aufbewahrt; ohne den alten `FORGA_SECRET_KEY` lassen sich die Links der Infoterminals nach einer Wiederherstellung nicht mehr anzeigen (neuer Link nötig).
 
 ### In der Anwendung (Modul Datensicherung)
 
@@ -219,7 +213,7 @@ Optional: Unter „Verwaltung → Datensicherung“ richtet ein Administrator mi
 - Die Datenbankrolle der Anwendung (`forga_app`, siehe [Datenbankrolle der Anwendung](#datenbankrolle-der-anwendung)) legt für die Wiederherstellung eine neue Datenbank an und benennt Datenbanken um; dafür hat sie `CREATEDB` und besitzt die Datenbank. Ohne `CREATEDB` stellt das Modul in die laufende Datenbank in einer Transaktion wieder her.
 - Vor jeder Wiederherstellung (auch der Probe beim Prüfen) liest das Modul das Inhaltsverzeichnis des Abzugs (`pg_restore --list`) und stellt nur wieder her, wenn es ausschließlich Schemas, Tabellen mit Daten, Sequenzen, Vorgabewerte, Constraints und Indizes in Schemas von f.orga enthält; Funktionen, Trigger, Erweiterungen, Rollen, Rechte oder Systemschemas ergeben `backup.dumpForbidden`. Wiederhergestellt wird mit `--no-owner --no-privileges`.
 
-Eine Sicherung ist eine Datei `forga-<instanz>-JJJJ-MM-TT_HHMM.forgabackup` mit Datenbank (`pg_dump`, alle Schemas), Plugins und einer lesbaren Kopie der Einstellungen ohne Geheimnisse, verschlüsselt mit der Passphrase. Ohne f.orga, z. B. auf einem anderen Rechner mit dem Repository:
+Eine Sicherung ist eine Datei `forga-<instanz>-JJJJ-MM-TT_HHMM.forgabackup` mit Datenbank (`pg_dump`, alle Schemas) und einer lesbaren Kopie der Einstellungen ohne Geheimnisse, verschlüsselt mit der Passphrase. Ohne f.orga, z. B. auf einem anderen Rechner mit dem Repository:
 
 ```bash
 pnpm run backup -- info forga-real-2026-10-28_0230.forgabackup
@@ -227,7 +221,7 @@ FORGA_BACKUP_PASSPHRASE=… pnpm run backup -- decrypt forga-real-2026-10-28_023
 createdb forga && pg_restore --no-owner --dbname forga./entpackt/database.dump
 ```
 
-**Wiederherstellung und Neustart:** Am Ende einer Wiederherstellung beendet sich der Prozess mit Exit-Code 0; Docker startet den Container wegen `restart: unless-stopped` neu, beim Start laufen die Migrationen und die Wiederherstellung wird abgeschlossen. Ohne Neustart-Regel (oder in der Entwicklung mit `pnpm run dev`) bleibt der Server beendet; die Seite zeigt nach zwei Minuten „Bitte den Container neu starten: `docker compose restart forga`“. Der Wartungsmodus steht in `/tmp/forga-maintenance` im Container und übersteht den Neustart, nicht aber ein Neuanlegen des Containers (`docker compose up` mit geändertem Image); während einer Wiederherstellung den Container also nicht neu anlegen.
+**Wiederherstellung und Neustart:** Am Ende einer Wiederherstellung beendet sich der Prozess mit Exit-Code 0; Docker startet den Container wegen `restart: unless-stopped` neu, beim Start läuft der Migrator und die Wiederherstellung wird abgeschlossen. Ohne Neustart-Regel (oder in der Entwicklung mit `pnpm run dev`) bleibt der Server beendet; die Seite zeigt nach zwei Minuten „Bitte den Container neu starten: `docker compose restart forga`“. Der Wartungsmodus steht in `/tmp/forga-maintenance` im Container und übersteht den Neustart, nicht aber ein Neuanlegen des Containers (`docker compose up` mit geändertem Image); während einer Wiederherstellung den Container also nicht neu anlegen.
 
 **Rücktausch von Hand,** falls der Server nach einer Wiederherstellung nicht startet (z. B. weil eine Migration scheitert): Die vorige Datenbank heißt `forga_before_<JJJJMMTT_HHMMSS>` (UTC) und bleibt 7 Tage liegen.
 
@@ -244,7 +238,7 @@ Bleibt der Wartungsmodus nach einem gescheiterten Tausch an, nennt die Seite der
 
 Das Skript bleibt für Betreiber des Servers: Es sichert alle Instanzen einer Compose-Datei (Echt- und Testsystem) und auf Wunsch `docker/.env`, und es hilft, wenn die Anwendung nicht mehr startet. Fremde Dateien im Zielordner des Moduls (z. B. vom Skript) lässt das Modul unberührt.
 
-**Komplette Sicherung** mit `docker/backup.sh`: im laufenden Betrieb (konsistenter Abzug, der Dienst hält nicht an) je Datenbank-Dienst der Compose-Datei ein `pg_dump` (komprimiertes Format von `pg_dump`) und je Anwendungs-Container der Inhalt von `/plugins`, auf Wunsch auch `docker/.env`, in einen Ordner `forga-JJJJ-MM-TT_HHMM`. Ältere Sicherungen über die Aufbewahrung hinaus löscht das Skript.
+**Komplette Sicherung** mit `docker/backup.sh`: im laufenden Betrieb (konsistenter Abzug, der Dienst hält nicht an) je Datenbank-Dienst der Compose-Datei ein `pg_dump` (komprimiertes Format von `pg_dump`), auf Wunsch auch `docker/.env`, in einen Ordner `forga-JJJJ-MM-TT_HHMM`. Ältere Sicherungen über die Aufbewahrung hinaus löscht das Skript.
 
 ```bash
 docker/backup.sh -f docker/compose.stages.yml -d /srv/backup/forga -k 30 --with-env
@@ -298,10 +292,9 @@ docker compose -f $F exec -T db-real dropdb -U forga forga
 docker compose -f $F exec -T db-real createdb -U forga forga
 docker compose -f $F exec -T db-real pg_restore -U forga -d forga --no-owner < /srv/backup/forga/forga-2026-10-28_0230/db-real.dump
 docker compose -f $F start forga-real
-# Plugins (falls gesichert): docker compose -f $F exec -T forga-real tar xzf - -C /plugins < …/forga-real-plugins.tgz, danach Neustart
 ```
 
-Beim Start spielt der Server fehlende Migrationen ein; ein Abzug aus einer älteren Version lässt sich also mit einem neueren Image wiederherstellen, nicht umgekehrt. Die Wiederherstellung sollte gelegentlich geprüft werden, am einfachsten ins Testsystem (`db-test`/`forga-test` statt `db-real`/`forga-real`).
+Ein Abzug enthält die Versionstabelle des Rust-Migrators (`public.forga_schema_migrations`, im Manifest `schemaVersion`); beim Start spielt der Migrator fehlende Dateien ein. Damit lässt sich ein Abzug mit einem neueren Image wiederherstellen, nicht umgekehrt. Abzüge vom Nest-Server und von Rust-Ständen vor dem Migrator tragen die Tabelle nicht: Bei einer Wiederherstellung in die laufende Datenbank (`clean`) wird die vorhandene Versionstabelle gelöscht, der Migrator übernimmt den Bestand beim Start nur, wenn der Abzug genau den Stand der 18 Migrationen hat. Ältere Stände lassen sich nicht mehr hochmigrieren (`migration.databaseTooOld`), der Start bricht mit einer Meldung ab und die vorige Datenbank liegt wie oben beschrieben zum Rücktausch bereit. Die Wiederherstellung sollte gelegentlich geprüft werden, am einfachsten ins Testsystem (`db-test`/`forga-test` statt `db-real`/`forga-real`).
 
 **Größe:** Anhänge machen den größten Teil aus (bei etwa 300 Einsätzen im Jahr mit je fünf Fotos zu 2 MB rund 3 GB im Jahr); die übrigen Daten bleiben im Bereich weniger hundert MB.
 

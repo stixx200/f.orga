@@ -280,7 +280,8 @@ const MODULE_SCHEMAS: &[&str] = &[
 ];
 
 /// Nest `RestoreService.deleteExpiredRealData` – only on stage `test`, after `real_data_until`.
-/// Drops every f.orga schema and `forga_migrations`, then exits when `FORGA_RESTORE_EXIT` is not `off`.
+/// Drops every f.orga schema, the Nest record `forga_migrations` and the version table of the migrator (the next start
+/// builds an empty database from the baseline), then exits when `FORGA_RESTORE_EXIT` is not `off`.
 async fn delete_expired_real_data(ctx: &JobContext, now: DateTime<Utc>) -> anyhow::Result<bool> {
     if crate::restore::maintenance_active() {
         return Ok(false);
@@ -316,7 +317,7 @@ async fn delete_expired_real_data(ctx: &JobContext, now: DateTime<Utc>) -> anyho
         .map(|s| pg::quote_ident(s))
         .collect::<Vec<_>>()
         .join(", ");
-    let sql = format!("drop schema if exists {list} cascade; drop table if exists forga_migrations");
+    let sql = format!("drop schema if exists {list} cascade; drop table if exists forga_migrations; drop table if exists public.forga_schema_migrations");
     sqlx::query(&sql).execute(pool).await?;
     if std::env::var("FORGA_RESTORE_EXIT").ok().as_deref() != Some("off") {
         tracing::warn!("real-data wipe done: process exits so migrations recreate an empty database");

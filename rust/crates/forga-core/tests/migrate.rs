@@ -1,0 +1,182 @@
+//! The schema migrator against a real PostgreSQL. Needs a superuser URL of the server (`FORGA_TEST_ADMIN_URL`, otherwise
+//! `TEST_DATABASE_URL`); every test works in a database of its own and drops it afterwards. Without a URL the tests are
+//! skipped (and say so).
+
+use forga_core::migrate::{
+    checksum, run, run_with, Migration, APPLICATION_SCHEMAS, BASELINE_SQL, LEGACY_MIGRATIONS, MIGRATIONS,
+};
+use sqlx::{Connection, PgConnection};
+
+fn admin_url() -> Option<String> {
+    std::env::var("FORGA_TEST_ADMIN_URL").or_else(|_| std::env::var("TEST_DATABASE_URL")).ok()
+}
+
+/// A scratch database that is dropped at the end of the test.
+struct Scratch {
+    admin: String,
+    name: String,
+}
+
+impl Scratch {
+    async fn new() -> Option<Self> {
+        let admin = admin_url().or_else(|| {
+            eprintln!("skipped: no FORGA_TEST_ADMIN_URL / TEST_DATABASE_URL");
+            None
+        })?;
+        let name = format!("forga_migrate_test_{}", uuid::Uuid::now_v7().simple());
+        let mut conn = PgConnection::connect(&admin).await.expect("admin connection");
+        sqlx::query(&format!("create database {name}")).execute(&mut conn).await.expect("create database");
+        Some(Self { admin, name })
+    }
+
+    fn url(&self) -> String {
+        let (base, _) = self.admin.rsplit_once('/').expect("database in the URL");
+        let base = base.to_string();
+        // Keep query parameters of the admin URL out of the way: the tests use plain URLs.
+        format!("{base}/{}", self.name)
+    }
+
+    async fn connect(&self) -> PgConnection {
+        PgConnection::connect(&self.url()).await.expect("scratch connection")
+    }
+
+    async fn count(&self, sql: &str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(&mut self.connect().await).await.expect("count")
+    }
+
+    async fn exec(&self, sql: &str) {
+        sqlx::raw_sql(sql).execute(&mut self.connect().await).await.expect("exec");
+    }
+
+    async fn drop_database(self) {
+        let mut conn = PgConnection::connect(&self.admin).await.expect("admin connection");
+        let _ = sqlx::query(&format!("drop database if exists {} with (force)", self.name)).execute(&mut conn).await;
+    }
+}
+
+/// The record of the Nest server: `public.forga_migrations` with the names given.
+async fn nest_record(db: &Scratch, names: &[&str]) {
+    db.exec("create table public.forga_migrations (id serial primary key, name varchar(255), executed_at timestamptz default now())")
+        .await;
+    for name in names {
+        db.exec(&format!("insert into public.forga_migrations (name) values ('{name}')")).await;
+    }
+}
+
+#[tokio::test]
+async fn empty_database_gets_the_baseline_and_runs_again_without_change() {
+    let Some(db) = Scratch::new().await else { return };
+    let first = run(&db.url()).await.expect("first run");
+    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 1, vec![1]));
+    for schema in APPLICATION_SCHEMAS {
+        assert_eq!(db.count(&format!("select count(*) from pg_namespace where nspname = '{schema}'")).await, 1, "{schema}");
+    }
+    let list = APPLICATION_SCHEMAS.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
+    assert_eq!(
+        db.count(&format!("select count(*) from information_schema.tables where table_schema in ({list}) and table_type = 'BASE TABLE'")).await,
+        94
+    );
+    let row: (i32, String) = sqlx::query_as("select version, checksum from public.forga_schema_migrations")
+        .fetch_one(&mut db.connect().await)
+        .await
+        .expect("record");
+    assert_eq!(row, (1, checksum(BASELINE_SQL)));
+    let second = run(&db.url()).await.expect("second run");
+    assert_eq!((second.kind, second.applied.len()), ("current", 0));
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 1);
+    db.drop_database().await;
+}
+
+#[tokio::test]
+async fn database_of_the_nest_server_is_taken_over_without_change() {
+    let Some(db) = Scratch::new().await else { return };
+    // The schema as the Nest migrations left it: baseline plus their record.
+    sqlx::raw_sql(BASELINE_SQL).execute(&mut db.connect().await).await.expect("baseline");
+    nest_record(&db, LEGACY_MIGRATIONS).await;
+    let tables = db.count("select count(*) from pg_class where relkind = 'r'").await;
+    let report = run(&db.url()).await.expect("takeover");
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 1, vec![1]));
+    // Only the version table is new; the Nest record stays.
+    assert_eq!(db.count("select count(*) from pg_class where relkind = 'r'").await, tables + 1);
+    assert_eq!(db.count("select count(*) from public.forga_migrations").await, 18);
+    assert_eq!(run(&db.url()).await.expect("again").kind, "current");
+    db.drop_database().await;
+}
+
+#[tokio::test]
+async fn unknown_or_older_states_stop_the_start() {
+    let Some(db) = Scratch::new().await else { return };
+    sqlx::raw_sql(BASELINE_SQL).execute(&mut db.connect().await).await.expect("baseline");
+    // No record at all.
+    assert_eq!(run(&db.url()).await.unwrap_err().code, "migration.unknownState");
+    // An older state: one migration missing.
+    nest_record(&db, &LEGACY_MIGRATIONS[..17]).await;
+    assert_eq!(run(&db.url()).await.unwrap_err().code, "migration.databaseTooOld");
+    // A state with an entry this binary does not know.
+    db.exec("insert into public.forga_migrations (name) values ('core/Migration29990101000000_future')").await;
+    assert_eq!(run(&db.url()).await.unwrap_err().code, "migration.unknownState");
+    // Nothing was changed by the refused starts.
+    assert_eq!(db.count("select count(*) from pg_class where relname = 'forga_schema_migrations'").await, 0);
+    db.drop_database().await;
+}
+
+#[tokio::test]
+async fn partial_schemas_and_missing_schemas_are_refused() {
+    let Some(db) = Scratch::new().await else { return };
+    db.exec("create schema core").await;
+    assert_eq!(run(&db.url()).await.unwrap_err().code, "migration.unknownState");
+    db.drop_database().await;
+
+    let Some(db) = Scratch::new().await else { return };
+    run(&db.url()).await.expect("fresh");
+    db.exec("drop schema privacy cascade").await;
+    assert_eq!(run(&db.url()).await.unwrap_err().code, "migration.unknownState");
+    db.drop_database().await;
+}
+
+#[tokio::test]
+async fn changed_checksum_and_newer_versions_stop_the_start() {
+    let Some(db) = Scratch::new().await else { return };
+    run(&db.url()).await.expect("fresh");
+    db.exec("update public.forga_schema_migrations set checksum = 'changed' where version = 1").await;
+    assert_eq!(run(&db.url()).await.unwrap_err().code, "migration.checksumMismatch");
+    db.exec(&format!("update public.forga_schema_migrations set checksum = '{}' where version = 1", checksum(BASELINE_SQL))).await;
+    db.exec("insert into public.forga_schema_migrations (version, name, checksum) values (99, 'future', 'x')").await;
+    assert_eq!(run(&db.url()).await.unwrap_err().code, "migration.databaseNewer");
+    db.drop_database().await;
+}
+
+#[tokio::test]
+async fn later_files_are_applied_in_order_each_in_its_own_transaction() {
+    let Some(db) = Scratch::new().await else { return };
+    run(&db.url()).await.expect("fresh");
+    let second = Migration { version: 2, name: "probe", sql: "create table public.migrate_probe (id int primary key);" };
+    let broken = Migration { version: 3, name: "broken", sql: "create table public.migrate_part (id int); select 1/0;" };
+    let list = [MIGRATIONS[0], second];
+    let report = run_with(&db.url(), &list, LEGACY_MIGRATIONS, APPLICATION_SCHEMAS).await.expect("second file");
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("upgraded", 2, vec![2]));
+    assert_eq!(db.count("select count(*) from pg_class where relname = 'migrate_probe'").await, 1);
+    // A failing file leaves nothing behind and is not recorded.
+    let list = [MIGRATIONS[0], second, broken];
+    let error = run_with(&db.url(), &list, LEGACY_MIGRATIONS, APPLICATION_SCHEMAS).await.unwrap_err();
+    assert_eq!(error.code, "migration.failed");
+    assert_eq!(db.count("select count(*) from pg_class where relname = 'migrate_part'").await, 0);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 2);
+    // Repeated run with the same list: nothing to do.
+    let again = run_with(&db.url(), &[MIGRATIONS[0], second], LEGACY_MIGRATIONS, APPLICATION_SCHEMAS).await.expect("again");
+    assert_eq!((again.kind, again.applied.len()), ("current", 0));
+    db.drop_database().await;
+}
+
+#[tokio::test]
+async fn parallel_starts_migrate_once() {
+    let Some(db) = Scratch::new().await else { return };
+    let url = db.url();
+    // Four starts at once, each with its own connection (the advisory lock lets one migrate, the others wait).
+    let results = futuresx::future::join_all((0..4).map(|_| run(&url))).await;
+    let kinds: Vec<&str> = results.iter().map(|r| r.as_ref().expect("run").kind).collect();
+    assert_eq!(kinds.iter().filter(|k| **k == "fresh").count(), 1, "{kinds:?}");
+    assert_eq!(kinds.iter().filter(|k| **k == "current").count(), 3, "{kinds:?}");
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 1);
+    db.drop_database().await;
+}

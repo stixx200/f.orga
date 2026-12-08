@@ -31,7 +31,7 @@ export const BackupSettings = z.object({
   /** Verify every backup right after creating it (decrypt and read the contents). */
   verifyAfterBackup: z.boolean().default(true),
   encryption: z.boolean().default(true),
-  include: z.object({ plugins: z.boolean().default(true), settingsCopy: z.boolean().default(true) }).default({ plugins: true, settingsCopy: true }),
+  include: z.object({ settingsCopy: z.boolean().default(true) }).default({ settingsCopy: true }),
   notify: z
     .object({
       /** Task for `backup.manage` and e-mail to `backup.notify` when a backup fails. */
@@ -103,12 +103,14 @@ export const BackupManifest = z.object({
   stage: ForgaStage.optional(),
   createdAt: z.string(),
   trigger: BackupTrigger,
-  modules: z.array(z.object({ id: z.string(), version: z.string(), plugin: z.boolean().default(false) })),
+  modules: z.array(z.object({ id: z.string(), version: z.string() })),
   /** Executed migrations (names), to refuse backups of a version this server does not know. */
   migrations: z.array(z.string()),
+  /** Version of the Rust migrator (`public.forga_schema_migrations`) the backup was taken at; missing in older backups. */
+  schemaVersion: z.number().int().nullable().optional(),
   postgres: z.object({ server: z.string().nullable(), dump: z.string().nullable() }),
   counts: BackupCounts,
-  includes: z.object({ plugins: z.boolean(), settings: z.boolean() }),
+  includes: z.object({ settings: z.boolean() }),
 });
 export type BackupManifest = z.infer<typeof BackupManifest>;
 
@@ -231,7 +233,7 @@ export const RestoreInput = RestoreCheckInput.extend({
 });
 export type RestoreInput = z.input<typeof RestoreInput>;
 
-export const RestoreStep = z.enum(['maintenance', 'safetyBackup', 'restore', 'swap', 'plugins', 'restart']);
+export const RestoreStep = z.enum(['maintenance', 'safetyBackup', 'restore', 'swap', 'restart']);
 export type RestoreStep = z.infer<typeof RestoreStep>;
 
 export const RestorePhase = z.enum(['running', 'restarting', 'done', 'failed', 'swapFailed']);

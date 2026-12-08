@@ -100,13 +100,27 @@ async fn build_manifest(
     loaded: &Loaded,
     instance_id: &str,
 ) -> Result<Value, BackupError> {
-    let migrations: Vec<String> = sqlx::query_scalar("select name from forga_migrations order by id")
-        .fetch_all(pool)
+    // The record of the Nest server exists only on databases it migrated; the version table of the Rust migrator on all.
+    let migrations: Vec<String> = if sqlx::query_scalar::<_, bool>("select to_regclass('public.forga_migrations') is not null")
+        .fetch_one(pool)
         .await
-        .unwrap_or_else(forga_core::error::log_default);
+        .unwrap_or(false)
+    {
+        sqlx::query_scalar("select name from public.forga_migrations order by id")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_else(forga_core::error::log_default)
+    } else {
+        Vec::new()
+    };
+    let schema_version: Option<i32> = sqlx::query_scalar("select max(version) from public.forga_schema_migrations")
+        .fetch_one(pool)
+        .await
+        .ok()
+        .flatten();
     let modules: Vec<Value> = MODULE_IDS
         .iter()
-        .map(|id| json!({ "id": id, "version": APP_VERSION, "plugin": false }))
+        .map(|id| json!({ "id": id, "version": APP_VERSION }))
         .collect();
     let includes_settings = loaded.settings["include"]["settingsCopy"].as_bool().unwrap_or(true);
     Ok(json!({
@@ -119,12 +133,13 @@ async fn build_manifest(
         "trigger": trigger,
         "modules": modules,
         "migrations": migrations,
+        "schemaVersion": schema_version,
         "postgres": {
             "server": pg::server_version(pool).await,
             "dump": pg::client_version().await,
         },
         "counts": pg::current_counts(pool).await?,
-        "includes": { "plugins": false, "settings": includes_settings },
+        "includes": { "settings": includes_settings },
     }))
 }
 
@@ -678,9 +693,7 @@ pub fn compatibility(manifest: &Value) -> (bool, Vec<String>) {
         .flatten()
         .filter_map(|m| {
             let id = m.get("id").and_then(Value::as_str)?;
-            let plugin = m.get("plugin").and_then(Value::as_bool).unwrap_or(false);
-            let includes_plugins = manifest.pointer("/includes/plugins").and_then(Value::as_bool).unwrap_or(false);
-            if !installed.contains(id) && !(plugin && includes_plugins) {
+            if !installed.contains(id) {
                 Some(id.to_string())
             } else {
                 None

@@ -12,8 +12,6 @@ const proxy = {
   ...Object.fromEntries(
     Object.entries(MODULE_PORTS).map(([id, port]) => [`/modules/${id}/`, `http://localhost:${port}`]),
   ),
-  // Frontends of plugins are served by the server.
-  '/modules/': `http://localhost:${SERVER_PORT}`,
 };
 
 export default defineConfig({

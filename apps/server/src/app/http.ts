@@ -1,19 +1,17 @@
 import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
-import { applyTrustProxy, type PluginState, protectApiDocs, securityHeaders } from '@forga/core-api';
-import { servePluginFrontends } from './app.module';
+import { applyTrustProxy, protectApiDocs, securityHeaders } from '@forga/core-api';
 
 /**
  * HTTP setup shared by the server and the integration tests: global prefix, trusted proxy, security headers on every
- * response, plugin frontends, cookies and the API documentation (signed-in users only). Call before `init`/`listen`.
+ * response, cookies and the API documentation (signed-in users only). Call before `init`/`listen`.
  */
-export function configureHttp(app: INestApplication, plugins: PluginState[]): void {
+export function configureHttp(app: INestApplication): void {
   app.setGlobalPrefix('api');
   applyTrustProxy(app);
   // First, so the headers are also on static files of the frontends and on errors.
   app.use(securityHeaders);
-  servePluginFrontends(app, plugins);
   app.use(cookieParser());
   protectApiDocs(app);
 
