@@ -18,15 +18,15 @@ Sicherung (`pg_dump` / Modul Datensicherung), Updates (neues Image, Neustart) un
 
 | Container | Inhalt |
 | --- | --- |
-| `forga` | Ein Node-Prozess: API unter `/api`, Shell unter `/`, Modul-Frontends unter `/modules/<id>/`; dazu die PostgreSQL-17-Clientwerkzeuge (`pg_dump`, `pg_restore`, `psql`) für die Datensicherung. Volume `forga-backups` (`/backups`) |
+| `forga` | Ein Rust-Prozess (`forga-server`): API unter `/api`, Shell unter `/`, Modul-Frontends unter `/modules/<id>/`; dazu die PostgreSQL-17-Clientwerkzeuge (`pg_dump`, `pg_restore`, `psql`) für die Datensicherung. Volume `forga-backups` (`/backups`) |
 | `db` | PostgreSQL 17, Daten im Volume `forga-db` |
 | `caddy` bzw. `caddy-internal` | optional (Profile `https`, `https-internal`): HTTPS vor f.orga, siehe [HTTPS](#https) |
 
-So entsteht das Image aus `docker/Dockerfile`:
+So entsteht das Image aus `docker/Dockerfile` (Build-Kontext ist die Wurzel des Repositories):
 
-1. Abhängigkeiten installieren (Build-Kontext inkl. `e2e/`, damit Nx die Playwright-Konfigurationen der `*-e2e`-Projekte laden kann).
-2. Shell und Modul-Frontends bauen. Den Server mit `prune` bauen: Bundle, gekürzte `package.json` mit Lockfile und die Workspace-Pakete.
-3. Das Laufzeit-Image aus den Produktionsabhängigkeiten zusammenstellen, mit `postgresql17-client` aus Alpine. Die Frontends liegen dort unter `/app/web/shell` und `/app/web/modules/<id>`.
+1. Rust-Abhängigkeiten in einer eigenen Schicht übersetzen (cargo-chef), danach den Server `forga-server` als Release bauen. Eine Änderung am Quelltext übersetzt so nur die eigenen Crates neu.
+2. Shell und Modul-Frontends mit Nx bauen (Build-Kontext inkl. `e2e/`, damit Nx die Playwright-Konfigurationen der `*-e2e`-Projekte laden kann).
+3. Das Laufzeit-Image (Debian Slim, Benutzer `forga` mit UID 1000) aus Binär und Frontends zusammenstellen, mit `postgresql-client-17` von PGDG. Die Frontends liegen dort unter `/app/web/shell` und `/app/web/modules/<id>`. Der Server hört im Container auf Port 3000 (`FORGA_LISTEN`); die Gesundheitsprüfung fragt `/api/core/health`.
 
 ## Starten
 
@@ -36,7 +36,7 @@ docker compose -f docker/compose.yml up -d --build
 ```
 
 - **Adresse:** Die Anwendung ist danach unter `http://<server>:8080` erreichbar. Im Echtbetrieb gehört HTTPS davor ([HTTPS](#https)); solange sie über `http://` aufgerufen wird, warnen die Einrichtungsliste und „Einstellungen → Sicherheit“.
-- **Migrationen:** Beim Start spielt der Server ausstehende Schemaänderungen ein (Nest-Server: MikroORM-Migrationen; Rust-Server: nummerierte SQL-Dateien, Version in `public.forga_schema_migrations`). Für ein Update genügen ein neues Image und ein Neustart.
+- **Migrationen:** Beim Start spielt der Server ausstehende Schemaänderungen ein (nummerierte SQL-Dateien, Version in `public.forga_schema_migrations`). Für ein Update genügen ein neues Image und ein Neustart.
 - **Ersteinrichtung:** Beim ersten Aufruf mit leerer Datenbank fragt die Anwendung den Einrichtungsschlüssel, den Namen der Feuerwehr und das erste Administratorkonto (mit E-Mail-Adresse) ab. Der Schlüssel verhindert, dass jemand, der die frische Installation zuerst erreicht, sich zum Administrator macht. Ist `FORGA_SETUP_TOKEN` gesetzt, ist er dessen Wert; sonst erzeugt der Server beim Start einen zufälligen Schlüssel und schreibt ihn ins Protokoll (`docker compose -f docker/compose.yml logs forga`, Zeile „Setup token: …“). Nach einem Neustart gilt ein neuer Schlüssel. Sobald ein Benutzer existiert, ist die Einrichtung gesperrt.
 - **Nach der Einrichtung:** Die Startseite zeigt Administratoren eine Liste, was noch fehlt: Adresse von f.orga, E-Mail-Versand, Abteilungen, Kataloge, die Einstellungen jedes aktiven Moduls und weitere Benutzer. Weitere Benutzer lädt man unter „Verwaltung → Benutzer“ aus der Personalakte ein; dafür müssen Adresse und E-Mail-Versand eingerichtet sein.
 - **Image:** Nach einem grünen Lauf von `CI` auf `main` liegt das fortlaufende Image unter `ghcr.io/stixx200/f.orga:<Commit>` und `ghcr.io/stixx200/f.orga:main` (unveröffentlicht / Continuous). Versions-Tags für den Produktivbetrieb entstehen mit einem Git-Tag `vX.Y.Z` und lauten `ghcr.io/stixx200/f.orga:X.Y.Z` (Workflow `release.yml`, siehe [Entwicklung – Release](entwicklung.md#release)). Compose baut weiter lokal. Zum Ziehen statt Bauen `image: ghcr.io/stixx200/f.orga:main` bzw. ein Versions-Tag setzen und `build` weglassen. Solange das Paket privat ist, braucht der Server ein Lese-Token. Ein Update bleibt: neues Image, Neustart; Migrationen laufen beim Start.
@@ -54,11 +54,11 @@ docker compose -f docker/compose.yml up -d --build
 | `FORGA_RETENTION_SCHEDULER` | `off`: Aufbewahrungsplan (Audit-Log kürzen, Uploads löschen, Fristen je Datenkategorie, neue Fälle der Aussonderung) nicht automatisch anwenden, sondern nur über „Einstellungen → Aufbewahrung → Jetzt anwenden“ oder „Aussonderung → Liste aktualisieren“. Sonst laufen sie eine Minute nach dem Start und danach täglich. | an |
 | `FORGA_SETUP_TOKEN` | Einrichtungsschlüssel für die Ersteinrichtung. Ohne Angabe erzeugt der Server einen und schreibt ihn ins Protokoll. Compose reicht ihn an den Container durch. | zufällig |
 | `FORGA_DOMAIN`, `FORGA_TLS`, `FORGA_CERT_DIR` | Nur Compose, Dienst `caddy`: Hostname, Zertifikat (E-Mail-Adresse = Let's Encrypt, `"/certs/forga.crt /certs/forga.key"` = eigenes Zertifikat), Ordner der eigenen Zertifikate (Standard `docker/certs`). Siehe [HTTPS](#https). | – |
-| `FORGA_TRUST_PROXY` | Reverse Proxy vor f.orga, dem `X-Forwarded-For` und `X-Forwarded-Proto` geglaubt werden (Express `trust proxy`): `true` (jeder), Anzahl der Proxys (z. B. `1`) oder Adressen/Netze, kommagetrennt (z. B. `loopback`, `uniquelocal`, `10.0.0.0/8`). Nur dann gelten Anfragebegrenzung und Anmeldesperre für die Adresse des Benutzers statt für die des Proxys (sonst sperren Fehlversuche einen Benutzernamen für alle), und nur dann erkennt f.orga HTTPS (HSTS, `Secure`-Cookies, Einrichtungsliste). Nur setzen, wenn wirklich ein Proxy davor steht, sonst kann jeder seine Adresse fälschen. Compose reicht ihn an den Container durch. | aus |
+| `FORGA_TRUST_PROXY` | Reverse Proxy vor f.orga, dem `X-Forwarded-For` und `X-Forwarded-Proto` geglaubt werden: jeder nicht leere Wert schaltet das Vertrauen ein (der Wert selbst wird nicht ausgewertet, z. B. `uniquelocal`); eine Beschränkung auf bestimmte Proxys gibt es nicht. Nur dann gelten Anfragebegrenzung und Anmeldesperre für die Adresse des Benutzers statt für die des Proxys (sonst sperren Fehlversuche einen Benutzernamen für alle), und nur dann erkennt f.orga HTTPS (HSTS, `Secure`-Cookies, Einrichtungsliste). Nur setzen, wenn wirklich ein Proxy davor steht, sonst kann jeder seine Adresse fälschen. Compose reicht ihn an den Container durch. | aus |
 | `FORGA_PUBLIC_URL` | Adresse von f.orga, falls nicht in den Einstellungen (`brigade.publicUrl`); für Links in E-Mails und die Rücksprungadresse der OIDC-Anmeldung. In den Einstellungen nur `https://…` (`http://` nur für `localhost`). Mit `https://` gehen Cookies nur verschlüsselt. Compose reicht sie an den Container durch (bei den Stufen `FORGA_PUBLIC_URL_REAL`, `_TEST`). | – |
 | `FORGA_SECRET_KEY` | Server-Schlüssel (32 Byte, Base64, z. B. `openssl rand -base64 32`). Verschlüsselt die Geräteschlüssel der Infoterminals (AES-256-GCM), damit sich ihr Link wieder anzeigen lässt, die beim Import gemerkten Kalenderadressen (ohne ihn wird keine Adresse gemerkt), die Passphrase der Datensicherung und die Geheimnisse des zweiten Faktors (TOTP). Er ist außerdem der Schlüssel des HMAC der Führerschein-Aufkleber (Transponder-Kennungen werden nur als HMAC gespeichert): Nach einer Änderung müssen die Aufkleber neu registriert werden. **Pflicht für den zweiten Faktor, das Modul Infoterminal und geplante Sicherungen:** Ohne ihn lässt sich kein zweiter Faktor einrichten (`auth.mfaNoSecretKey`), Bereiche mit Step-up (Verwaltung, sensible Daten) bleiben gesperrt; wird er geändert, müssen alle Benutzer ihren Faktor nach Zurücksetzen neu einrichten. Ohne ihn lässt sich kein Terminal anlegen (`info-terminal.noSecretKey`) und keine Passphrase speichern (`backup.noSecretKey`, dann nur „Jetzt sichern“ mit Eingabe der Passphrase). Wird er geändert, lassen sich vorhandene Links nicht mehr anzeigen (die Geräte arbeiten weiter, bis ein neuer Link erzeugt wird) und die Passphrase muss neu eingegeben werden. Er steht in keiner Sicherung: getrennt im Passwortsafe aufbewahren. Je System ein eigener Wert. | – |
 | `FORGA_BACKUP_ROOT` | Wurzel der Zielordner der Datensicherung; im Container `/backups` (Compose). Ohne Angabe ist das Modul nur lesbar („nicht eingerichtet“). | `/backups` (Compose) |
-| `FORGA_BACKUP_DIR` | Nur Compose: Ordner auf dem Host, der als `/backups` eingebunden wird (z. B. ein auf dem Host eingebundenes NAS), Eigentümer UID 1000 (`node`). Leer: Docker-Volume `forga-backups`. | Volume |
+| `FORGA_BACKUP_DIR` | Nur Compose: Ordner auf dem Host, der als `/backups` eingebunden wird (z. B. ein auf dem Host eingebundenes NAS), Eigentümer UID 1000 (`forga`). Leer: Docker-Volume `forga-backups`. | Volume |
 | `FORGA_INSTANCE` | Name der Installation in Dateinamen und Sicherungen (`forga-<name>-JJJJ-MM-TT_HHMM.forgabackup`); bei den Stufen `real` und `test` | `forga` |
 | `FORGA_BACKUP_SCHEDULER` | `off`: keine geplanten Sicherungen (Tests; beim Testsystem der Stufen Standard, `FORGA_BACKUP_SCHEDULER_TEST=on` schaltet sie ein) | an |
 | `FORGA_PG_BIN` | Ordner mit `pg_dump`, `pg_restore` und `psql`, falls sie nicht im `PATH` liegen (Entwicklung: `tools/pg-docker`, siehe [Entwicklung](entwicklung.md)) | `PATH` |
@@ -152,29 +152,23 @@ f.orga verarbeitet personenbezogene Daten und Gesundheitsdaten der Mitglieder. D
 - **Infoterminals:** nicht in öffentlich zugänglichen Räumen aufstellen, Bildschirm nicht von außen einsehbar; bei Verlust des Geräts den Link neu erzeugen oder das Terminal widerrufen.
 - **Folgenabschätzung (Art. 35):** Ob für die Tätigkeiten mit Gesundheitsdaten eine Folgenabschätzung nötig ist, entscheidet der Verantwortliche mit dem DSB; das Verzeichnis exportiert die Angaben dafür („Angaben für die Folgenabschätzung“).
 
-### Rust-Server statt Nest-Server
+### Schemamigration beim Start und Rückweg
 
-Der Dienst `forga` kann statt vom Nest-Server (Image `forga`, aus `docker/Dockerfile`) vom Rust-Server (Image `forga-rust`, aus `rust/Dockerfile`) bedient werden. Beide arbeiten auf demselben Datenbankschema und derselben Datenbank; der Rust-Server enthält dieselben Oberflächen (Image-Inhalt `/app/web`) und liest dieselben Umgebungsvariablen (siehe Tabelle oben). Datenbank, Caddy, Volumes und Port-Zuordnung bleiben unverändert: der Rust-Server hört im Container auf Port 3000.
-
-Umschalten mit `docker/switch-backend.sh` (im Ordner `docker`, Profile wie sonst über `COMPOSE_PROFILES`):
+Der Server `forga-server` ist der einzige Server. Er migriert das Schema beim Start selbst: Eine leere Datenbank bekommt die Baseline (`0001_baseline.sql`), eine Datenbank, die bereits genau diesen Stand hat (die 18 Migrationen des früheren Nest-Servers), wird ohne Änderung übernommen und nur die Version eingetragen. Zwei gleichzeitig startende Prozesse migrieren nicht doppelt. Wer ein Update vorab prüfen will, führt die Migration allein aus, ohne dass Anfragen bedient werden:
 
 ```bash
-COMPOSE_PROFILES=https-internal docker/switch-backend.sh status   # welcher Server antwortet
-COMPOSE_PROFILES=https-internal docker/switch-backend.sh rust     # auf Rust umschalten
-COMPOSE_PROFILES=https-internal docker/switch-backend.sh node     # zurück auf Nest
+docker compose -f docker/compose.yml run --rm --no-deps forga forga-server migrate
 ```
 
-Beim Umschalten auf Rust gilt:
+- **Vorher sichern** (`docker/backup.sh`).
+- **Update:** `docker compose -f docker/compose.yml up -d --build forga` (bzw. neues Image ziehen); der Container wird neu erstellt, die Datenbank bleibt. Nicht während einer Wiederherstellung ausführen: Wartungsdatei und `FORGA_RESTORE_EXIT` überstehen kein Neuanlegen des Containers.
+- **Hintergrundjobs** (Aufbewahrungsfristen, Wochenübersicht, Atemschutz-Ampel, Datenschutz-Bereinigung, Datensicherung) laufen im einen Server mit den Schaltern `FORGA_RETENTION_SCHEDULER`, `FORGA_DIGEST_SCHEDULER`, `FORGA_STATUS_SCHEDULER`, `FORGA_PRIVACY_SCHEDULER` und `FORGA_BACKUP_SCHEDULER` (`off` schaltet einen Job aus).
+- **Rückweg auf ein älteres Image:** Solange noch keine Schemaänderung nach der Baseline eingespielt ist, startet auch ein älteres Image desselben Schemas wieder (`docker compose up -d --no-deps forga` mit dem früheren Image oder Stand des Repositories). Sobald eine Datei nach `0001` angewendet ist, ist die Datenbank neuer als ältere Images: diese brechen den Start ab, und ein früherer Nest-Server kennt die Änderung nicht. Dann hilft nur das Wiederherstellen einer Sicherung aus der Zeit davor.
+- **Protokoll:** `RUST_LOG` (Standard `info`) steuert die Ausführlichkeit des Protokolls (`docker compose -f docker/compose.yml logs forga`).
 
-- **Vorher sichern** (`docker/backup.sh`); das Skript erinnert daran.
-- **Schema:** Der Rust-Server migriert beim Start selbst (eine leere Datenbank bekommt die Baseline, eine vom Nest-Server migrierte Datenbank mit allen 18 Migrationen wird ohne Änderung übernommen und nur die Version eingetragen; der Dienst `forga-migrate-rust` in `docker/compose.rust-switch.yml` führt nur das aus). Das Skript baut außerdem das Nest-Image des aktuellen Standes, behält das bisherige als `forga:node-previous` und führt mit dem neuen Image nur die Migrationen aus (`FORGA_MIGRATE_ONLY=1`, Dienst `forga-migrate` in `docker/compose.rust-switch.yml`, alle Hintergrundjobs aus, keine Anfragen). Danach startet der Dienst `forga` mit dem Rust-Image und das Skript wartet auf dessen Gesundheitsprüfung (`/api/core/health`).
-- **Rückweg:** `switch-backend.sh node` startet das Nest-Image `forga:latest` wieder, ohne neu zu bauen. Das Schema bleibt dabei bestehen, der Rust-Server ändert es nicht.
-- **Hintergrundjobs** (Aufbewahrungsfristen, Wochenübersicht, Atemschutz-Ampel, Datenschutz-Bereinigung, Datensicherung) laufen im jeweils bedienenden Server mit denselben Schaltern `FORGA_RETENTION_SCHEDULER`, `FORGA_DIGEST_SCHEDULER`, `FORGA_STATUS_SCHEDULER`, `FORGA_PRIVACY_SCHEDULER` und `FORGA_BACKUP_SCHEDULER` (`off` schaltet einen Job aus). Beim Umschalten läuft nur einer der beiden Server, die Jobs laufen also nie doppelt.
-- **Gleichzeitiger Betrieb** (Rust neben Nest zum Vergleich, z. B. auf Port 3002): `docker/compose.rust.yml`. Dort sind alle Hintergrundjobs des Rust-Servers aus (`FORGA_RUST_SCHEDULERS=off`), damit nichts doppelt läuft.
+### Anmeldung mit Active Directory
 
-### Anmeldung mit Active Directory (nur Rust-Server)
-
-Der Rust-Server kann Benutzername und Passwort gegen einen Windows-Domänencontroller prüfen (klassisches Active Directory, LDAP-Bind). Der Nest-Server kennt die Funktion nicht; die Einstellungsseite sagt das, wenn sie gegen ihn läuft. Es gibt keine Anmeldung per Kerberos oder NTLM (kein Single Sign-on).
+Der Server kann Benutzername und Passwort gegen einen Windows-Domänencontroller prüfen (klassisches Active Directory, LDAP-Bind). Es gibt keine Anmeldung per Kerberos oder NTLM (kein Single Sign-on).
 
 **Einrichtung:** Verwaltung → Einstellungen → Anmeldung (Berechtigung „Einstellungen verwalten“). Dort stehen die Wege zur Anmeldung auf einer Seite: Benutzername und Passwort, Konto der Gemeinde (OIDC) und Active Directory, jeweils mit Zustand (Aktiv, Aus, Nicht verfügbar) und eigenem Abschnitt; die früheren Adressen `?tab=oidc` und `?tab=directory` öffnen diese Seite am jeweiligen Abschnitt. Der Abschnitt heißt `directory` in `core.setting`, eine Schemaänderung ist nicht nötig. Das Passwort des Dienstkontos liegt wie die E-Mail- und OIDC-Geheimnisse verschlüsselt (`FORGA_SECRET_KEY`) und wird nie ausgeliefert. „Verbindung testen“ prüft die gespeicherten Einstellungen: Verbindung, Dienstkonto, Suche.
 

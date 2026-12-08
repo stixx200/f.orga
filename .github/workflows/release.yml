@@ -19,13 +19,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The tag must name the version of the server and its commit must be on main (the CI run for it is green then).
+      # The tag must name the version of the image (docker/package.json, kept in step by `nx release`) and its commit must be on main (the CI run for it is green then).
       - name: Check tag
         run: |
           version="${GITHUB_REF_NAME#v}"
-          server_version=$(node -p "require('./apps/server/package.json').version")
+          server_version=$(node -p "require('./docker/package.json').version")
           if [ "$version" != "$server_version" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match the version $server_version of apps/server" >&2
+            echo "Tag $GITHUB_REF_NAME does not match the version $server_version of docker/package.json" >&2
             exit 1
           fi
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
