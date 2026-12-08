@@ -25,7 +25,7 @@ PORT=3002 \
 cargo run -p forga-server
 ```
 
-Default listen port is **3002** so it can run beside Nest on 3000/3001.
+Default listen port is **3002** (`FORGA_LISTEN` or `PORT` change it; the Docker image listens on 3000).
 
 ## Environment
 
