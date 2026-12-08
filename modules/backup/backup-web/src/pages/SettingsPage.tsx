@@ -103,7 +103,6 @@ function SettingsForm({ initial, root }: { initial: BackupSettingsView; root: st
           <Panel title={t('settings.content')}>
             <Stack gap="sm">
               <Checkbox label={t('settings.database')} checked disabled />
-              <Checkbox label={t('settings.plugins')} checked={form.include.plugins} onChange={(e) => set('include', { ...form.include, plugins: e.currentTarget.checked })} />
               <Checkbox label={t('settings.settingsCopy')} checked={form.include.settingsCopy} onChange={(e) => set('include', { ...form.include, settingsCopy: e.currentTarget.checked })} />
               <Checkbox label={t('settings.notify')} checked={form.notify.onFailure} onChange={(e) => set('notify', { ...form.notify, onFailure: e.currentTarget.checked })} />
               <Select label={t('settings.stale')} data={staleOptions} value={String(form.notify.staleHours)} onChange={(value) => value && set('notify', { ...form.notify, staleHours: Number(value) })} allowDeselect={false} maw={260} />

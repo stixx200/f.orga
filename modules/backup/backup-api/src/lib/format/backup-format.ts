@@ -15,7 +15,8 @@ import { Transform, type TransformCallback, type Writable } from 'node:stream';
  * are detected. The key comes from the passphrase with scrypt (salt per file, parameters in the header).
  *
  * The payload is a sequence of entries (u16 name length | name | segments of u32 length + data | u32 0), ended by an
- * empty name: `manifest.json` first, then `database.dump`, optionally `plugins.tgz` and `settings.json`, and
+ * empty name: `manifest.json` first, then `database.dump`, optionally `settings.json` (older files may carry a `plugins.tgz`, which is
+ * skipped when reading), and
  * `checksums.json` (SHA-256 of all other entries) last.
  */
 export const MAGIC = Buffer.from('FORGABAK', 'ascii');
@@ -369,7 +370,7 @@ export interface EntrySink {
   end(): Promise<void> | void;
 }
 
-/** Collects an entry in memory (manifest, settings, plugins), up to a limit. */
+/** Collects an entry in memory (manifest, settings), up to a limit. */
 export function bufferSink(limit: number): EntrySink & { data(): Buffer } {
   const chunks: Buffer[] = [];
   let size = 0;

@@ -43,8 +43,6 @@ pnpm run dev
 | Migration erstellen | `pnpm run migration:create -- <modul\|core> <name>` |
 | Migrationen einspielen | `pnpm run migration:run` |
 | Demodaten einspielen (Server muss laufen) | `pnpm run seed` |
-| Plugin-Schlüssel erzeugen, Plugin-Paket bauen und signieren | `pnpm run plugin -- keygen <name>`, `pnpm run plugin -- pack <ordner> --key <datei>` |
-| Plugins in der Entwicklung | `FORGA_PLUGIN_DIR=<ordner> FORGA_PLUGINS_ALLOW_UNSIGNED=true pnpm run dev` |
 | E2E-Tests gegen eine frische Instanz (bauen, Datenbank neu, Server, Demodaten, Tests) | `pnpm run e2e:fresh` |
 | E2E-Tests gegen eine laufende Instanz mit Demodaten | `pnpm run e2e` bzw. `pnpm exec nx e2e <projekt>` |
 | Projektgraph | `pnpm exec nx graph` |
@@ -107,7 +105,6 @@ Ein fester Zufallsstartwert je Schritt erzeugt bei jedem Lauf dieselben Daten. E
  - `import-mappings.integration.ts`: gemerkte Zuordnungen des Tabellen-Imports: nach der Übernahme gemerkt, im nächsten Import angewandt, inaktives Ziel nicht angewandt, Löschen mit Audit, Zusatzziele, `managedBy: import`, Recht eines Importprofils
  - `other-course.integration.ts`: Sammellehrgang „Anderer Lehrgang“: BW-Vorlage (Lehrgang ohne Qualifikation), Beschreibung Pflicht (auch bei „Teilnahme erfassen“), „bestanden“ je Beschreibung, Anzeige in „Lehrgänge im Jahr“, nicht im Lehrgangsbedarf und nicht in der Qualifikationsmatrix; Werdegang-Import mit Ziel `course:other-course` (Teilnahme mit Beschreibung, ohne Qualifikation, wiederholt unverändert) und mit Lehrgangsnamen (Teilnahme vermittelt die Qualifikationen)
  - `oidc.integration.ts`: Anmeldung über einen nachgebildeten OpenID-Anbieter: aus bis eingerichtet, geheimes Client-Secret, Verknüpfung über die E-Mail-Adresse, danach über das Subject, unbekannte Konten, gefälschter State, abgelaufene Anmeldung, Verknüpfung lösen
- - `plugins.integration.ts`: signiertes Paket im Plugin-Verzeichnis wird beim Start installiert und geladen, sein Controller nutzt Dienste des Servers, Frontend unter `/modules/<id>/`, Liste mit Unterzeichner, Ablehnung unsignierter, fremd signierter, eingebauter und kaputter Pakete, Update für den nächsten Start, Entfernen
  - `promotions.integration.ts`: Auswertung mit fehlenden Bedingungen und Vorschau, Sichtbarkeit je Abteilung, Ausschluss (auch ausgegraut im Entwurf), Liste mit Vorschlägen der Abteilung, Begründungspflicht, Beschluss, Urkunden, Durchführung in die Personalakte, Audit-Einträge zu Beschluss und Durchführung, Zählung nur sichtbarer Einträge in der Übersicht, Ablehnung bei geändertem Dienstgrad
  - `self-service.integration.ts`: „Mein Bereich“ eines Mitglieds: eigene Akte ohne interne Bemerkungen, Kontaktdaten und Bankverbindung mit Versionsprüfung, Dienste der eigenen Abteilung mit Entschuldigung und Zurücknehmen, eigener Atemschutzstand, Mangelmeldung mit Gerätesuche, Foto als Anhang (Typprüfung) und E-Mail an den Gerätewart der Abteilung und eigenen Meldungen; kein Zugriff auf fremde Daten
  - `retention.integration.ts`: Aufbewahrungsplan: ohne Fristen wird nichts gelöscht, Rechte (`core.retention.manage`, Probelauf mit eigenen Regeln nur für Verwalter der Einstellungen), Vorlage „Kommunaler Aktenplan (Beispiel)“ erst mit Speichern (wirksame Frist der Grunddaten), Probelauf je Unterart mit „30 Jahre aufbewahren (Sonderfall)“ (Rechte, Audit, Historie), Anonymisieren von Einsätzen ohne Änderung der Jahresstatistik, Anbieten mit ZIP-Export (Anhänge, Verzeichnis, CSV, JSON), Kassation und Löschen samt Anhängen, Zurückstellen, Übernahme und Anonymisieren der Personalakte (auch Daten anderer Module), Blockade durch offenen Kostenbescheid, Aufräumen fälliger Fälle, Historie in einem Zug löschen
@@ -218,7 +215,11 @@ Die Specs liegen unter `src/` des jeweiligen `*-e2e`-Projekts (siehe Tabelle obe
 
 ## Migrationen
 
-**Bis zum ersten Release gibt es keine fortlaufenden Migrationen:** Core und jedes Modul haben genau eine Migration `initial`. Nach einer Änderung an Entitäten werden alle Migrationen neu erzeugt und die Entwicklungsdatenbank neu angelegt:
+**Schema des Rust-Servers:** Das Schema liegt in `rust/crates/forga-core/migrations` (`0001_baseline.sql`, danach `0002_…`). Jede Schemaänderung ist eine neue nummerierte SQL-Datei, von Hand geschrieben und in `MIGRATIONS` (`migrate.rs`) eingetragen; `0001` wird nie geändert. `tools/schema-diff.sh` und die CI prüfen, dass die Dateien dasselbe Schema ergeben wie die Migrationen des Nest-Servers. Beides gilt nebeneinander, bis der Nest-Server entfernt wird (dann entfällt der Rest dieses Abschnitts):
+
+`tools/schema-baseline.sh` erzeugt die Baseline neu (nur sinnvoll, solange die Nest-Migrationen existieren); `tools/schema-diff.sh [--production-structure datei.sql]` vergleicht (Datenbank-URL mit Superuser in `FORGA_ADMIN_URL`, Rust-Binär in `FORGA_RUST_BIN`).
+
+**Nest-Server:** **Bis zum ersten Release gibt es keine fortlaufenden Migrationen:** Core und jedes Modul haben genau eine Migration `initial`. Nach einer Änderung an Entitäten werden alle Migrationen neu erzeugt und die Entwicklungsdatenbank neu angelegt:
 
 ```bash
 pnpm run migration:reset # löscht alle Migrationen, erzeugt je Modul eine neue `initial`

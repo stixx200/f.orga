@@ -16,7 +16,7 @@ import { PgTools, quoteIdent, quoteLiteral } from '../runtime/pg-tools.js';
 import { BackupSettingsService } from '../settings/backup-settings.service.js';
 import { hashToken, Maintenance, type RestoreState } from './maintenance.js';
 
-const STEPS: RestoreStep[] = ['maintenance', 'safetyBackup', 'restore', 'swap', 'plugins', 'restart'];
+const STEPS: RestoreStep[] = ['maintenance', 'safetyBackup', 'restore', 'swap', 'restart'];
 /** The previous database stays this long after a restore. */
 const KEEP_PREVIOUS_DAYS = 7;
 
@@ -274,14 +274,13 @@ export class RestoreService implements OnApplicationBootstrap {
     }
 
     const database = this.pg.database;
-    let plugins: Buffer | null = null;
     if (state.method === 'swap') {
       // 3. Into a new database; the running one stays untouched until the swap.
       const target = stampedDatabase(database, 'restore');
       step('restore', 'running', target);
       try {
         await this.pg.sql([`create database ${quoteIdent(target)} template template0`]);
-        plugins = (await this.backups.restoreInto(path, passphrase, target, false)).plugins;
+        await this.backups.restoreInto(path, passphrase, target, false);
         await this.pg.sql([this.markerSql(target, state.restoreId)]);
         step('restore', 'done');
       } catch (error) {
@@ -322,7 +321,7 @@ export class RestoreService implements OnApplicationBootstrap {
       // 3. Without CREATEDB: into the running database in one transaction; on failure nothing changes.
       step('restore', 'running');
       try {
-        plugins = (await this.backups.restoreInto(path, passphrase, database, true)).plugins;
+        await this.backups.restoreInto(path, passphrase, database, true);
         await this.pg.sql([this.markerSql(database, state.restoreId)]);
         step('restore', 'done');
         step('swap', 'done', null);
@@ -331,17 +330,7 @@ export class RestoreService implements OnApplicationBootstrap {
       }
     }
 
-    // 5. Plugins of the backup; a failure here does not undo the restored database.
-    step('plugins', 'running');
-    try {
-      const restored = plugins ? await this.backups.restorePlugins(plugins) : false;
-      step('plugins', 'done', restored ? 'restored' : 'none');
-    } catch (error) {
-      this.logger.error('Restoring the plugins failed', error instanceof Error ? error.stack : String(error));
-      step('plugins', 'failed', error instanceof Error ? error.message : String(error));
-    }
-
-    // 6. Restart: the process ends, Docker starts it again (`restart: unless-stopped`); the start finishes the restore.
+    // 5. Restart: the process ends, Docker starts it again (`restart: unless-stopped`); the start finishes the restore.
     state = { ...this.withStep(state, 'restart', 'running'), phase: 'restarting' };
     this.maintenance.save(state);
     if (backupEnvironment.exitAfterRestore()) {

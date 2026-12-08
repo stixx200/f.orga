@@ -10,7 +10,7 @@ import { BackupNowDialog, BackupTabs, breadcrumbs } from '../components';
 function StateList({ overview }: { overview: BackupOverview }) {
   const { t } = useTranslation('backup');
   const s = overview.settings;
-  const content = [t('overview.contentDatabase'), s.include.plugins && t('overview.contentPlugins'), s.include.settingsCopy && t('overview.contentSettings')].filter(Boolean).join(', ');
+  const content = [t('overview.contentDatabase'), s.include.settingsCopy && t('overview.contentSettings')].filter(Boolean).join(', ');
   const rows: [string, ReactNode][] = [
     [t('overview.target'), <Code key="target">{overview.target?.path || (overview.root ? `${overview.root}/${s.targetPath}` : s.targetPath)}</Code>],
     [
