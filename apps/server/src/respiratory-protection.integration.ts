@@ -17,7 +17,8 @@ const put = (path: string, body: unknown, cookie = admin) => test.http.put(`/api
 const del = (path: string, cookie = admin) => test.http.delete(`/api${path}`).set('Cookie', cookie).set(UI);
 const get = (path: string, cookie = admin) => test.http.get(`/api${path}`).set('Cookie', cookie);
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
-const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+// The date as the server counts it (Europe/Berlin): the UTC date is a day behind between 00:00 and 01:00 Berlin time.
+const daysAgo = (days: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date(Date.now() - days * 86_400_000));
 const at = (offsetMinutes: number) => new Date(Date.now() + offsetMinutes * 60_000).toISOString();
 const color = async (personId: string, cookie = admin) => (await get(`/respiratory-protection/persons/${personId}`, cookie).expect(200)).body.status.color as string;
 
