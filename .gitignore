@@ -79,6 +79,7 @@ local/
 MPTRA_*.zip
 *.dump
 *.forgabackup
+!rust/crates/forga-module-backup/tests/fixtures/*.forgabackup
 # Certificates of the Caddy service
 docker/certs/
 
