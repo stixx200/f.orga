@@ -6,8 +6,7 @@ import { EntityManager } from '@mikro-orm/core';
 import { ADMIN, setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 /**
- * Cases found by comparing the Rust server with the Nest server on a copy of production data. They run against both
- * servers (`FORGA_TEST_BACKEND=rust` for Rust).
+ * Cases found by comparing the Rust server with the Nest server on a copy of production data. They run against the Rust server.
  */
 let test: TestApp;
 let admin: string;

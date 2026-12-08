@@ -77,12 +77,13 @@ Ein fester Zufallsstartwert je Schritt erzeugt bei jedem Lauf dieselben Daten. E
 | Art | Werkzeug | Dateien |
 | --- | --- | --- |
 | Unit-Tests | Vitest | `*.spec.ts` |
-| Integrationstests | Vitest mit `unplugin-swc` (Decorator-Metadaten für NestJS) und `supertest` | `apps/server/src/*.integration.ts` |
+| Integrationstests | Vitest mit `supertest` gegen das Rust-Binär | `apps/server/src/*.integration.ts` |
 | E2E-Tests | Playwright gegen eine laufende Instanz, siehe [E2E-Tests](#e2e-tests) | Nx-Projekte `*-e2e` (`modules/<id>/<id>-e2e`, `libs/core/core-e2e`, `apps/shell-e2e`, `e2e/forga-e2e`) |
 
 - Die Integrationstests laufen gegen die Datenbank aus `TEST_DATABASE_URL`. Ohne Angabe nutzen sie `forga_test` auf der Entwicklungsdatenbank (Port 5433).
-- Vor jeder Testdatei löscht `resetTestDatabase()` (`apps/server/src/testing/test-database.ts`) die f.orga-Schemas und spielt alle Migrationen neu ein.
-- `testing/test-app.ts` startet die komplette Nest-Anwendung gegen die leere Testdatenbank (`startTestApp`) und führt die Ersteinrichtung aus (`setUp`). Dabei sammelt sie E-Mails nur im Speicher (`FORGA_MAIL_TRANSPORT=memory`) und schaltet den automatischen Versand der Sammel-E-Mail, die tägliche Aufbewahrungsprüfung und die tägliche Ampelprüfung ab (`FORGA_DIGEST_SCHEDULER=off`, `FORGA_RETENTION_SCHEDULER=off`, `FORGA_STATUS_SCHEDULER=off`).
+- Die Integrationstests laufen gegen das Rust-Binär (`FORGA_RUST_BIN`, Vorgabe `rust/target/release/forga-server`; vorher `cargo build --release` in `rust/`). Es gibt keine Dateiliste: `pnpm run integration` führt alle `*.integration.ts` aus, `directory.integration.ts` nur mit `FORGA_FAKE_DIRECTORY_BIN` (Beispiel `fake_directory`).
+- Vor jeder Testdatei löscht `resetTestDatabase()` (`apps/server/src/testing/test-database.ts`) die f.orga-Schemas; den Aufbau übernimmt der Migrator des Rust-Binärs (`forga-server migrate`).
+- `testing/test-app.ts` startet das Rust-Binär gegen die leere Testdatenbank (`startTestApp`; Neustart, wenn sich eine beobachtete Umgebungsvariable ändert) und führt die Ersteinrichtung aus (`setUp`). Für Datenbankzugriffe und Hilfsdienste der Tests läuft daneben ein Nest-Anwendungskontext ohne HTTP-Zugang im Testprozess. Dabei sammelt sie E-Mails nur im Speicher (`FORGA_MAIL_TRANSPORT=memory`) und schaltet den automatischen Versand der Sammel-E-Mail, die tägliche Aufbewahrungsprüfung und die tägliche Ampelprüfung ab (`FORGA_DIGEST_SCHEDULER=off`, `FORGA_RETENTION_SCHEDULER=off`, `FORGA_STATUS_SCHEDULER=off`).
 - **PostgreSQL-Werkzeuge** (`pg_dump`, `pg_restore`, `psql` der Version 17) braucht das Modul Datensicherung, auch `backup.integration.ts`. Sie kommen aus `FORGA_PG_BIN` (Ordner, relativ zum Repository) oder aus dem `PATH`; die CI installiert `postgresql-client-17` aus dem PGDG-Repository (`/usr/lib/postgresql/17/bin`). Die Verbindung kommt aus `TEST_DATABASE_URL`. Fehlen die Werkzeuge lokal oder sind sie älter: `FORGA_PG_BIN=tools/pg-docker pnpm run integration`. Die Wrapper in `tools/pg-docker/` rufen das gleichnamige Werkzeug im Datenbank-Container von `docker/compose.dev.yml` auf (`docker exec`, Container `FORGA_PG_CONTAINER`, Standard `docker-db-1`) und reichen Benutzer, Passwort und Datenbank aus den `PG*`-Variablen weiter (Host und Port nicht, im Container gilt der Socket). Für den Entwicklungsserver: `FORGA_PG_BIN=<repository>/tools/pg-docker` und `FORGA_BACKUP_ROOT=<ordner>` in `apps/server/.env` eintragen; ohne `FORGA_BACKUP_ROOT` zeigt das Modul nur einen Hinweis. Nach einer Wiederherstellung beendet sich der Server; `pnpm run dev` neu starten.
 - Testdateien:
  - `backup.integration.ts`: Rechte (`backup.manage`, kein API-Token), ohne `FORGA_BACKUP_ROOT` nur lesbar, Passphrase verschlüsselt und nur schreibbar (nicht in Antworten, Historie mit `••••••`), Ziel unterhalb der Wurzel, „Jetzt sichern“ mit Prüfung, Wiederherstellung testen in eine temporäre Datenbank, Herunterladen mit Audit, fremde und hochgeladene Dateien, Löschen, geplante Sicherung mit Aufbewahrung, Fehlschlag mit Aufgabe und E-Mail an `backup.notify`, Ablehnung bei falschem Namen, falscher Passphrase und neuerer Version, gescheitertes Einspielen lässt die Datenbank unverändert, Wiederherstellung mit Wartungsmodus (`503`), Tausch der Datenbanken und Abschluss nach dem Neustart (eigene, temporäre Datenbanken `<testdatenbank>_restore_…`/`_before_…`)
@@ -133,9 +134,9 @@ pnpm exec nx e2e equipment-e2e # ein Projekt gegen eine schon laufende Instanz
 
 `pnpm run e2e:fresh` (`tools/e2e.mts`) arbeitet wie das Docker-Image, nur ohne Container:
 
-1. Server, Shell und Modul-Frontends bauen (`nx run-many -t build`, mit Nx-Cache; `--no-build` überspringt das).
+1. Rust-Server (`cargo build --release` in `rust/`; mit `FORGA_E2E_RUST_BIN` wird ein anderswo gebautes Binär genommen), Shell und Modul-Frontends bauen (`nx run-many -t build`, mit Nx-Cache; `--no-build` überspringt das).
 2. Die Datenbank `forga_e2e` auf der Entwicklungsdatenbank löschen und neu anlegen (`FORGA_E2E_DATABASE_URL`, Vorgabe `postgresql://forga:forga@localhost:5433/forga_e2e`; die Datenbank `forga` lehnt das Skript ab).
-3. Den gebauten Server (`apps/server/dist/main.js`) auf Port 3100 starten (`FORGA_E2E_PORT`). Er liefert die gebauten Frontends selbst aus (`FORGA_WEB_DIR` mit `shell` und `modules/<id>`, Verweise auf die Build-Ordner in einem temporären Ordner des Systems), mit `NODE_ENV=production`, `FORGA_STAGE=development` (`FORGA_E2E_STAGE`), neuem `FORGA_SECRET_KEY` und Einrichtungsschlüssel, `FORGA_PUBLIC_URL` (Links der Infoterminals), E-Mails nur im Speicher, ohne geplante Hintergrundläufe (Sammel-E-Mail, Aufbewahrung, Ampel, Datenschutz, Sicherung), mit Sicherungen nach `dist/e2e/backups` (`FORGA_BACKUP_ROOT`, bei einem frischen Lauf geleert; `pg_dump`, `pg_restore` und `psql` der Version 17 aus `FORGA_PG_BIN` oder dem `PATH`, lokal z. B. `FORGA_PG_BIN=<repository>/tools/pg-docker`) und mit Kalenderimporten von lokalen Adressen (`FORGA_IMPORT_URL_ALLOW_PRIVATE=true`, der Test liefert den Kalender selbst aus).
+3. Den Rust-Server (er legt das Schema beim Start selbst an) auf Port 3100 starten (`FORGA_E2E_PORT`). Er liefert die gebauten Frontends selbst aus (`FORGA_WEB_DIR` mit `shell` und `modules/<id>`, Verweise auf die Build-Ordner in einem temporären Ordner des Systems), mit `FORGA_STAGE=development` (`FORGA_E2E_STAGE`), neuem `FORGA_SECRET_KEY` und Einrichtungsschlüssel, `FORGA_PUBLIC_URL` (Links der Infoterminals), E-Mails nur im Speicher, ohne geplante Hintergrundläufe (Sammel-E-Mail, Aufbewahrung, Ampel, Datenschutz, Sicherung), mit Sicherungen nach `dist/e2e/backups` (`FORGA_BACKUP_ROOT`, bei einem frischen Lauf geleert; `pg_dump`, `pg_restore` und `psql` der Version 17 aus `FORGA_PG_BIN` oder dem `PATH`, lokal z. B. `FORGA_PG_BIN=<repository>/tools/pg-docker`) und mit Kalenderimporten von lokalen Adressen (`FORGA_IMPORT_URL_ALLOW_PRIVATE=true`, der Test liefert den Kalender selbst aus).
 4. `pnpm run seed` gegen diese Instanz.
 5. `nx run-many -t e2e` (bzw. die genannten e2e-Projekte) und danach den Server beenden.
 
@@ -153,7 +154,7 @@ FORGA_E2E_URL=http://localhost:3100 FORGA_TOTP_FILE=dist/e2e/totp.json TZ=Europe
 
 ### CI
 
-In `.github/workflows/ci.yml` laufen die E2E-Tests als Atomizer-Ziele `e2e-ci` / `e2e-ci--**/**` (Plugin `@nx/playwright`, `ciTargetName`) bevorzugt auf Nx Cloud Workers mit der Launch-Vorlage `linux-medium-playwright` (Playwright Chromium, PostgreSQL 17, siehe `.nx/workflows/`). Der GitHub-Runner installiert dieselbe Kombination selbst, falls die verteilte Ausführung ausfällt oder abgeschaltet ist. Jeder Shard startet über Playwright `webServer` eine frische Instanz mit `tools/e2e-serve.mts` (Bau aus dem Remote-Cache, Datenbank `forga_e2e`, Demodaten; in CI wird ein Restprozess auf dem E2E-Port beendet und die Datenbank neu angelegt). Die E2E-Instanz setzt `FORGA_LOGIN_LOCK=off`, damit Anmeldesperren Integrationstests vorbehalten bleiben und UI-Retries die Shards nicht ausbremsen. Schlägt der Lauf fehl, hängt der Orchestrator-Job HTML-Bericht, Traces und Server-Protokoll als Artefakt `e2e-report` an (14 Tage), soweit vorhanden. Lokal bleibt `pnpm run e2e:fresh` der Weg für eine frische Instanz ohne Workers; mit `FORGA_E2E_KEEP=1` kann `e2e-serve` die Instanz für weitere lokale Läufe offen halten.
+In `.github/workflows/ci.yml` (Job `rust`) laufen die E2E-Tests mit `nx run-many -t e2e --parallel=1 --skip-nx-cache` gegen das Release-Binär (`FORGA_E2E_RUST_BIN`). Playwright startet über `webServer` eine frische Instanz mit `tools/e2e-serve.mts` (Datenbank `forga_e2e`, Demodaten; in CI wird ein Restprozess auf dem E2E-Port beendet und die Datenbank neu angelegt). Die E2E-Instanz setzt `FORGA_LOGIN_LOCK=off`, damit Anmeldesperren Integrationstests vorbehalten bleiben und UI-Retries den Lauf nicht ausbremsen. Schlägt der Lauf fehl, hängt der Job HTML-Bericht, Traces und Server-Protokoll als Artefakt `rust-e2e-report` an (14 Tage), soweit vorhanden. Lokal bleibt `pnpm run e2e:fresh` der Weg für eine frische Instanz; mit `FORGA_E2E_KEEP=1` kann `e2e-serve` die Instanz für weitere lokale Läufe offen halten.
 
 ### Tests schreiben
 
@@ -251,17 +252,23 @@ Indizes, die MikroORM nicht aus Eigenschaften ableiten kann (z. B. partielle Ind
 
 ## CI
 
-`.github/workflows/ci.yml` läuft bei jedem Push auf `main` und bei Pull Requests in einem Job. Es versucht zuerst **Nx Cloud DTE** (`start-ci-run` + API-Check). Ist die Organisation erreichbar, verteilen Workers die Aufgaben (`.nx/workflows/distribution.yaml`) und danach läuft `nx-cloud fix-ci`. Schlägt Cloud fehl oder ist die Repository-Variable `FORGA_CI_FORCE_LOCAL=true`, setzt CI `NX_NO_CLOUD=true` und läuft auf dem **GitHub-Runner** (Service `postgres:17`, Playwright, PostgreSQL-17-Client; Integration und `e2e` nacheinander wegen Port 3100 — Atomizer-`e2e-ci` braucht Nx Cloud).
+`.github/workflows/ci.yml` läuft bei jedem Push auf `main` und bei Pull Requests in zwei Jobs ohne Nx Cloud (`NX_NO_CLOUD=true`).
 
-Ablauf:
+Job `pruefen`:
 
-1. Playwright Chromium und PostgreSQL-17-Client auf dem Runner plus Service-Container `postgres:17`
-2. Lint und Modulgrenzen
-3. `nx affected` für Typprüfung, Unit-Tests, Build, Integrationstests und Atomizer-`e2e-ci`
-4. Typprüfung der Quellen auf Workspace-Ebene (`tools/typecheck-sources.mjs`)
-5. Docker-Image über das Nx-Ziel `@forga/image:docker:build` (Konfiguration `ci`) auf dem Runner (`--no-agents`; Workers haben keinen Docker-Daemon). Veröffentlichen nach `main` bleibt in `.github/workflows/image.yml`.
+1. Lint und Modulgrenzen
+2. `nx affected` für Typprüfung und Unit-Tests, danach `nx run-many -t build`
+3. Typprüfung der Quellen auf Workspace-Ebene (`tools/typecheck-sources.mjs`)
+4. Docker-Image über das Nx-Ziel `@forga/image:docker:build` (Konfiguration `ci`). Veröffentlichen nach `main` bleibt in `.github/workflows/image.yml`.
 
-Details zu den E2E-Shards stehen unter [E2E-Tests – CI](#ci). Lokal: `pnpm exec nx run @forga/image:"docker:build"`.
+Job `rust` (Service `postgres:17`, PostgreSQL-17-Client, Playwright):
+
+1. Rust-Binär bauen (`cargo build --release --locked`) und `cargo test`
+2. Migrator mit der Betriebsrolle `forga_app` (`tools/migrate-app-role-check.sh`)
+3. Alle Integrationstests (`pnpm run integration`) gegen das Binär
+4. Frontends bauen und alle E2E-Projekte gegen das Binär
+
+Details zu den E2E-Tests stehen unter [E2E-Tests – CI](#ci). Lokal: `pnpm exec nx run @forga/image:"docker:build"`.
 
 ## Release
 

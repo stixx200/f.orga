@@ -40,8 +40,8 @@ afterAll(async () => {
 
 const texts = (list: PersonDataSection[]) => sectionTexts(list).join('\n');
 const service = () => test.app.get(AccessReportService);
-/** Waits for the background work: in process for Nest, a short pause when the Rust server does it. */
-const settle = async () => (process.env['FORGA_TEST_BACKEND'] === 'rust' ? new Promise((resolve) => setTimeout(resolve, 3000)) : service().idle());
+/** Waits for the background work of the Rust server (a short pause). */
+const settle = async () => new Promise((resolve) => setTimeout(resolve, 3000));
 const em = () => test.app.get(EntityManager).fork();
 const audits = async (action: string) => (await em().find(AuditEntry, { action }, { orderBy: { timestamp: 'asc' } })).map((a) => a.details);
 

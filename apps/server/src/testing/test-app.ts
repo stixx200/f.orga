@@ -1,11 +1,10 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { MikroORM } from '@mikro-orm/core';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import request from 'supertest';
 import { EntityManager } from '@mikro-orm/core';
 import { DomainEvents, hashSecret, MailService, Session, SettingsService } from '@forga/core-api';
-import { resetTestDatabase, TEST_DATABASE_URL } from './test-database';
+import { migrateTestDatabase, resetTestDatabase, rustBinary, TEST_DATABASE_URL } from './test-database';
 
 /** Header that marks requests from the UI (CSRF protection). */
 export const UI = { 'x-forga': '1' };
@@ -14,11 +13,11 @@ export const ADMIN = { username: 'admin', password: 'sehr-geheim-123' };
 export const SETUP_TOKEN = 'test-setup-token';
 
 /**
- * `FORGA_TEST_BACKEND=rust` with `FORGA_RUST_BIN=<path to forga-server>`: the HTTP requests of the tests go to the Rust
- * server, started on the freshly reset test database. The Nest application still runs in the process for what tests
- * do directly (database access, helpers); checks that read in-process state (e.g. the memory mailbox) cannot pass.
+ * The HTTP requests of the tests go to the Rust server (`FORGA_RUST_BIN=<path to forga-server>`, default: the release
+ * build in `rust/target`), started on the freshly reset test database. A Nest application context (no HTTP listener)
+ * still runs in the process for what tests do directly (database access, helpers) until those accesses are replaced.
  */
-/** Environment the Rust server reads once at start; Nest reads it per request, so a change restarts the server. */
+/** Environment the Rust server reads once at start: a change restarts the server. */
 const WATCHED_ENV = [
   'FORGA_SECRET_KEY', 'FORGA_BACKUP_ROOT', 'FORGA_STAGE', 'FORGA_PG_BIN', 'FORGA_MAINTENANCE_FILE', 'FORGA_BACKUP_SCHEDULER',
   'FORGA_RESTORE_EXIT', 'FORGA_IMPORT_URL_ALLOW_PRIVATE', 'FORGA_INSTANCE', 'FORGA_IMAGE_SEARCH', 'FORGA_IMAGE_SEARCH_TEST_URL', 'FORGA_BACKUP_SCHEDULER_TICK_MS', 'FORGA_RUST_BACKUP_SCHEDULER', 'FORGA_MP_FEUER_PART_SIZE', 'FORGA_MP_FEUER_PART_DELAY_MS', 'FORGA_TRUST_PROXY', 'FORGA_PUBLIC_URL', 'FORGA_PLUGINS_DIR',
@@ -35,8 +34,7 @@ const envSignature = () => JSON.stringify(WATCHED_ENV.map((name) => process.env[
 
 /** Starts the server and waits (synchronously, so a request helper can restart it between two calls). */
 function spawnRust(databaseUrl: string): RustBackend {
-  const bin = process.env.FORGA_RUST_BIN;
-  if (!bin) throw new Error('FORGA_RUST_BIN is not set');
+  const bin = rustBinary();
   const port = 3400 + Math.floor(Math.random() * 500);
   const child = spawn(bin, [], {
     env: {
@@ -44,7 +42,6 @@ function spawnRust(databaseUrl: string): RustBackend {
       DATABASE_URL: databaseUrl,
       FORGA_LISTEN: `127.0.0.1:${port}`,
       FORGA_SECURE_COOKIES: 'false',
-      // `FORGA_RUST_BACKUP_SCHEDULER` switches the scheduler of the Rust server only (the Nest process of the harness keeps its own).
       FORGA_BACKUP_SCHEDULER: process.env.FORGA_RUST_BACKUP_SCHEDULER ?? process.env.FORGA_BACKUP_SCHEDULER ?? 'off',
       RUST_LOG: process.env.RUST_LOG ?? 'warn',
     },
@@ -79,10 +76,11 @@ async function elevateSession(app: INestApplication, cookie: string): Promise<vo
 
 /**
  * Starts the full server against an empty test database; `register` options select the modules. With
- * `keepDatabase` it starts like after a restart: the data stays, pending migrations run as in `main.ts`.
+ * `keepDatabase` it starts like after a restart: the data stays, the Rust migrator runs on the existing data before the server starts.
  */
 export async function startTestApp(options: Parameters<typeof import('../app/app.module.js').AppModule.register>[0] = {}, start: { keepDatabase?: boolean } = {}): Promise<TestApp> {
-  if (!start.keepDatabase) await resetTestDatabase();
+  if (start.keepDatabase) migrateTestDatabase();
+  else await resetTestDatabase();
   process.env.DATABASE_URL = TEST_DATABASE_URL;
   // Collect e-mails in memory and send digests only when a test asks for it.
   process.env.FORGA_MAIL_TRANSPORT = 'memory';
@@ -93,31 +91,28 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
   process.env.FORGA_SETUP_TOKEN = SETUP_TOKEN;
   // Imported after DATABASE_URL is set: the ORM configuration is read when the module is evaluated.
   const { AppModule } = await import('../app/app.module.js');
-  const { configureHttp } = await import('../app/http.js');
   const moduleRef = await Test.createTestingModule({ imports: [AppModule.register(options)] }).compile();
   const app = moduleRef.createNestApplication();
-  configureHttp(app);
-  if (start.keepDatabase) await app.get(MikroORM).migrator.up();
   await app.init();
   // The second factor is off by default; the tests of step-up and of sensitive data run with it switched on.
   if (!start.keepDatabase) await app.get(SettingsService).set('security', { mfaEnabled: true });
-  let rust: RustBackend | null = process.env.FORGA_TEST_BACKEND === 'rust' ? spawnRust(TEST_DATABASE_URL) : null;
-  if (rust) {
+  let rust: RustBackend = spawnRust(TEST_DATABASE_URL);
+  {
     const close = app.close.bind(app);
     app.close = async () => {
-      rust?.child.kill();
+      rust.child.kill();
       await close();
     };
   }
   const current = (): string => {
-    if (rust && rust.signature !== envSignature()) {
+    if (rust.signature !== envSignature()) {
       rust.child.kill();
       sleepSync(200);
       rust = spawnRust(TEST_DATABASE_URL);
     }
-    return rust!.url;
+    return rust.url;
   };
-  if (rust) {
+  {
     // The Rust server keeps the memory mailbox: `MailService.sent` and `failWith` of the tests go to its outbox.
     const mailer = app.get(MailService) as unknown as { sent: unknown[]; failWith: string | null };
     const call = (args: string[]) => spawnSync('curl', ['-fs', '-X', args[0], '-H', 'content-type: application/json', ...(args[2] ? ['-d', args[2]] : []), `${current()}${args[1]}`]).stdout?.toString() ?? '';
@@ -144,7 +139,6 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
   let deliveredUrl = '';
   const eventLog = (): { name: string; payload: unknown }[] => JSON.parse(spawnSync('curl', ['-fs', `${current()}/api/core/test-events`]).stdout?.toString() || '[]');
   const flushEvents = async () => {
-    if (!rust) return;
     if (deliveredUrl !== rust.url) {
       deliveredUrl = rust.url;
       delivered = 0;
@@ -154,7 +148,7 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
       for (const h of testHandlers.filter((t) => t.event === log[delivered].name && t.from <= delivered)) await h.handler(log[delivered].payload);
     }
   };
-  if (rust) {
+  {
     const bus = app.get(DomainEvents) as unknown as { subscribe: (event: string, handler: Handler) => () => void };
     const subscribe = bus.subscribe.bind(bus);
     bus.subscribe = (event, handler) => {
@@ -168,8 +162,7 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
       };
     };
   }
-  const http = (rust
-    ? new Proxy({}, {
+  const http = new Proxy({}, {
         get: (_target, method: string) => (...args: unknown[]) => {
           const r = (request(current()) as unknown as Record<string, (...a: unknown[]) => { then: (a: (x: unknown) => unknown, b?: (e: unknown) => unknown) => unknown }>)[method](...args);
           // The request is awaited by the test: the events of the server are handed over before the result is given on.
@@ -182,8 +175,7 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
             }, reject));
           return r;
         },
-      })
-    : request(app.getHttpServer())) as ReturnType<typeof request>;
+      }) as ReturnType<typeof request>;
   return {
     app,
     http,

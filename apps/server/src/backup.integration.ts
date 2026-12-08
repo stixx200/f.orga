@@ -243,7 +243,7 @@ describe('backup', { timeout: 120_000 }, () => {
   });
 
   // The scheduler of the Nest process (`BackupScheduler.runIfDue`, in-process mail) is not reachable from a test of the Rust server.
-  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('runs the scheduled backup once when due and applies the retention', async () => {
+  it.skip('runs the scheduled backup once when due and applies the retention', async () => {
     const scheduler = test.app.get(BackupScheduler);
     const now = new Date();
     const local = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(now.getTime() - 60_000));
@@ -260,7 +260,7 @@ describe('backup', { timeout: 120_000 }, () => {
     await put('/backup/settings', settings()).expect(200);
   });
 
-  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('reports a failed backup by task and e-mail', async () => {
+  it.skip('reports a failed backup by task and e-mail', async () => {
     await put('/core/settings/smtp', { host: 'smtp.example.org', sender: 'forga@example.org' }).expect(200);
     const role = await post('/core/roles', { name: 'Sicherung melden', permissions: ['backup.notify'] }).expect(201);
     await post('/core/users', { username: 'it-betreuer', displayName: 'IT-Betreuer', email: 'it@example.org', password: 'it-passwort-123', roles: [{ roleId: role.body.id, departmentId: null }] }).expect(201);
@@ -288,7 +288,7 @@ describe('backup', { timeout: 120_000 }, () => {
 
   // The scheduler of the Rust server: started with FORGA_BACKUP_SCHEDULER=on and a short tick; the schedule is "a minute ago".
 
-  it.runIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('runs the scheduled backup once when due and applies the retention (Rust scheduler)', async () => {
+  it('runs the scheduled backup once when due and applies the retention (Rust scheduler)', async () => {
     await put('/backup/settings', settings({ schedule: { mode: 'daily', time: dueNow() }, keepCount: 1, keepDays: 0, verifyAfterBackup: false })).expect(200);
     schedulerOn(true);
     const scheduled = async () => ((await get('/backup/backups').expect(200)).body as Entry[]).filter((e) => e.trigger === 'scheduled');
@@ -307,7 +307,7 @@ describe('backup', { timeout: 120_000 }, () => {
     await put('/backup/settings', settings()).expect(200);
   });
 
-  it.runIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('reports a failed backup by task and e-mail (Rust scheduler)', async () => {
+  it('reports a failed backup by task and e-mail (Rust scheduler)', async () => {
     await put('/core/settings/smtp', { host: 'smtp.example.org', sender: 'forga@example.org' }).expect(200);
     const role = await post('/core/roles', { name: 'Sicherung melden', permissions: ['backup.notify'] }).expect(201);
     await post('/core/users', { username: 'it-betreuer', displayName: 'IT-Betreuer', email: 'it@example.org', password: 'it-passwort-123', roles: [{ roleId: role.body.id, departmentId: null }] }).expect(201);
@@ -489,6 +489,8 @@ describe('backup', { timeout: 120_000 }, () => {
       expect(existsSync(join(root, 'forga', real.fileName!))).toBe(true);
       expect(await restores.deleteExpiredRealData(new Date(Date.now() + 8 * 86_400_000))).toBe(true);
       expect(existsSync(join(root, 'forga', real.fileName!))).toBe(false);
+      // The Rust server drops its version table with the schemas (jobs.rs, `delete_expired_real_data`): the migrator then builds an empty database.
+      await test.app.get(EntityManager).fork().getConnection().execute('drop table if exists public.forga_schema_migrations');
       await test.app.close();
       test = await startTestApp({}, { keepDatabase: true });
       expect((await test.http.get('/api/core/setup').expect(200)).body).toMatchObject({ required: true, stage: 'test' });

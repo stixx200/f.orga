@@ -1,10 +1,11 @@
 /**
  * Boots (or reuses) a production-like e2e instance for Playwright `webServer` / Nx Agent shards:
- * build outputs must already exist (Nx `dependsOn` / remote cache); recreates the DB, starts the server, seeds, then
+ * build outputs (frontends, Rust binary) must already exist (Nx `dependsOn`); recreates the DB, starts the Rust server
+ * (it migrates the schema itself), seeds, then
  * stays alive until killed. Locally, if the instance already answers, keeps the process alive so Playwright has a managed
  * `webServer` (or exits when `FORGA_E2E_SERVE_EXIT_IF_UP=1`).
  *
- * Set `FORGA_E2E_KEEP=1` to leave the Node server running after this process exits (local multi-project runs). In CI
+ * Set `FORGA_E2E_KEEP=1` to leave the server running after this process exits (local multi-project runs). In CI
  * (`CI` set) every Atomizer shard kills whatever still answers on the e2e port, recreates the database and seeds, so
  * login locks and demo mutations cannot poison the next shard.
  */
@@ -96,12 +97,12 @@ function webDirectory(): string {
   return web;
 }
 
-/** `FORGA_E2E_RUST_BIN=<path of forga-server>`: run the e2e tests against the Rust backend instead of the Node one. */
-const RUST_BIN = process.env['FORGA_E2E_RUST_BIN'];
+/** The Rust server: `FORGA_E2E_RUST_BIN=<path of forga-server>`, default the release build in `rust/target`. */
+const RUST_BIN = process.env['FORGA_E2E_RUST_BIN'] ?? join(ROOT, 'rust/target/release/forga-server');
 
-function startServer(env: NodeJS.ProcessEnv, rust = false): ChildProcess {
-  const log = createWriteStream(join(OUT, rust ? 'server-rust.log' : 'server.log'));
-  const server = spawn(rust ? (RUST_BIN as string) : process.execPath, rust ? [] : ['apps/server/dist/main.js'], {
+function startServer(env: NodeJS.ProcessEnv): ChildProcess {
+  const log = createWriteStream(join(OUT, 'server.log'));
+  const server = spawn(RUST_BIN, [], {
     cwd: ROOT,
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -140,8 +141,11 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (!existsSync(join(ROOT, 'apps/server/dist/main.js')) || !existsSync(join(ROOT, 'apps/shell/dist'))) {
-    throw new Error('e2e-serve: build outputs missing; run builds (or rely on Nx dependsOn / remote cache) before starting.');
+  if (!existsSync(RUST_BIN)) {
+    throw new Error(`e2e-serve: Rust server binary missing (${RUST_BIN}); run \`cargo build --release\` in rust/ or set FORGA_E2E_RUST_BIN.`);
+  }
+  if (!existsSync(join(ROOT, 'apps/shell/dist'))) {
+    throw new Error('e2e-serve: frontend build outputs missing; run the builds (or rely on Nx dependsOn) before starting.');
   }
 
   mkdirSync(OUT, { recursive: true });
@@ -157,7 +161,6 @@ async function main(): Promise<void> {
   const setupToken = randomBytes(16).toString('hex');
   const web = webDirectory();
   const serverEnv = {
-    NODE_ENV: 'production',
     PORT: String(PORT),
     DATABASE_URL,
     FORGA_WEB_DIR: web,
@@ -177,16 +180,7 @@ async function main(): Promise<void> {
     FORGA_BACKUP_ROOT: BACKUP_ROOT,
     FORGA_IMPORT_URL_ALLOW_PRIVATE: 'true',
   };
-  if (RUST_BIN && !TEMPLATE_DB) {
-    // The Rust server does not migrate: the Node server creates the schema once, then the Rust server takes over.
-    const migrator = startServer(serverEnv);
-    await waitForServer(migrator);
-    await new Promise<void>((done) => {
-      migrator.on('exit', () => done());
-      migrator.kill('SIGTERM');
-    });
-  }
-  const server = startServer(serverEnv, Boolean(RUST_BIN));
+  const server = startServer(serverEnv);
 
   const stop = () => {
     if (server.exitCode === null) {

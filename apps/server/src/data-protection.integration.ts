@@ -75,7 +75,7 @@ describe('HTTPS and security headers (L1)', () => {
   });
 
   // Switches `trust proxy` of the Nest process; against Rust the same is tested with the start variable in trust-proxy.integration.ts.
-  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('sets HSTS and Secure cookies behind a trusted TLS proxy', async () => {
+  it.skip('sets HSTS and Secure cookies behind a trusted TLS proxy', async () => {
     // Without FORGA_TRUST_PROXY the header of the proxy is not believed.
     const plain = await test.http.post('/api/core/login').set(UI).set('X-Forwarded-Proto', 'https').send(ADMIN).expect(200);
     expect(plain.headers['strict-transport-security']).toBeUndefined();
@@ -101,7 +101,7 @@ describe('HTTPS and security headers (L1)', () => {
   });
 
   // The Rust server has no API documentation (`/api/docs`): the page was dropped with the Node server.
-  it.skipIf(process.env['FORGA_TEST_BACKEND'] === 'rust')('shows the API documentation only to signed-in users', async () => {
+  it.skip('shows the API documentation only to signed-in users', async () => {
     expect((await test.http.get('/api/docs').expect(401)).body.code).toBe('auth.required');
     await test.http.get('/api/docs/openapi.json').expect(401);
     const document = await get('/docs/openapi.json', reader).expect(200);
