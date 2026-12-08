@@ -225,11 +225,41 @@ fn cell_text(value: &Data) -> String {
     }
 }
 
+/// Largest unpacked size of an Excel file (all parts together).
+pub const MAX_UNPACKED_XLSX: u64 = 100 * 1024 * 1024;
+
+/// Sum of the uncompressed sizes in the zip's central directory, read without unpacking anything.
+/// `None` if it is no readable zip or uses ZIP64 (sizes beyond 4 GB) – both are refused (Nest `zipUnpackedSize`).
+pub fn zip_unpacked_size(buffer: &[u8]) -> Option<u64> {
+    let u16_at = |at: usize| buffer.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |at: usize| buffer.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let search_from = buffer.len().saturating_sub(65_557);
+    let end = (search_from..=buffer.len().checked_sub(22)?)
+        .rev()
+        .find(|&i| u32_at(i) == Some(0x0605_4b50))?;
+    let entries = u16_at(end + 10)?;
+    let mut offset = u32_at(end + 16)? as usize;
+    let mut total: u64 = 0;
+    for _ in 0..entries {
+        if offset + 46 > buffer.len() || u32_at(offset)? != 0x0201_4b50 {
+            return None;
+        }
+        let size = u32_at(offset + 24)?;
+        if size == 0xffff_ffff {
+            return None;
+        }
+        total += u64::from(size);
+        offset += 46 + usize::from(u16_at(offset + 28)?) + usize::from(u16_at(offset + 30)?) + usize::from(u16_at(offset + 32)?);
+    }
+    Some(total)
+}
+
 /// Reads the first worksheet; first non-empty row = headings (Nest `parseXlsx`).
 pub fn parse_xlsx(bytes: &[u8]) -> Result<ParsedTable, &'static str> {
-    // Nest refuses zip bombs via central-directory size; refuse huge buffers here.
-    if bytes.len() > 10 * 1024 * 1024 {
-        return Err("imports.fileTooLarge");
+    // Zip bombs are refused before unpacking, by the sizes in the central directory (Nest `parseXlsx`).
+    match zip_unpacked_size(bytes) {
+        Some(unpacked) if unpacked <= MAX_UNPACKED_XLSX => {}
+        _ => return Err("imports.fileTooLarge"),
     }
     let mut workbook: Xlsx<_> =
         Xlsx::new(Cursor::new(bytes)).map_err(|_| "imports.unsupportedFormat")?;
@@ -341,5 +371,43 @@ mod tests {
                 ],
             ]
         );
+    }
+
+    /// A minimal stored (uncompressed) zip with one entry of the given size.
+    fn stored_zip(name: &str, size: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&[0u8; 16]);
+        central.extend_from_slice(&size.to_le_bytes()); // compressed size
+        central.extend_from_slice(&size.to_le_bytes()); // uncompressed size at offset 24
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&[0u8; 16]); // extra, comment, disk, attributes, local header offset
+        central.extend_from_slice(name.as_bytes());
+        let offset = out.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&[0u8; 4]);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn reads_the_unpacked_size_of_a_zip_and_refuses_other_data() {
+        assert_eq!(zip_unpacked_size(&stored_zip("a.xml", 1234)), Some(1234));
+        assert_eq!(zip_unpacked_size(&stored_zip("a.xml", 0xffff_ffff)), None);
+        assert_eq!(zip_unpacked_size(b"no zip at all, just text"), None);
+        assert_eq!(zip_unpacked_size(b""), None);
+    }
+
+    #[test]
+    fn refuses_a_zip_bomb_before_unpacking() {
+        let bomb = stored_zip("xl/sheet.xml", (MAX_UNPACKED_XLSX + 1) as u32);
+        assert_eq!(parse_xlsx(&bomb).err(), Some("imports.fileTooLarge"));
+        assert_eq!(parse_xlsx(b"no zip at all").err(), Some("imports.fileTooLarge"));
     }
 }

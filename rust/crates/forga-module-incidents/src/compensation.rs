@@ -183,3 +183,111 @@ pub fn effective_times(
         entry_to.unwrap_or(inherited_to),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn settings() -> Value {
+        json!({
+            "rounding": "started-hour",
+            "minimumHours": null,
+            "standbyHours": 1.0,
+            "compensateDuringWorkingHours": false,
+            "rates": [
+                { "kind": "incident", "amount": 12.5, "validFrom": "2020-01-01" },
+                { "kind": "incident", "amount": 15, "validFrom": "2025-07-01" },
+                { "kind": "standby", "amount": 15, "validFrom": "2025-07-01" },
+            ],
+            "allowances": [{ "key": "dirt", "name": { "de": "Schmutzzulage", "en": "Dirt allowance" }, "amount": 5 }],
+        })
+    }
+
+    #[derive(Default)]
+    struct Entry {
+        guest: bool,
+        standby: bool,
+        during_working_hours: bool,
+        allowances: Vec<String>,
+        amount_override: Option<(f64, String)>,
+    }
+
+    fn compute(from: &str, to: &str, entry: Entry, settings: &Value) -> Compensation {
+        compute_compensation(from, to, entry.guest, entry.standby, entry.during_working_hours, &entry.allowances, entry.amount_override, settings, "incident")
+    }
+
+    #[test]
+    fn counts_started_hours() {
+        assert_eq!(billable_hours("2026-10-21T13:05:00+02:00", "2026-10-21T14:10:00+02:00", "started-hour"), 2.0);
+        assert_eq!(billable_hours("2026-10-21T13:00:00+02:00", "2026-10-21T14:00:00+02:00", "started-hour"), 1.0);
+        assert_eq!(billable_hours("2026-10-21T13:00:00+02:00", "2026-10-21T13:00:00+02:00", "started-hour"), 0.0);
+    }
+
+    #[test]
+    fn supports_half_hours_and_exact_minutes() {
+        assert_eq!(billable_hours("2026-10-21T13:05:00+02:00", "2026-10-21T14:10:00+02:00", "started-half-hour"), 1.5);
+        assert_eq!(billable_hours("2026-10-21T13:00:00+02:00", "2026-10-21T13:45:00+02:00", "exact-minutes"), 0.75);
+    }
+
+    #[test]
+    fn uses_the_rate_valid_on_the_day() {
+        let s = settings();
+        let rates = s["rates"].as_array().unwrap();
+        assert_eq!(rate_on(rates, "incident", "2025-06-30"), Some(12.5));
+        assert_eq!(rate_on(rates, "incident", "2025-07-01"), Some(15.0));
+        assert_eq!(rate_on(rates, "standby", "2025-01-01"), None);
+    }
+
+    #[test]
+    fn takes_the_date_in_europe_berlin() {
+        assert_eq!(local_date("2025-06-30T22:30:00Z"), "2025-07-01");
+    }
+
+    #[test]
+    fn multiplies_started_hours_with_the_rate_and_adds_allowances() {
+        let entry = Entry { allowances: vec!["dirt".into(), "unknown".into()], ..Default::default() };
+        let result = compute("2026-10-21T13:05:00+02:00", "2026-10-21T15:50:00+02:00", entry, &settings());
+        assert_eq!((result.hours, result.rate, result.allowances, result.amount, result.overridden), (3.0, Some(15.0), 5.0, 50.0, false));
+    }
+
+    #[test]
+    fn pays_standby_always_with_the_configured_hours() {
+        let result = compute("2026-10-21T13:05:00+02:00", "2026-10-21T18:00:00+02:00", Entry { standby: true, ..Default::default() }, &settings());
+        assert_eq!((result.hours, result.rate, result.amount), (1.0, Some(15.0), 15.0));
+    }
+
+    #[test]
+    fn counts_at_least_the_minimum_duration_but_not_for_standby() {
+        let mut minimum = settings();
+        minimum["rounding"] = json!("exact-minutes");
+        minimum["minimumHours"] = json!(2.0);
+        let short = compute("2026-10-21T13:00:00+02:00", "2026-10-21T13:20:00+02:00", Entry::default(), &minimum);
+        assert_eq!((short.hours, short.amount), (2.0, 30.0));
+        assert_eq!(compute("2026-10-21T13:00:00+02:00", "2026-10-21T15:30:00+02:00", Entry::default(), &minimum).hours, 2.5);
+        assert_eq!(compute("2026-10-21T13:00:00+02:00", "2026-10-21T13:20:00+02:00", Entry { standby: true, ..Default::default() }, &minimum).hours, 1.0);
+    }
+
+    #[test]
+    fn pays_nothing_during_working_hours_or_to_guests() {
+        let working = compute("2026-10-21T13:00:00+02:00", "2026-10-21T15:00:00+02:00", Entry { during_working_hours: true, ..Default::default() }, &settings());
+        let guest = compute("2026-10-21T13:00:00+02:00", "2026-10-21T15:00:00+02:00", Entry { guest: true, ..Default::default() }, &settings());
+        assert_eq!(working.amount, 0.0);
+        assert_eq!(guest.amount, 0.0);
+    }
+
+    #[test]
+    fn compensates_working_hours_when_the_statute_says_so() {
+        let mut paid = settings();
+        paid["compensateDuringWorkingHours"] = json!(true);
+        let result = compute("2026-10-21T13:00:00+02:00", "2026-10-21T15:00:00+02:00", Entry { during_working_hours: true, ..Default::default() }, &paid);
+        assert!(result.amount > 0.0);
+    }
+
+    #[test]
+    fn respects_a_manual_override() {
+        let entry = Entry { amount_override: Some((90.0, "Pauschale".into())), ..Default::default() };
+        let result = compute("2026-10-21T13:00:00+02:00", "2026-10-21T15:00:00+02:00", entry, &settings());
+        assert_eq!((result.hours, result.rate, result.amount, result.overridden), (2.0, Some(15.0), 90.0, true));
+    }
+}

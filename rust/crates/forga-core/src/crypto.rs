@@ -124,4 +124,14 @@ mod tests {
         assert_eq!(stored[0], 1);
         assert_eq!(decrypt_bytes(&stored, &key).as_deref(), Some(b"%PDF-access".as_ref()));
     }
+
+    #[test]
+    fn files_are_encrypted_and_wrong_key_or_damaged_data_fails() {
+        let key = [11u8; 32];
+        let stored = encrypt_bytes(b"%PDF-1.7 Inhalt", &key).unwrap();
+        assert!(!String::from_utf8_lossy(&stored).contains("PDF"));
+        assert_eq!(decrypt_bytes(&stored, &key).as_deref(), Some(b"%PDF-1.7 Inhalt".as_ref()));
+        assert_eq!(decrypt_bytes(&stored, &[12u8; 32]), None);
+        assert_eq!(decrypt_bytes(b"kaputt", &key), None);
+    }
 }

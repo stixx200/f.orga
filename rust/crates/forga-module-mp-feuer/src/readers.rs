@@ -500,12 +500,14 @@ fn release_status(text: &str) -> &'static str {
     }
 }
 
+/// Nest `key.replace(/^#\w*\s*/, '').trim()`: `\w` is ASCII only, the prefix must start the untrimmed text.
 fn strip_stat_prefix(key: &str) -> &str {
-    let t = key.trim();
-    if let Some(rest) = t.strip_prefix('#') {
-        rest.trim_start_matches(|c: char| c.is_alphanumeric()).trim()
-    } else {
-        t
+    match key.strip_prefix('#') {
+        Some(rest) => rest
+            .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            .trim_start()
+            .trim(),
+        None => key.trim(),
     }
 }
 
@@ -514,9 +516,12 @@ fn statistics_columns(key: &str, rescued: &str, dead: &str, animals: &str, incid
     if text.is_empty() {
         return Map::new();
     }
+    // Nest `Number.isInteger(n) && n > 0 ? n : 0`.
     let count = |v: &str| -> i64 {
-        let n: i64 = v.trim().parse().unwrap_or(0);
-        if n > 0 { n } else { 0 }
+        match v.trim().parse::<f64>() {
+            Ok(n) if n.is_finite() && n.fract() == 0.0 && n > 0.0 && n < 9e15 => n as i64,
+            _ => 0,
+        }
     };
     let traffic = incident_type.to_lowercase().contains("verkehrsunfall");
     let flag = |b: bool| if b { "ja" } else { "nein" };
@@ -553,20 +558,21 @@ fn statistics_columns(key: &str, rescued: &str, dead: &str, animals: &str, incid
         "false-alarm"
     } else if text.to_lowercase().starts_with("th") {
         static TH: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-        let th = TH.get_or_init(|| Regex::new(r"(?i)^th\s*(\d)").unwrap());
-        if let Some(c) = th.captures(text) {
-            technical = match &c[1] {
-                "1" => "rescue-persons",
-                "2" => "hazardous-materials",
-                "3" => "oil-trace",
-                "4" => "animal-rescue",
-                "5" => "insects",
-                "6" => "flood-weather",
-                "7" => "storm",
-                "8" => "other",
-                _ => return Map::new(),
-            }
-            .into();
+        let th = TH.get_or_init(|| Regex::new(r"(?i)^th\s*([0-9])").unwrap());
+        // Nest: a number without a category (TH0, TH9) still falls through to the "Überland" test.
+        let category = th.captures(text).and_then(|c| match &c[1] {
+            "1" => Some("rescue-persons"),
+            "2" => Some("hazardous-materials"),
+            "3" => Some("oil-trace"),
+            "4" => Some("animal-rescue"),
+            "5" => Some("insects"),
+            "6" => Some("flood-weather"),
+            "7" => Some("storm"),
+            "8" => Some("other"),
+            _ => None,
+        });
+        if let Some(category) = category {
+            technical = category.into();
             "technical-assistance"
         } else if text.to_lowercase().contains("überland") || text.to_lowercase().contains("ueberland") {
             technical = "other".into();
@@ -922,4 +928,143 @@ pub fn read_incidents(archives: &[TransferArchive]) -> Vec<Value> {
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn archive(tables: &[(&str, Vec<HashMap<String, String>>)]) -> TransferArchive {
+        TransferArchive::from_tables("test", "Test", tables)
+    }
+
+    fn device(values: &[(&str, &str)]) -> HashMap<String, String> {
+        let mut row: HashMap<String, String> = [
+            ("GAS_ID", uuid::Uuid::now_v7().to_string()),
+            ("GAS_NR", "1".into()),
+            ("GAS_STATUS", String::new()),
+            ("GAS_ARCHIV_DAT", String::new()),
+            ("GAS_TYP", String::new()),
+            ("GAS_GRUPPE", "Gruppe".into()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        for (key, value) in values {
+            row.insert(format!("GAS_{key}"), value.to_string());
+        }
+        row
+    }
+
+    fn types(rows: &[Value]) -> Vec<String> {
+        rows.iter().map(|r| r["values"]["type"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn names_the_equipment_type_after_the_model_where_a_designation_has_several_models() {
+        let rows = read_equipment(&[
+            archive(&[(
+                "GAS_STAMM",
+                vec![
+                    device(&[("BEZEICHNUNG", "Feuerlöscher"), ("TYP", "12kg ABC Pulver")]),
+                    device(&[("BEZEICHNUNG", "Feuerlöscher"), ("TYP", "5kg B Kohlendioxid")]),
+                    device(&[("BEZEICHNUNG", "Feuerlöscher"), ("TYP", "")]),
+                    device(&[("BEZEICHNUNG", "AirGo"), ("TYP", "")]),
+                    device(&[("BEZEICHNUNG", "Kombinationsfilter"), ("TYP", "10097232")]),
+                ],
+            )]),
+            archive(&[("GAS_STAMM", vec![device(&[("BEZEICHNUNG", "Feuerlöscher"), ("TYP", "5kg B Kohlendioxid")])])]),
+        ]);
+        assert_eq!(
+            types(&rows),
+            vec![
+                "Feuerlöscher 12kg ABC Pulver",
+                "Feuerlöscher 5kg B Kohlendioxid",
+                "Feuerlöscher",
+                "AirGo",
+                "Kombinationsfilter",
+                "Feuerlöscher 5kg B Kohlendioxid",
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_the_designation_as_name_and_leaves_out_retired_devices_when_counting_models() {
+        let rows = read_equipment(&[archive(&[(
+            "GAS_STAMM",
+            vec![
+                device(&[("BEZEICHNUNG", "Altair-CO"), ("TYP", "Altair CO 30/60ppm")]),
+                device(&[("BEZEICHNUNG", "Altair-CO"), ("TYP", "ALTAIR 2X CO"), ("STATUS", "außer Betrieb")]),
+            ],
+        )])]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["values"]["name"], "Altair-CO");
+        assert_eq!(rows[0]["values"]["type"], "Altair-CO");
+    }
+
+    fn columns(key: &str, rescued: &str, dead: &str, animals: &str, incident_type: &str) -> Map<String, Value> {
+        statistics_columns(key, rescued, dead, animals, incident_type)
+    }
+
+    fn of(map: &Map<String, Value>, field: &str) -> String {
+        map.get(field).and_then(Value::as_str).unwrap_or("<missing>").to_string()
+    }
+
+    #[test]
+    fn reads_fires_by_size() {
+        for (key, size) in [("#L Kleinbrände A", "small-a"), ("#L Kleinbrände B", "small-b"), ("#L Mittelbrände", "medium"), ("#L Großbrände", "large")] {
+            let c = columns(key, "", "", "", "");
+            assert_eq!((of(&c, "mainType"), of(&c, "fireSize")), ("fire".to_string(), size.to_string()), "{key}");
+        }
+    }
+
+    #[test]
+    fn reads_technical_assistance_with_counts_and_traffic_accidents() {
+        let c = columns("#L TH1-Menschenrettung\n", "2", "1", "", "Verkehrsunfall");
+        assert_eq!(of(&c, "mainType"), "technical-assistance");
+        assert_eq!(of(&c, "technicalCategory"), "rescue-persons");
+        assert_eq!((of(&c, "rescued"), of(&c, "dead")), ("2".to_string(), "1".to_string()));
+        assert_eq!((of(&c, "trafficAccident"), of(&c, "ownMunicipality")), ("ja".to_string(), "ja".to_string()));
+        let c = columns("#L TH4-Tierrettung ohne 5", "", "", "1", "");
+        assert_eq!((of(&c, "technicalCategory"), of(&c, "animalsRescued")), ("animal-rescue".to_string(), "1".to_string()));
+        assert_eq!(of(&columns("#L TH8-sonstiger Art", "", "", "", ""), "technicalCategory"), "other");
+        let c = columns("#L TH-Überlandhilfe", "", "", "", "");
+        assert_eq!((of(&c, "technicalCategory"), of(&c, "ownMunicipality")), ("other".to_string(), "nein".to_string()));
+    }
+
+    #[test]
+    fn reads_false_alarms_and_other_incidents() {
+        let c = columns("#L Fehlalarm.BMA", "", "", "", "");
+        assert_eq!((of(&c, "mainType"), of(&c, "falseAlarmType")), ("false-alarm".to_string(), "fire-alarm-system".to_string()));
+        assert_eq!(of(&columns("#L Fehlalarm.Täuschungsalarm", "", "", "", ""), "falseAlarmType"), "good-faith");
+        assert_eq!(of(&columns("#L Sonstige Einsätze", "", "", "", ""), "mainType"), "other");
+    }
+
+    #[test]
+    fn ignores_empty_and_unknown_keys() {
+        assert!(columns("", "", "", "", "").is_empty());
+        assert!(columns("#L Irgendwas", "", "", "", "").is_empty());
+        assert!(columns("#L Fehlalarm.Unbekannt", "", "", "", "").is_empty());
+    }
+
+    #[test]
+    fn gives_the_columns_of_the_profile_incidents_personnel() {
+        let c = columns("#L TH-Überlandhilfe", "1", "", "", "");
+        assert_eq!(of(&c, "mainType"), "technical-assistance");
+        assert_eq!(of(&c, "technicalCategory"), "other");
+        assert_eq!(of(&c, "ownMunicipality"), "nein");
+        assert_eq!(of(&c, "rescued"), "1");
+    }
+
+    #[test]
+    fn follows_the_javascript_details_of_the_key_and_counts() {
+        // `/^#\w*\s*/`: only a prefix at the very start counts; `\w` is ASCII.
+        assert!(columns(" #L Mittelbrände", "", "", "", "").is_empty());
+        // A number without a category still falls through to the "Überland" test.
+        assert_eq!(of(&columns("#L TH9 Überlandhilfe", "", "", "", ""), "ownMunicipality"), "nein");
+        assert!(columns("#L TH9", "", "", "", "").is_empty());
+        // `Number.isInteger(n) && n > 0`.
+        let c = columns("#L Mittelbrände", "1.0", "-2", "x", "");
+        assert_eq!((of(&c, "rescued"), of(&c, "dead"), of(&c, "animalsRescued")), ("1".to_string(), "0".to_string(), "0".to_string()));
+    }
 }

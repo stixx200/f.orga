@@ -367,3 +367,48 @@ impl DescribeContext {
         label
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::postgres::PgPoolOptions;
+    use std::time::Duration;
+
+    /// A context whose database is unreachable: lookups of other accounts fall back to the generic texts.
+    fn ctx(language: Language) -> DescribeContext {
+        let pool = PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(200))
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap();
+        create_describe_context(pool, language, Utc::now(), "p".into(), "Erika Beispiel".into(), vec!["u".into()])
+    }
+
+    fn instant(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc)
+    }
+
+    #[tokio::test]
+    async fn formats_dates_money_booleans_and_bank_accounts_per_language() {
+        let de = ctx(Language::De);
+        assert_eq!(de.date(Some("2026-10-21")), "21.10.2026");
+        assert_eq!(de.date_of(instant("2026-10-21T22:30:00Z")), "22.10.2026");
+        assert_eq!(de.date_time_of(instant("2026-10-21T11:05:00Z")), "21.10.2026 13:05");
+        assert_eq!(de.money(Some(12.5)), "12,50\u{00a0}€");
+        assert_eq!(de.yes_no(Some(true)), "ja");
+        assert_eq!(de.iban(Some("DE02 1203 0000 0000 2020 51")), "IBAN endet auf 2051");
+        assert_eq!(de.value(Some("")), "–");
+        let en = ctx(Language::En);
+        assert_eq!(en.date(Some("2026-10-21")), "21 Oct 2026");
+        assert_eq!(en.yes_no(Some(false)), "no");
+        assert_eq!(en.money(Some(12.5)), "€12.50");
+    }
+
+    #[tokio::test]
+    async fn names_the_person_itself_own_changes_as_you_and_nobody_else_by_name() {
+        let de = ctx(Language::De);
+        assert_eq!(de.person(Some("p")).await, "Erika Beispiel");
+        assert_eq!(de.person(Some("q")).await, "andere Person");
+        assert_eq!(de.actor(Some("u")).await, "Sie selbst");
+        assert_eq!(de.actor(None).await, "automatisch (System)");
+    }
+}

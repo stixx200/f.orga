@@ -1141,6 +1141,151 @@ mod tests {
         assert_eq!(clean_text("Musterstadt brannte", &["Muster".to_string()], "[x]"), "Musterstadt brannte");
     }
 
+    fn location() -> Value {
+        json!({ "street": "Hauptstraße", "houseNumber": "12", "postalCode": "89073", "city": "Musterstadt", "district": "Mitte", "object": "Lagerhalle Weber", "addition": "" })
+    }
+
+    fn incident() -> ExportIncident {
+        ExportIncident {
+            dispatch_number: "2026-4711".into(),
+            alarm_keyword: "B3".into(),
+            keyword_name: "Gebäudebrand".into(),
+            alarm_message: "Rauch aus Dach".into(),
+            alarmed_at: "2026-03-10T13:07:00Z".into(),
+            location: location(),
+            statistics: Some(json!({ "mainType": "fire", "ownMunicipality": true, "fireSize": "medium" })),
+        }
+    }
+
+    fn report() -> ExportReport {
+        ExportReport {
+            number: "2026-017".into(),
+            primary: true,
+            owner: "Abteilung Mitte".into(),
+            alarmed_at: "2026-03-10T13:07:00Z".into(),
+            ended_at: Some("2026-03-10T15:41:00Z".into()),
+            returned_at: "2026-03-10T16:05:00Z".into(),
+            incident_commander: "Karl Kommandeur".into(),
+            author: "Anna Autorin".into(),
+            personnel: vec![
+                ExportPerson { name: "Keller, Jonas".into(), guest: false, place: "LF 16/12".into(), function: "Maschinist".into(), breathing_apparatus: true },
+                ExportPerson { name: "Max Gast".into(), guest: true, place: "LF 16/12".into(), function: String::new(), breathing_apparatus: false },
+            ],
+            vehicles: vec!["LF 16/12".into()],
+            situation: "Eigentümer Erika Mustermann (Hauptstraße 12, Tel. 0731 123456, erika@example.org) meldet Rauch. Jonas Keller geht unter Atemschutz vor, Kennzeichen MU-XY 12 steht davor.".into(),
+            actions: "Brandbekämpfung durch Keller. Karl Kommandeur leitet.".into(),
+            cause: "Defekt".into(),
+            equipment: String::new(),
+            parties: vec![ExportParty { role: "owner".into(), name: "Erika Mustermann".into(), street: "Hauptstraße 12".into() }],
+            agencies: vec![ExportAgency { organization: "Polizei".into(), forces: Some(2), vehicles: Some(1) }],
+            injured: 1,
+            killed: 0,
+        }
+    }
+
+    /// All text of the blocks (Nest `textOf`).
+    fn text_of(blocks: &[Block]) -> String {
+        let mut out: Vec<String> = Vec::new();
+        for block in blocks {
+            match block {
+                Block::Title(t) | Block::Heading(t) | Block::Paragraph(t) | Block::BoldParagraph(t) | Block::Small(t) | Block::Warning(t) | Block::Right(t) => out.push(t.clone()),
+                Block::Lines(l) | Block::Bullets(l) => out.extend(l.iter().cloned()),
+                Block::KeyValue(rows) => {
+                    for (k, v) in rows {
+                        out.push(k.clone());
+                        out.push(v.clone());
+                    }
+                }
+                Block::Table { headers, rows } => {
+                    out.extend(headers.iter().cloned());
+                    for row in rows {
+                        out.extend(row.iter().cloned());
+                    }
+                }
+                Block::Spacer(_) => {}
+            }
+        }
+        out.join("\n")
+    }
+
+    fn assert_absent(content: &str, forbidden: &[&str]) {
+        for word in forbidden {
+            assert!(!content.contains(word), "unexpected {word:?} in:\n{content}");
+        }
+    }
+
+    fn assert_present(content: &str, expected: &[&str]) {
+        for word in expected {
+            assert!(content.contains(word), "missing {word:?} in:\n{content}");
+        }
+    }
+
+    #[test]
+    fn blacks_out_names_mail_phone_address_and_plate_of_a_report() {
+        let r = report();
+        let out = clean_text(&r.situation, &["Keller, Jonas".to_string(), "Erika Mustermann".to_string()], "[x]");
+        assert_absent(&out, &["Erika", "Mustermann", "Jonas", "Keller", "erika@example.org", "0731 123456", "Hauptstraße 12", "MU-XY 12"]);
+        assert!(out.contains("[x]"));
+        assert!(out.contains("Rauch"));
+    }
+
+    #[test]
+    fn keeps_words_that_only_contain_a_name_next_to_a_match() {
+        assert_eq!(clean_text("Kellerbrand im Keller", &["Keller".to_string()], "[x]"), "Kellerbrand im [x]");
+    }
+
+    #[test]
+    fn redacted_export_has_no_names_personal_times_or_addresses() {
+        let content = text_of(&redacted_content(&incident(), &[report()], "de", false));
+        assert_absent(&content, &["Keller", "Jonas", "Max Gast", "Kommandeur", "Autorin", "Mustermann", "Hauptstraße 12", "Lagerhalle", "13:12", "13:20", "14:12", "14:20"]);
+    }
+
+    #[test]
+    fn redacted_export_shows_crew_as_numbers_party_roles_and_coarse_location() {
+        let content = text_of(&redacted_content(&incident(), &[report()], "de", false));
+        assert_present(&content, &["Maschinist", "Eigentümer/in", "Hauptstraße, Mitte"]);
+        assert_eq!(coarse_location(&location()), "Hauptstraße, Mitte");
+    }
+
+    #[test]
+    fn redacted_export_leaves_out_free_texts_unless_asked_for_then_cleaned() {
+        let content = text_of(&redacted_content(&incident(), &[report()], "de", false));
+        assert_absent(&content, &["Rauch gemeldet"]);
+        assert_present(&content, &["nicht enthalten"]);
+        let with_narrative = text_of(&redacted_content(&incident(), &[report()], "de", true));
+        assert_present(&with_narrative, &["Brandbekämpfung durch [geschwärzt]"]);
+        assert_absent(&with_narrative, &["Keller", "Mustermann", "erika@example.org", "0731", "MU-XY"]);
+    }
+
+    #[test]
+    fn summary_has_incident_features_but_no_personnel_times_or_persons() {
+        let content = text_of(&summary_content(&incident(), &report(), "de"));
+        assert_present(&content, &["2026-4711", "Gebäudebrand", "Rauch aus Dach", "LF 16/12", "Defekt", "Polizei", "Brandbekämpfung durch"]);
+        assert_absent(&content, &["Jonas", "Keller", "Max Gast", "Maschinist", "Kommandeur", "Autorin", "Erika", "Mustermann", "erika@example.org", "0731", "MU-XY", "13:12", "13:20", "15:41"]);
+        let clock = Regex::new(r"\d{1,2}:\d{2}").unwrap();
+        assert!(!clock.is_match(&content), "clock time in:\n{content}");
+    }
+
+    #[test]
+    fn insurance_confirms_date_place_keyword_number_and_vehicles() {
+        let now = DateTime::parse_from_rfc3339("2026-03-12T08:00:00Z").unwrap().with_timezone(&Utc);
+        let content = text_of(&insurance_content(&incident(), &[report()], "Freiwillige Feuerwehr Musterstadt", "Muster Versicherung AG", "de", now));
+        assert_present(&content, &["Freiwillige Feuerwehr Musterstadt", "Hauptstraße 12", "B3 – Gebäudebrand", "2026-4711", "LF 16/12", "Muster Versicherung AG", "Kommandant/in"]);
+    }
+
+    #[test]
+    fn insurance_names_no_person_and_tells_nothing_of_the_course() {
+        let now = DateTime::parse_from_rfc3339("2026-03-12T08:00:00Z").unwrap().with_timezone(&Utc);
+        let content = text_of(&insurance_content(&incident(), &[report()], "Freiwillige Feuerwehr Musterstadt", "Muster Versicherung AG", "de", now));
+        assert_absent(&content, &["Keller", "Jonas", "Gast", "Kommandeur", "Autorin", "Mustermann", "Rauch gemeldet", "Brandbekämpfung", "Defekt"]);
+    }
+
+    #[test]
+    fn insurance_without_recipient_has_no_issued_for_line() {
+        let content = text_of(&insurance_content(&incident(), &[report()], "FFW", "", "de", Utc::now()));
+        assert!(!content.contains("ausgestellt für"));
+    }
+
     #[test]
     fn coarse_location_drops_house_number() {
         let l = json!({ "street": "Hauptstraße", "houseNumber": "12", "city": "Musterstadt", "district": "" });

@@ -1936,4 +1936,56 @@ mod tests {
         assert_eq!(out[0].values["department"], "Neu");
         assert_eq!(out[0].values["unit"], "duty-officer");
     }
+
+    /// The report row carries the dispatch number, the personnel rows only the key of the report.
+    fn report_row(n: u32, dispatch_number: &str, person_name: &str) -> NumberedRow {
+        row(
+            n,
+            &[
+                ("dispatchNumber", if person_name.is_empty() { dispatch_number } else { "" }),
+                ("personName", person_name),
+                ("department", "Abt. A"),
+                ("incidentNumber", dispatch_number),
+                ("begin", "2026-01-01 10:00"),
+            ],
+        )
+    }
+
+    fn incident_numbers(parts: &[Vec<NumberedRow>]) -> Vec<Vec<String>> {
+        parts.iter().map(|p| p.iter().map(|r| r.values["incidentNumber"].clone()).collect()).collect()
+    }
+
+    #[test]
+    fn fills_parts_up_to_the_size_and_keeps_the_rows_of_an_incident_together() {
+        let rows = vec![
+            report_row(1, "1", ""),
+            report_row(2, "1", "A"),
+            report_row(3, "2", ""),
+            report_row(4, "2", "B"),
+            report_row(5, "3", ""),
+            report_row(6, "1", "C"),
+        ];
+        let parts = split_into_parts(rows, 3, Groups::Incidents);
+        assert_eq!(incident_numbers(&parts), vec![vec!["1", "1", "1"], vec!["2", "2", "3"]]);
+    }
+
+    #[test]
+    fn puts_a_group_larger_than_the_size_into_a_part_of_its_own() {
+        let rows = vec![
+            report_row(1, "9", ""),
+            report_row(2, "1", ""),
+            report_row(3, "1", "A"),
+            report_row(4, "1", "B"),
+            report_row(5, "2", ""),
+        ];
+        let parts = split_into_parts(rows, 2, Groups::Incidents);
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), vec![1, 3, 1]);
+    }
+
+    #[test]
+    fn splits_rows_without_groups_freely() {
+        let rows = vec![report_row(1, "1", ""), report_row(2, "1", ""), report_row(3, "1", "")];
+        assert_eq!(split_into_parts(rows, 2, Groups::None).iter().map(Vec::len).collect::<Vec<_>>(), vec![2, 1]);
+    }
 }
+
