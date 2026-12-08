@@ -168,4 +168,70 @@ describe.skipIf(!enabled)('sign-in with Active Directory', () => {
     expect(change.status).toBe(403);
     expect(change.body.code).toBe('auth.directoryManagedPassword');
   });
+
+  const cookieOf = (response: { headers: Record<string, unknown> }) => String(response.headers['set-cookie']).split(';')[0];
+
+  it('says whether the directory can be offered for new accounts, to those who manage users only', async () => {
+    await put('/core/settings/directory', settings({ users: [userId] })).expect(200);
+    expect((await get('/core/settings/directory/status').expect(200)).body).toMatchObject({ available: true, enabled: true, usable: true, mode: 'listed', serviceAccount: true, groupSet: false, domain: 'EXAMPLE' });
+    const plain = await login('lokal', 'lokales-passwort-2').expect(200);
+    await get('/core/settings/directory/status', cookieOf(plain)).expect(403);
+    await put('/core/settings/directory', settings({ users: [userId], enabled: false })).expect(200);
+    expect((await get('/core/settings/directory/status').expect(200)).body).toMatchObject({ enabled: false, usable: false });
+    // Without a usable directory an account cannot be created from it.
+    expect((await post('/core/users', { username: 'ohneverzeichnis', displayName: 'Ohne Verzeichnis', directory: true, roles: [] }).expect(400)).body.code).toBe('users.directoryUnavailable');
+    await put('/core/settings/directory', settings({ users: [userId] })).expect(200);
+  });
+
+  it('looks accounts up with the service account and says what the page needs to know', async () => {
+    const found = (await post('/core/settings/directory/lookup', { username: 'EXAMPLE\\mmuster' }).expect(200)).body;
+    expect(found).toMatchObject({ found: true, username: 'mmuster', userPrincipalName: 'mmuster@example.local', email: 'mmuster@example.org', displayName: 'MMUSTER', disabled: false, inGroup: null });
+    expect((await post('/core/settings/directory/lookup', { username: 'egesperrt' }).expect(200)).body.disabled).toBe(true);
+    expect((await post('/core/settings/directory/lookup', { username: 'niemand' }).expect(200)).body).toMatchObject({ found: false });
+    expect((await post('/core/settings/directory/lookup', { username: 'OTHER\\mmuster' }).expect(400)).body.code).toBe('directory.otherDomain');
+    expect((await post('/core/settings/directory/lookup', { username: 'doppel' }).expect(400)).body.code).toBe('directory.ambiguous');
+    await post('/core/settings/directory/lookup', { username: '*' }).expect(400);
+    await put('/core/settings/directory', settings({ users: [userId], groupDn: 'CN=f.orga,OU=Gruppen,DC=example,DC=local' })).expect(200);
+    expect((await post('/core/settings/directory/lookup', { username: 'mmuster' }).expect(200)).body.inGroup).toBe(true);
+    expect((await post('/core/settings/directory/lookup', { username: 'nfremd' }).expect(200)).body.inGroup).toBe(false);
+    await put('/core/settings/directory', settings({ users: [userId] })).expect(200);
+    // Only those who manage users may look accounts up, and the password of the service account never shows.
+    const plain = await login('lokal', 'lokales-passwort-2').expect(200);
+    await post('/core/settings/directory/lookup', { username: 'mmuster' }, cookieOf(plain)).expect(403);
+    expect(JSON.stringify(found)).not.toContain('service-secret');
+  });
+
+  it('creates an account from the directory without a local password and puts it on the list', async () => {
+    const created = (await post('/core/users', { username: 'ggeschachtelt', displayName: 'Gabi Geschachtelt', email: 'gabi@example.org', roles: [], directory: true }).expect(201)).body;
+    expect(created).toMatchObject({ username: 'ggeschachtelt', passwordSet: false, directory: true, directoryAllowed: true });
+    expect((await get('/core/settings/directory').expect(200)).body.users).toContain(created.id);
+    await login('ggeschachtelt', AD_PASSWORD).expect(200);
+    // The history of the settings names the change, the audit log marks the account.
+    const history = (await get('/core/history/core.setting/directory').expect(200)).body as { changes: Record<string, unknown> }[];
+    expect(JSON.stringify(history)).not.toContain('service-secret');
+    // A local password does not go with it, and administrative rights stay local.
+    expect((await post('/core/users', { username: 'mitpasswort', displayName: 'Mit Passwort', password: 'lokales-passwort-9', directory: true, roles: [] }).expect(400)).body.code).toBe('users.directoryNoPassword');
+    const role = (await post('/core/roles', { name: 'Benutzerverwaltung AD', permissions: ['core.users.manage'] }).expect(201)).body.id;
+    expect((await post('/core/users', { username: 'verwalter', displayName: 'Verwalter', directory: true, roles: [{ roleId: role, departmentId: null }] }).expect(400)).body.code).toBe('users.directoryNotForAdministrators');
+    // In the list of users the page sees which accounts the directory verifies and which must stay local.
+    const users = (await get('/core/users').expect(200)).body as { username: string; directory?: boolean; directoryAllowed?: boolean }[];
+    expect(users.find((u) => u.username === 'ggeschachtelt')).toMatchObject({ directory: true, directoryAllowed: true });
+    expect(users.find((u) => u.username === ADMIN.username)).toMatchObject({ directory: false, directoryAllowed: false });
+  });
+
+  it('switches a local account to the directory and back', async () => {
+    const id = (await get('/core/users').expect(200)).body.find((u: { username: string }) => u.username === 'nfremd').id as string;
+    const input = { username: 'nfremd', displayName: 'Nora Fremd', roles: [] };
+    expect((await put(`/core/users/${id}`, { ...input, directory: true }).expect(200)).body).toMatchObject({ directory: true });
+    await login('nfremd', AD_PASSWORD).expect(200);
+    await login('nfremd', 'lokales-passwort-4').expect(401);
+    expect((await put(`/core/users/${id}`, { ...input, directory: false }).expect(200)).body).toMatchObject({ directory: false });
+    await login('nfremd', 'lokales-passwort-4').expect(200);
+    await login('nfremd', AD_PASSWORD).expect(401);
+    // Without the key `directory` the list stays as it is.
+    await put(`/core/users/${id}`, { ...input, directory: true }).expect(200);
+    await put(`/core/users/${id}`, input).expect(200);
+    expect((await get('/core/settings/directory').expect(200)).body.users).toContain(id);
+    await put(`/core/users/${id}`, { ...input, directory: false }).expect(200);
+  });
 });

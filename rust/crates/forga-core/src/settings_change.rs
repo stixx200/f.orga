@@ -137,6 +137,8 @@ fn secret_fields(section: &str) -> &'static [&'static str] {
     match section {
         "smtp" => &["password"],
         "oidc" => &["clientSecret"],
+        // The password of the service account of the directory (Active Directory): never in the history either.
+        "directory" => &["bindPassword"],
         "backup.general" => &["passphraseEncrypted"],
         _ => &[],
     }

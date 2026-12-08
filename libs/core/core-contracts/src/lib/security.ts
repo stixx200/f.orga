@@ -228,6 +228,11 @@ export const UserInput = z.object({
   roles: z.array(RoleAssignmentInput).default([]),
   /** Only when creating a user or resetting the password. */
   password: Password.optional(),
+  /**
+   * Sign-in with Active Directory (only the Rust server offers it): when creating, the account has no local password;
+   * when saving, `true` or `false` switches the account between the directory and the local password.
+   */
+  directory: z.boolean().optional(),
 });
 export type UserInput = z.input<typeof UserInput>;
 
@@ -254,6 +259,10 @@ export const User = z.object({
   mfaNeeded: z.boolean(),
   roles: z.array(z.object({ roleId: z.string(), departmentId: z.string().nullable() })),
   version: z.number(),
+  /** Only with an Active Directory in use (Rust server): the directory verifies the password of this account. */
+  directory: z.boolean().optional(),
+  /** Only with an Active Directory in use: the account may sign in with it (accounts with administrative rights stay local). */
+  directoryAllowed: z.boolean().optional(),
 });
 export type User = z.infer<typeof User>;
 
