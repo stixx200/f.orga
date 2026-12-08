@@ -4,7 +4,40 @@
   "include": [],
   "references": [
     {
-      "path": "./tsconfig.app.json"
+      "path": "../../modules/training/training-contracts"
+    },
+    {
+      "path": "../../modules/respiratory-protection/respiratory-protection-contracts"
+    },
+    {
+      "path": "../../modules/promotions/promotions-contracts"
+    },
+    {
+      "path": "../../modules/privacy/privacy-contracts"
+    },
+    {
+      "path": "../../modules/mp-feuer/mp-feuer-contracts"
+    },
+    {
+      "path": "../../modules/masterdata/masterdata-contracts"
+    },
+    {
+      "path": "../../modules/incidents/incidents-contracts"
+    },
+    {
+      "path": "../../modules/equipment/equipment-contracts"
+    },
+    {
+      "path": "../../modules/duty-officer/duty-officer-contracts"
+    },
+    {
+      "path": "../../modules/cost-recovery/cost-recovery-contracts"
+    },
+    {
+      "path": "../../libs/core/core-contracts"
+    },
+    {
+      "path": "../../modules/compensation/compensation-contracts"
     },
     {
       "path": "./tsconfig.spec.json"

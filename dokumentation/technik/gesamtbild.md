@@ -15,10 +15,10 @@ flowchart LR
  Remotes -- "Übersetzungen, Erweiterungen" --> SDK
  end
 
- subgraph Server["Server · apps/server (NestJS)"]
- Core["Core<br/>libs/core/core-api"]
- Mods["Module<br/>#lt;id#gt;-api"]
- Mods -- "defineModule" --> Core
+ subgraph Server["Server · rust/apps/forga-server (Rust)"]
+ Core["Core<br/>forga-core"]
+ Mods["Module<br/>forga-module-#lt;id#gt;"]
+ Mods -- "register_*" --> Core
  end
 
  DB[("PostgreSQL<br/>Schema core + ein Schema je Modul")]
@@ -29,10 +29,9 @@ flowchart LR
  Mods --> DB
 ```
 
-1. **Server-Start:** `installed-modules.ts` liefert die eingebauten Module.
- - `ForgaCoreModule.forRoot` sortiert die Module nach `requires` und bindet ihre Nest-Module ein.
- - `ormParts` gibt MikroORM die Entitäten und Migrationen aller Module.
- - Beim Start melden die Module in `onModuleInit` ihre Beiträge an die Registries des Core.
+1. **Server-Start:** `main.rs` führt den Migrator aus, fügt die Routen von Core und Modulen zusammen und ruft die `register_*`-Funktionen der Module auf.
+ - Die installierten Module, ihre Abhängigkeiten und Rechte stehen statisch im Core.
+ - Die Module melden ihre Beiträge (Ereignis-Empfänger, Listen, Suche, Personendaten, Hintergrundaufgaben) an die Register des Cores.
 2. **Shell im Browser:** Sie holt die aktiven Module mit ihren Manifesten, also Name, Navigation, Rechte und `frontend` (`remote`, `exposed`).
  - Sie lädt jedes Frontend über Module Federation.
  - Übersetzungen und Erweiterungen landen in der gemeinsamen Instanz des `web-sdk` (auf `globalThis`).
@@ -44,12 +43,12 @@ flowchart LR
 flowchart TB
  subgraph M["modules/#lt;id#gt;/"]
  C["#lt;id#gt;-contracts<br/>Manifest, Zod-Schemas, Ereignisse,<br/>Service-Tokens, Vorlagen"]
- A["#lt;id#gt;-api<br/>Nest-Modul, Entitäten, Migrationen,<br/>Controller, Registry-Beiträge"]
+ A["forga-module-#lt;id#gt;<br/>Routen, SQL auf das Schema,<br/>Registry-Beiträge (Rust-Crate)"]
  W["#lt;id#gt;-web<br/>Seiten, Übersetzungen,<br/>Erweiterungen (./Module)"]
  end
  A --> C
  W --> C
- A --> CoreApi["core-api"]
+ A --> CoreApi["forga-core"]
  W --> WebSdk["web-sdk · web-ui"]
  A -. "nur contracts".-> Other["#lt;anderes Modul#gt;-contracts"]
  W -. "nur contracts".-> Other
@@ -60,8 +59,8 @@ Module kennen einander nur über die `*-contracts`. Zur Laufzeit treffen sie sic
 | Stelle | Richtung | Beispiel |
 | --- | --- | --- |
 | **Registries des Core** | Modul → Core | Listen, Fristen, Import, Suche, Einstellungen |
-| **Service-Tokens** | Modul → Modul, synchron | Einsatzberichte fragen die Atemschutz-Tauglichkeit ab |
-| **Ereignisse** (`DomainEvents`) | Modul → Modul, nach dem Commit | Freigegebener Bericht → Entschädigung, Gerätenutzung, Atemschutznachweis |
+| **Abfragen im Core** | Modul → Modul, synchron | Einsatzberichte fragen die Atemschutz-Tauglichkeit ab |
+| **Ereignisse** (`forga_core::events`) | Modul → Modul, nach dem Commit | Freigegebener Bericht → Entschädigung, Gerätenutzung, Atemschutznachweis |
 
 Im Frontend kommt eine vierte Stelle hinzu: die **Erweiterungspunkte**. Ein Modul blendet dort eigene Abschnitte in die Seiten eines anderen Moduls oder der Shell ein.
 
@@ -84,7 +83,7 @@ Im Frontend kommt eine vierte Stelle hinzu: die **Erweiterungspunkte**. Ein Modu
 | Datensicherung `backup` | – | Sicherungen und Wiederherstellungen (Protokoll, nicht historisiert) | `backup.general` | – | – |
 | Datenschutz `privacy` (abschaltbar) | masterdata | Betroffenenanfragen, Fassungen des Datenschutzhinweises und Kenntnisnahmen, Einschränkungen, Information nach Art. 13/14, Einwilligungen, Leseprotokoll, Auskünfte, Datenpannen | `privacy.contacts`, `privacy.texts`, `privacy.selfServiceAccess`, `privacy.activities`, `privacy.consents` | – | – |
 
-Jedes Modul liefert außerdem ein Manifest mit Rechten, Rollenvorlagen und Navigation. Es meldet seine historisierten Entitäten, eine Migration `initial` und ein Frontend mit eigenen Übersetzungen.
+Jedes Modul liefert außerdem ein Manifest mit Rechten, Rollenvorlagen und Navigation. Es meldet seine historisierten Tabellen und ein Frontend mit eigenen Übersetzungen; sein Schema steht in den Migrationsdateien des Cores.
 
 ## Zusammenlauf im Core
 

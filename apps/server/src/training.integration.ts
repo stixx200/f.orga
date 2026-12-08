@@ -1,8 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { EntityManager } from '@mikro-orm/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Attachments, DomainEvents } from '@forga/core-api';
-import { SessionEntity } from '@forga/training-api';
 import { type SessionClosedEvent, TRAINING_EVENTS } from '@forga/training-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -35,7 +32,7 @@ beforeAll(async () => {
   leader = await test.login({ username: 'gf.musterstadt', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('training sessions', () => {
   it('plans sessions and series per department', async () => {
@@ -79,14 +76,14 @@ describe('training sessions', () => {
     await test.http.post(`/api/core/attachments?type=training.session&id=${copy}`).set('Cookie', admin).set(UI).attach('file', pdf, { filename: 'Ablauf.pdf', contentType: 'application/pdf' }).expect(201);
     await get(`/core/attachments?type=training.session&id=${copy}`, leader).expect(404);
     await test.http.delete(`/api/training/sessions/${copy}`).set('Cookie', admin).set(UI).expect(204);
-    expect(await test.app.get(Attachments).list('training.session', [copy])).toEqual([]);
+    expect(await test.sql(`select id from core.attachment where owner_type = 'training.session' and owner_id = ?`, [copy])).toEqual([]);
     // Copying needs the planning permission.
     await post('/training/sessions/copy', { from: '2026-11-01', to: '2026-12-31', weeks: 1 }, leader).expect(403);
   });
 
   it('records attendance, closes the session and publishes the records', async () => {
     const events: SessionClosedEvent[] = [];
-    test.app.get(DomainEvents).subscribe<SessionClosedEvent>(TRAINING_EVENTS.sessionClosed, (e) => {
+    test.events.subscribe<SessionClosedEvent>(TRAINING_EVENTS.sessionClosed, (e) => {
       events.push(e);
     });
     const attended = await put(`/training/sessions/${ids.session}/attendance`, [
@@ -151,7 +148,7 @@ describe('training sessions', () => {
     expect(shown).toMatchObject({ checkedIn: 1 });
     expect(new Date(shown.rotatesAt).getTime() - Date.now()).toBeLessThanOrEqual(60_000);
     // A code of three minutes ago (e.g. a photo of the QR code) no longer works; a forged one neither.
-    const secret = (await test.app.get(EntityManager).fork().findOneOrFail(SessionEntity, ids.session)).checkInSecret!;
+    const secret = (await test.sql<{ check_in_secret: string }>('select check_in_secret from training.session where id = ?', [ids.session]))[0].check_in_secret;
     const period = Math.floor(Date.now() / 60_000) - 3;
     const old = `${ids.session}.${createHmac('sha256', secret).update(`${ids.session}:${period}`).digest('base64url').slice(0, 22)}`;
     expect((await post('/training/check-in', { code: old }, leader).expect(400)).body).toMatchObject({ code: 'training.codeExpired' });
@@ -271,7 +268,7 @@ describe('training sessions: corrections, persons, participation and audit', () 
     expect((await test.http.get('/api/training/check-in/start?code=falsch').expect(302)).headers['location']).toBe('/training/check-in?code=falsch');
 
     // An expired or forged ticket does not work.
-    const secret = (await test.app.get(EntityManager).fork().findOneOrFail(SessionEntity, ids.session)).checkInSecret!;
+    const secret = (await test.sql<{ check_in_secret: string }>('select check_in_secret from training.session where id = ?', [ids.session]))[0].check_in_secret;
     const expires = Math.floor(Date.now() / 1000) - 60;
     const expired = `${ids.session}.${expires}.${createHmac('sha256', secret).update(`${ids.session}:ticket:${expires}`).digest('base64url').slice(0, 22)}`;
     expect((await post('/training/check-in', { code: expired }, leader).expect(400)).body).toMatchObject({ code: 'training.codeExpired' });
@@ -312,7 +309,7 @@ describe('training sessions: corrections, persons, participation and audit', () 
     expect((await post('/training/types', { key: 'workshop', name: { de: 'Werkstatt', en: 'Workshop' } }).expect(201)).body).toMatchObject({ category: 'training' });
 
     const events: SessionClosedEvent[] = [];
-    test.app.get(DomainEvents).subscribe<SessionClosedEvent>(TRAINING_EVENTS.sessionClosed, (e) => {
+    test.events.subscribe<SessionClosedEvent>(TRAINING_EVENTS.sessionClosed, (e) => {
       events.push(e);
     });
     const before = (await get('/training/participation?from=2020-01-01&to=2030-12-31').expect(200)).body as { personId: string; sessions: number; present: number }[];

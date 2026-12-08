@@ -1,9 +1,7 @@
-import { EntityManager } from '@mikro-orm/core';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SAMPLE_STATUTE } from '@forga/compensation-contracts';
-import { DomainEvents, MailService } from '@forga/core-api';
-import { INCIDENTS_EVENTS, INCIDENTS_LOOKUP, type IncidentsLookup, type ReportReleasedEvent, type ReportUnlockedEvent } from '@forga/incidents-contracts';
+import { INCIDENTS_EVENTS, type ReportReleasedEvent, type ReportUnlockedEvent } from '@forga/incidents-contracts';
 import { setUp, startTestApp, type TestApp, UI, TOKEN_FIELDS } from './testing/test-app';
 
 let test: TestApp;
@@ -94,7 +92,7 @@ beforeAll(async () => {
   ahornfeldWriter = await test.login({ username: 'gf.ahornfeld', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('incidents and reports', () => {
   it('creates an incident with one draft per department; the first becomes the primary report', async () => {
@@ -119,7 +117,7 @@ describe('incidents and reports', () => {
     // The real number arrives later; new internal numbers must not collide with numbers still in use.
     const second = await post('/incidents/incidents', { alarmKeyword: 'BSW', alarmedAt: T('20:00') }).expect(201);
     expect(second.body.dispatchNumber).toBe('INT-2026-0002');
-    await test.app.get(EntityManager).getConnection().execute(`update "incidents"."incident" set "dispatch_number" = '2026-104799', "internal_number" = false where "id" = ?`, [internal.body.id]);
+    await test.sql(`update "incidents"."incident" set "dispatch_number" = '2026-104799', "internal_number" = false where "id" = ?`, [internal.body.id]);
     expect((await post('/incidents/incidents', { alarmKeyword: 'BSW', alarmedAt: T('21:00') }).expect(201)).body.dispatchNumber).toBe('INT-2026-0003');
 
     const report = await get(`/incidents/reports/${ids.musterstadtReport}`).expect(200);
@@ -227,7 +225,7 @@ describe('incidents and reports', () => {
     const returned = await post(`/incidents/reports/${ids.musterstadtReport}/return`, { comment: 'Bitte Einsatzleiter eintragen' }).expect(200);
     expect(returned.body).toMatchObject({ status: 'draft', returnComment: 'Bitte Einsatzleiter eintragen' });
     // The author is told by e-mail.
-    const mail = test.app.get(MailService).sent.at(-1)!;
+    const mail = test.mail.sent.at(-1)!;
     expect(mail).toMatchObject({ to: 'rita@example.org' });
     expect(mail.subject).toContain('Einsatzbericht zurückgegeben');
     expect(mail.text).toContain('Bitte Einsatzleiter eintragen');
@@ -238,7 +236,7 @@ describe('incidents and reports', () => {
 
   it('releases for billing, locks the report and publishes the release', async () => {
     const events: ReportReleasedEvent[] = [];
-    test.app.get(DomainEvents).subscribe<ReportReleasedEvent>(INCIDENTS_EVENTS.reportReleased, (e) => {
+    test.events.subscribe<ReportReleasedEvent>(INCIDENTS_EVENTS.reportReleased, (e) => {
       events.push(e);
     });
 
@@ -665,7 +663,7 @@ describe('open reports', () => {
 
     const result = await post('/incidents/open-reports/remind', { personIds: [paula, ids.max], message: 'Bitte bis Freitag.' }).expect(200);
     expect(result.body).toEqual({ sent: ['Paula Test'], missingEmail: ['Max Test'] });
-    const mail = test.app.get(MailService).sent.at(-1)!;
+    const mail = test.mail.sent.at(-1)!;
     expect(mail).toMatchObject({ to: 'paula@example.org', subject: 'Offene Einsatzberichte (1)' });
     expect(mail.text).toContain('2026-777');
     expect(mail.text).toContain('Bitte bis Freitag.');
@@ -758,8 +756,7 @@ describe('review fixes', () => {
     await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: '', version }).expect(400);
     await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Brandmeldeanlage', version }).expect(200);
     await del(`/incidents/reports/${ahornfeld.id}`).expect(204);
-    const lookup = test.app.get<IncidentsLookup>(INCIDENTS_LOOKUP);
-    const find = async () => (await lookup.chargeable('2026-09-15', '2026-09-15')).find((c) => c.incidentId === incident.id);
+    const find = async () => ((await get('/cost-recovery/candidates?from=2026-09-15&to=2026-09-15')).body as { incidentId: string }[]).find((c) => c.incidentId === incident.id);
     expect(await find()).toMatchObject({ released: false, releaseLevel: 'compensation' });
     await post(`/incidents/reports/${musterstadt.id}/release`, { level: 'billing' }).expect(200);
     expect(await find()).toMatchObject({ released: true, releaseLevel: 'billing' });
@@ -767,7 +764,7 @@ describe('review fixes', () => {
     // Releasers change the statistics of the incident after the release without releasing again.
     const before = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
     const events: unknown[] = [];
-    test.app.get(DomainEvents).subscribe(INCIDENTS_EVENTS.reportReleased, (e) => {
+    test.events.subscribe(INCIDENTS_EVENTS.reportReleased, (e) => {
       events.push(e);
     });
     const changed = await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: { mainType: 'fire', fireSize: 'medium', rescued: 2 }, version: before.version }).expect(200);
@@ -815,7 +812,7 @@ describe('review fixes', () => {
     await save(musterstadt.id, ready({ authorPersonId: tom, personnel: [{ personId: tom, vehicleId: ids.lf }] }), writer).expect(200);
     await post(`/incidents/reports/${musterstadt.id}/submit`, {}, writer).expect(200);
     await post(`/incidents/reports/${musterstadt.id}/return`, { comment: 'Please add the commander' }, commander).expect(200);
-    const mail = test.app.get(MailService).sent.at(-1)!;
+    const mail = test.mail.sent.at(-1)!;
     expect(mail).toMatchObject({ to: 'tom@example.org', subject: expect.stringContaining('Incident report returned') });
     // Not for other departments, and group leaders cannot return at all.
     await post(`/incidents/reports/${ahornfeld.id}/return`, { comment: 'x' }, commander).expect(404);
@@ -824,7 +821,7 @@ describe('review fixes', () => {
     await post(`/incidents/reports/${musterstadt.id}/return`, { comment: 'Noch einmal' }, commander).expect(200);
     const reminded = await post('/incidents/open-reports/remind', { personIds: [tom] }, commander).expect(200);
     expect(reminded.body.sent).toEqual(['Tom Test']);
-    expect(test.app.get(MailService).sent.at(-1)!.subject).toBe('Open incident reports (1)');
+    expect(test.mail.sent.at(-1)!.subject).toBe('Open incident reports (1)');
     await post('/incidents/open-reports/remind', { personIds: [tom] }, writer).expect(403);
 
     // "My area": the own assignments of the year, only of the linked person.
@@ -1046,7 +1043,7 @@ describe('review round 2', () => {
     expect(audit.find((e) => e.action === 'incidents.reports-released')?.details).toMatchObject({ released: 1, failed: [{ reportId: ahornfeld.id, code: 'incidents.invalidTransition' }] });
 
     const events: ReportUnlockedEvent[] = [];
-    test.app.get(DomainEvents).subscribe<ReportUnlockedEvent>(INCIDENTS_EVENTS.reportUnlocked, (e) => {
+    test.events.subscribe<ReportUnlockedEvent>(INCIDENTS_EVENTS.reportUnlocked, (e) => {
       events.push(e);
     });
     await post(`/incidents/reports/${musterstadt.id}/unlock`, { reason: 'Korrektur', toStatus: 'draft' }).expect(200);

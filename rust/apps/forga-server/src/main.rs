@@ -26,6 +26,12 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .init();
 
+    // `forga-server backup info|decrypt <file>` reads backup files without a database or a running server.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("backup") {
+        std::process::exit(forga_module_backup::cli::run(&args[1..]).await);
+    }
+
     // The schema first. `forga-server migrate` and FORGA_MIGRATE_ONLY=1 only migrate and exit (they need nothing but
     // DATABASE_URL: no secret key, no setup token).
     let migrate_only = std::env::args().nth(1).as_deref() == Some("migrate")
@@ -246,6 +252,7 @@ async fn main() -> anyhow::Result<()> {
     let app = router(db.clone(), config)
         .merge(forga_core::jobs::health_routes(db, jobs.clone()))
         .merge(forga_core::mail::test_outbox_routes())
+        .merge(forga_core::mail::test_event_routes(forga_core::events::EventContext::from(&auth)))
         .merge(axum::Router::new().route("/api/docs", axum::routing::get(forga_core::web_serving::docs_placeholder)).route("/api/docs/{*rest}", axum::routing::get(forga_core::web_serving::docs_placeholder)).with_state(auth.clone()))
         .merge(forga_core::core_reads::routes(auth.clone()))
         .merge(forga_core::core_admin::routes(auth.clone()))

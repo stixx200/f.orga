@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MailService } from '@forga/core-api';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -38,7 +37,7 @@ beforeAll(async () => {
   ids.item = (await post('/equipment/items', { inventoryNumber: 'LE-0007', name: 'Steckleiter', typeKey: 'portable-ladder', categoryKey: 'ladders', departmentId: ids.musterstadt }).expect(201)).body.id;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('my area', () => {
   it('shows the own file without internal notes and nothing else', async () => {
@@ -99,7 +98,7 @@ describe('my area', () => {
     await get(`/core/attachments?type=gibt-es-nicht&id=${defectId}`).expect(404);
 
     // Only the equipment officer of the department is told.
-    const mails = test.app.get(MailService).sent.filter((m) => m.subject.includes('LE-0007'));
+    const mails = test.mail.sent.filter((m) => m.subject.includes('LE-0007'));
     expect(mails.map((m) => m.to)).toEqual(['gw.musterstadt@example.org']);
     expect(mails[0].text).toContain('Sprosse locker');
     expect((await get('/equipment/me/defects', member).expect(200)).body).toEqual([expect.objectContaining({ itemId: ids.item, description: 'Sprosse locker', reportedBy: 'Lena Test' })]);

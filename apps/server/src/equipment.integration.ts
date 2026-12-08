@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DomainEvents, MailService } from '@forga/core-api';
 import { EQUIPMENT_EVENTS } from '@forga/equipment-contracts';
 import { INCIDENTS_EVENTS, type ReportReleasedEvent } from '@forga/incidents-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
@@ -23,7 +22,7 @@ const subjects = async (cookie: string) => ((await get(`/core/tasks?asOf=${today
 beforeAll(async () => {
   test = await startTestApp();
   admin = await setUp(test);
-  for (const name of Object.values(EQUIPMENT_EVENTS)) test.app.get(DomainEvents).subscribe(name, () => { events.push({ name }); });
+  for (const name of Object.values(EQUIPMENT_EVENTS)) test.events.subscribe(name, () => { events.push({ name }); });
   await post('/masterdata/catalog/templates/bw', {}).expect(201);
   ids.musterstadt = (await post('/masterdata/departments', { name: 'Abteilung Musterstadt', shortName: 'Musterstadt', type: 'operational' }).expect(201)).body.id;
   ids.ahornfeld = (await post('/masterdata/departments', { name: 'Abteilung Ahornfeld', shortName: 'Ahornfeld', type: 'operational' }).expect(201)).body.id;
@@ -46,7 +45,7 @@ beforeAll(async () => {
   agw = await test.login({ username: 'agw', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('equipment', () => {
   it('offers the DGUV 305-002 template', async () => {
@@ -323,7 +322,7 @@ describe('equipment', () => {
   });
 
   it('records bulk inspections all or nothing, without e-mails on failure', async () => {
-    const mails = test.app.get(MailService).sent.length;
+    const mails = test.mail.sent.length;
     const before = events.length;
     const count = async (id: string) => ((await get(`/equipment/items/${id}/inspections`, officer)).body as unknown[]).length;
     const counts = async () => [await count(ids.hose2), await count(ids.scba), await count(ids.ladder2)];
@@ -336,7 +335,7 @@ describe('equipment', () => {
     expect((await get('/equipment/inspections/bulk/recent', agw).expect(200)).body).toEqual({ categoryKeys: [] });
     expect(await counts()).toEqual(initial);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(test.app.get(MailService).sent.length).toBe(mails);
+    expect(test.mail.sent.length).toBe(mails);
     expect(events.length).toBe(before);
   });
 
@@ -368,7 +367,7 @@ describe('equipment', () => {
   });
 
   it('sends defects and deadlines of breathing apparatus to the breathing apparatus officer', async () => {
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const sent = mail.sent.length;
     await post(`/equipment/items/${ids.scba}/defects`, { description: 'Maske rissig' }, reporter).expect(201);
     await post(`/equipment/items/${ids.ladder}/defects`, { description: 'Sprosse locker' }, reporter).expect(201);
@@ -434,7 +433,7 @@ describe('equipment', () => {
       dispatchNumber: '2026-1', reportNumber: '2026-001', alarmKeyword: 'B2', compensationKind: 'incident', personnel: [], vehicleIds: [ids.lf],
     };
     // The test app has no usage for the made-up report; mark the item via the vehicle and the usage table.
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, event);
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, event);
     await post(`/equipment/items/${ids.scba}/trigger`, { inspectionKey: 'scba-after-use' }, officer).expect(200);
     const scba = (await get(`/equipment/items/${ids.scba}`, officer)).body;
     expect(scba.dues.find((d: { key: string }) => d.key === 'scba-after-use')).toMatchObject({ dueOn: today, overdue: true });
@@ -475,7 +474,7 @@ describe('equipment', () => {
 
   it('groups the deadlines of items by category and vehicle in the weekly e-mail', async () => {
     await post('/core/tasks/digest', {}).expect(200);
-    const mail = test.app.get(MailService).sent.filter((m) => m.to === 'gw@example.org').at(-1)!;
+    const mail = test.mail.sent.filter((m) => m.to === 'gw@example.org').at(-1)!;
     // A heading per category and vehicle, the deadlines indented below it.
     expect(mail.text).toMatch(/\n[^\n]+ · Florian Musterstadt 1\/44:\n {2}- /);
   });

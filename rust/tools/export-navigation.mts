@@ -1,7 +1,6 @@
 /**
- * Writes the navigation of every module manifest (Nest `ModuleManifest.navigation`) to
- * `rust/crates/forga-core/src/module_navigation.json`, so the Rust backend answers `GET /api/core/modules`
- * like the Nest one. Run after changing a manifest:
+ * Writes the navigation of every module manifest (`ModuleManifest.navigation` of the `*-contracts`) to
+ * `rust/crates/forga-core/src/module_navigation.json`, so the Rust backend answers `GET /api/core/modules`. Run after changing a manifest:
  *   pnpm exec tsx --conditions=@forga/source --tsconfig tools/tsconfig.json rust/tools/export-navigation.mts
  */
 import { writeFileSync } from 'node:fs';

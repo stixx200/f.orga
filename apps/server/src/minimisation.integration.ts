@@ -1,9 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
 import ExcelJS from 'exceljs';
 import { v7 as uuidv7 } from 'uuid';
-import { createDescribeContext, sectionTexts, ThirdPartyRegistry } from '@forga/core-api';
 import type { ListData, ListInfo, ThirdPartyHit } from '@forga/core-contracts';
 import type { AccessReport, PrivacyRequest, ProcessingRegister, ThirdPartyErasureResult } from '@forga/privacy-contracts';
 import type { PersonFieldState } from '@forga/masterdata-contracts';
@@ -33,7 +31,7 @@ const binary = (path: string, cookie = admin) =>
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => done(null, Buffer.concat(chunks)));
     });
-const sql = <T = Record<string, unknown>>(query: string, params: unknown[] = []) => test.app.get(EntityManager).fork().getConnection().execute(query, params) as Promise<T[]>;
+const sql = <T = Record<string, unknown>>(query: string, params: unknown[] = []) => test.sql(query, params) as Promise<T[]>;
 const audit = async (action: string) => (await get(`/core/audit?action=${action}`).expect(200)).body as { details: Record<string, unknown> }[];
 const yearsAgo = (years: number) => new Date(Date.now() - years * 366 * 86_400_000);
 
@@ -66,7 +64,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await test?.app.close();
+  await test?.close();
   delete process.env['FORGA_SECRET_KEY'];
 });
 
@@ -242,8 +240,8 @@ describe('data of third parties (L14)', () => {
       { source: 'cost-recovery.debtors', id: `${ids.issued}:0` },
       { source: 'cost-recovery.debtors', id: `book:${ids.book}` },
     ];
-    const ctx = createDescribeContext({ language: 'de', asOf: new Date(), personId: '', personName: 'Erika Beispiel', ownUserIds: [] });
-    const texts = sectionTexts(await test.app.get(ThirdPartyRegistry).describe(refs, ctx)).join('\n');
+    const sections = (await test.http.post('/api/privacy/test-third-party-sections').send({ name: 'Erika Beispiel', refs }).expect(200)).body as { texts: string[] }[];
+    const texts = sections.flatMap((s) => s.texts).join('\n');
     expect(texts).toContain('Einsätze, an denen Sie beteiligt waren');
     expect(texts).toContain('Kennzeichen MS-AB 123');
     expect(texts).toContain('KE-2026-014');

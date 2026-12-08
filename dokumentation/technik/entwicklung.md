@@ -2,7 +2,8 @@
 
 ## Voraussetzungen
 
-- Node.js 24 und pnpm 10 (`corepack enable`, Version aus `packageManager` in der `package.json`)
+- Node.js 24 und pnpm 10 (`corepack enable`, Version aus `packageManager` in der `package.json`) für Frontend, Verträge und Werkzeuge
+- Rust (Version aus `rust/Dockerfile`, `ARG RUST_VERSION`) für den Server
 - Docker für die Datenbank
 
 ## Einrichten
@@ -12,12 +13,15 @@ pnpm install
 docker compose -f docker/compose.dev.yml up -d # PostgreSQL auf Port 5433
 ```
 
-Nx lädt beim Start des Servers die Datei `apps/server/.env` mit `DATABASE_URL`, dem Einrichtungsschlüssel und einem festen Server-Schlüssel `FORGA_SECRET_KEY` nur für die Entwicklung (für die Links der Infoterminals und die Passphrase der Datensicherung). Ausstehende Migrationen spielt der Server beim Start selbst ein.
+Die Datei `apps/server/.env` enthält die Entwicklungswerte: `DATABASE_URL`, den Einrichtungsschlüssel `FORGA_SETUP_TOKEN` und einen festen Server-Schlüssel `FORGA_SECRET_KEY` nur für die Entwicklung (für die Links der Infoterminals und die Passphrase der Datensicherung). `pnpm run dev:server` lädt sie. Der Server spielt ausstehende Schemaänderungen beim Start selbst ein.
 
 ## Starten
 
+Zwei Terminals:
+
 ```bash
-pnpm run dev
+pnpm run dev:server # Rust-Server (cargo run) auf Port 3000, Werte aus apps/server/.env
+pnpm run dev        # Shell und Modul-Frontends (Vite)
 ```
 
 | Dienst | Adresse |
@@ -38,10 +42,10 @@ pnpm run dev
 | Lint und Modulgrenzen | `pnpm run lint` |
 | Typprüfung aller Projekte (`tools/typecheck-sources.mjs`: ein `tsc -b` für alle Projekte, danach jedes Projekt mit `tsc --noEmit` aus den Quellen, weil `tsc --build` Änderungen in Verträgen anderer Projekte übersehen kann) | `pnpm run typecheck` |
 | Unit-Tests | `pnpm run test` |
-| Integrationstests (PostgreSQL) | `pnpm run integration` |
+| Rust-Tests (`cargo test --locked --workspace`) | `pnpm run rust:test` |
+| Rust-Server bauen (Release, für die Integrationstests) | `pnpm run rust:build` |
+| Integrationstests (PostgreSQL, Rust-Binär) | `pnpm run integration` |
 | Alles bauen | `pnpm run build` |
-| Migration erstellen | `pnpm run migration:create -- <modul\|core> <name>` |
-| Migrationen einspielen | `pnpm run migration:run` |
 | Demodaten einspielen (Server muss laufen) | `pnpm run seed` |
 | E2E-Tests gegen eine frische Instanz (bauen, Datenbank neu, Server, Demodaten, Tests) | `pnpm run e2e:fresh` |
 | E2E-Tests gegen eine laufende Instanz mit Demodaten | `pnpm run e2e` bzw. `pnpm exec nx e2e <projekt>` |
@@ -76,19 +80,18 @@ Ein fester Zufallsstartwert je Schritt erzeugt bei jedem Lauf dieselben Daten. E
 
 | Art | Werkzeug | Dateien |
 | --- | --- | --- |
-| Unit-Tests | Vitest | `*.spec.ts` |
+| Unit-Tests | Vitest (TypeScript), `cargo test` (Rust) | `*.spec.ts`, `#[cfg(test)]` in `rust/` |
 | Integrationstests | Vitest mit `supertest` gegen das Rust-Binär | `apps/server/src/*.integration.ts` |
 | E2E-Tests | Playwright gegen eine laufende Instanz, siehe [E2E-Tests](#e2e-tests) | Nx-Projekte `*-e2e` (`modules/<id>/<id>-e2e`, `libs/core/core-e2e`, `apps/shell-e2e`, `e2e/forga-e2e`) |
 
 - Die Integrationstests laufen gegen die Datenbank aus `TEST_DATABASE_URL`. Ohne Angabe nutzen sie `forga_test` auf der Entwicklungsdatenbank (Port 5433).
 - Die Integrationstests laufen gegen das Rust-Binär (`FORGA_RUST_BIN`, Vorgabe `rust/target/release/forga-server`; vorher `cargo build --release` in `rust/`). Es gibt keine Dateiliste: `pnpm run integration` führt alle `*.integration.ts` aus, `directory.integration.ts` nur mit `FORGA_FAKE_DIRECTORY_BIN` (Beispiel `fake_directory`).
 - Vor jeder Testdatei löscht `resetTestDatabase()` (`apps/server/src/testing/test-database.ts`) die f.orga-Schemas; den Aufbau übernimmt der Migrator des Rust-Binärs (`forga-server migrate`).
-- `testing/test-app.ts` startet das Rust-Binär gegen die leere Testdatenbank (`startTestApp`; Neustart, wenn sich eine beobachtete Umgebungsvariable ändert) und führt die Ersteinrichtung aus (`setUp`). Für Datenbankzugriffe und Hilfsdienste der Tests läuft daneben ein Nest-Anwendungskontext ohne HTTP-Zugang im Testprozess. Dabei sammelt sie E-Mails nur im Speicher (`FORGA_MAIL_TRANSPORT=memory`) und schaltet den automatischen Versand der Sammel-E-Mail, die tägliche Aufbewahrungsprüfung und die tägliche Ampelprüfung ab (`FORGA_DIGEST_SCHEDULER=off`, `FORGA_RETENTION_SCHEDULER=off`, `FORGA_STATUS_SCHEDULER=off`).
+- `testing/test-app.ts` startet das Rust-Binär gegen die leere Testdatenbank (`startTestApp`; Neustart, wenn sich eine beobachtete Umgebungsvariable ändert) und führt die Ersteinrichtung aus (`setUp`). Alles außer HTTP erledigt `TestApp`: SQL auf der Testdatenbank (`test.sql`, `test.insert`), der Speicher-Briefkasten (`test.mail`: gesendete Mails, `failWith`) und die Ereignisse des Servers (`test.events.subscribe`, `test.events.publish`). Der Server sammelt E-Mails nur im Speicher (`FORGA_MAIL_TRANSPORT=memory`) und schaltet den automatischen Versand der Sammel-E-Mail, die tägliche Aufbewahrungsprüfung und die tägliche Ampelprüfung ab (`FORGA_DIGEST_SCHEDULER=off`, `FORGA_RETENTION_SCHEDULER=off`, `FORGA_STATUS_SCHEDULER=off`).
 - **PostgreSQL-Werkzeuge** (`pg_dump`, `pg_restore`, `psql` der Version 17) braucht das Modul Datensicherung, auch `backup.integration.ts`. Sie kommen aus `FORGA_PG_BIN` (Ordner, relativ zum Repository) oder aus dem `PATH`; die CI installiert `postgresql-client-17` aus dem PGDG-Repository (`/usr/lib/postgresql/17/bin`). Die Verbindung kommt aus `TEST_DATABASE_URL`. Fehlen die Werkzeuge lokal oder sind sie älter: `FORGA_PG_BIN=tools/pg-docker pnpm run integration`. Die Wrapper in `tools/pg-docker/` rufen das gleichnamige Werkzeug im Datenbank-Container von `docker/compose.dev.yml` auf (`docker exec`, Container `FORGA_PG_CONTAINER`, Standard `docker-db-1`) und reichen Benutzer, Passwort und Datenbank aus den `PG*`-Variablen weiter (Host und Port nicht, im Container gilt der Socket). Für den Entwicklungsserver: `FORGA_PG_BIN=<repository>/tools/pg-docker` und `FORGA_BACKUP_ROOT=<ordner>` in `apps/server/.env` eintragen; ohne `FORGA_BACKUP_ROOT` zeigt das Modul nur einen Hinweis. Nach einer Wiederherstellung beendet sich der Server; `pnpm run dev` neu starten.
 - Testdateien:
  - `backup.integration.ts`: Rechte (`backup.manage`, kein API-Token), ohne `FORGA_BACKUP_ROOT` nur lesbar, Passphrase verschlüsselt und nur schreibbar (nicht in Antworten, Historie mit `••••••`), Ziel unterhalb der Wurzel, „Jetzt sichern“ mit Prüfung, Wiederherstellung testen in eine temporäre Datenbank, Herunterladen mit Audit, fremde und hochgeladene Dateien, Löschen, geplante Sicherung mit Aufbewahrung, Fehlschlag mit Aufgabe und E-Mail an `backup.notify`, Ablehnung bei falschem Namen, falscher Passphrase und neuerer Version, gescheitertes Einspielen lässt die Datenbank unverändert, Wiederherstellung mit Wartungsmodus (`503`), Tausch der Datenbanken und Abschluss nach dem Neustart (eigene, temporäre Datenbanken `<testdatenbank>_restore_…`/`_before_…`)
- - `history.integration.ts`: Historie und optimistisches Sperren auf ORM-Ebene
- - `privacy-module.integration.ts`: Modul Datenschutz abgeschaltet: Endpunkte `modules.inactive` (auch der öffentliche Hinweis), keine Einschränkung in Personenliste, Suche und Aufgaben, Telefon- und Geburtstagsliste ohne Einwilligungsfilter, kein Leseprotokoll, Step-up, Sitzungen und Aufbewahrung wirken weiter; wieder eingeschaltet gelten Einschränkung und Einwilligungen wieder
+  - `privacy-module.integration.ts`: Modul Datenschutz abgeschaltet: Endpunkte `modules.inactive` (auch der öffentliche Hinweis), keine Einschränkung in Personenliste, Suche und Aufgaben, Telefon- und Geburtstagsliste ohne Einwilligungsfilter, kein Leseprotokoll, Step-up, Sitzungen und Aufbewahrung wirken weiter; wieder eingeschaltet gelten Einschränkung und Einwilligungen wieder
  - `privacy.integration.ts`: Datenschutz Phase 2: Recht `privacy.manage` mit Step-up, Einstellungen Datenschutz, versionierte Textbausteine, Datenschutzhinweis mit Fassungen, PDF und erster Anmeldung (auch Impersonation), Information nach Art. 13/14, Betroffenenanfragen mit Frist als Aufgabe, Verlängerung, Antwortschreiben, Empfängern und Abschluss, „Auskunft anfordern“ in Mein Bereich, Einschränkung der Verarbeitung mit Wirkung in Stammdaten, Suche, Listen, Fristen, Einsätzen, Atemschutz, Entschädigung, Kleiderkammer, Beförderungen, Diensten und Infoterminal
  - `security.integration.ts`: Einrichtung und Anmeldung, CSRF-Schutz, Rechte je Abteilung, API-Tokens, Modulsperre (auch Listen und Importe), Rechte aus Rollenvorlagen bei Installation und Update, Historie mit Lesezugriff und ohne Geheimnisse, Sitzungsende nach Passwortänderung, fehlgeschlagene Ereignis-Handler, keine Rechteausweitung über Benutzer- und Rollenverwaltung
  - `catalog.integration.ts`: Löschen von Katalogeinträgen: unbenutzt (mit Recht und Historie), benutzt in einer Personalakte, im Personal eines Einsatzberichts und in Einstellungen (Funktionspauschale, Beförderungsregel, Probezeit-Qualifikationen) mit `catalog.inUse` je Modul, vom Code benötigte Einträge (`catalog.required`)
@@ -216,39 +219,16 @@ Die Specs liegen unter `src/` des jeweiligen `*-e2e`-Projekts (siehe Tabelle obe
 
 ## Migrationen
 
-**Schema des Rust-Servers:** Das Schema liegt in `rust/crates/forga-core/migrations` (`0001_baseline.sql`, danach `0002_…`). Jede Schemaänderung ist eine neue nummerierte SQL-Datei, von Hand geschrieben und in `MIGRATIONS` (`migrate.rs`) eingetragen; `0001` wird nie geändert. `tools/schema-diff.sh` und die CI prüfen, dass die Dateien dasselbe Schema ergeben wie die Migrationen des Nest-Servers. Beides gilt nebeneinander, bis der Nest-Server entfernt wird (dann entfällt der Rest dieses Abschnitts):
+Das Schema liegt in `rust/crates/forga-core/migrations` (`0001_baseline.sql`, danach `0002_…`) und gehört dem Rust-Server. Der Migrator (`forga_core::migrate`) spielt die Dateien beim Start ein und führt die Versionen mit Prüfsumme in `public.forga_schema_migrations` (Ablauf und Fehlercodes: [Architektur](architektur.md)).
 
-`tools/schema-baseline.sh` erzeugt die Baseline neu (nur sinnvoll, solange die Nest-Migrationen existieren); `tools/schema-diff.sh [--production-structure datei.sql]` vergleicht (Datenbank-URL mit Superuser in `FORGA_ADMIN_URL`, Rust-Binär in `FORGA_RUST_BIN`).
-
-**Nest-Server:** **Bis zum ersten Release gibt es keine fortlaufenden Migrationen:** Core und jedes Modul haben genau eine Migration `initial`. Nach einer Änderung an Entitäten werden alle Migrationen neu erzeugt und die Entwicklungsdatenbank neu angelegt:
-
-```bash
-pnpm run migration:reset # löscht alle Migrationen, erzeugt je Modul eine neue `initial`
-```
-
-1. `migration:reset` arbeitet in einer eigenen, vorübergehenden Datenbank (`forga_migration_reset`, anderer Name über `FORGA_RESET_DATABASE`, z. B. je Worktree). Ein laufender Entwicklungsserver bleibt ungestört. Integrationstests nutzen `TEST_DATABASE_URL` (Standard `forga_test`).
-2. Danach die Entwicklungsdatenbank neu anlegen. Der Server spielt die neuen Migrationen beim nächsten Start ein, `pnpm run seed` füllt die Demodaten.
-3. Datenmigrationen (`--blank`) braucht es bis dahin nicht.
-
-Die einzelnen Befehle (ab dem ersten Release wieder der normale Weg):
-
-```bash
-pnpm run migration:create -- <modul|core> <name> # z. B. masterdata persons
-pnpm run migration:run
-```
-
-`migration:create` geht so vor:
-
-1. Es spielt die ausstehenden Migrationen in die Entwicklungsdatenbank ein.
-2. Es vergleicht die Entitäten mit der Datenbank.
-3. Es übernimmt nur die Anweisungen, die das Schema des gewählten Moduls ändern. Änderungen anderer Module bleiben für deren eigene Migration übrig.
-4. Es legt die Datei in `src/migrations` des Moduls ab und trägt sie in die `index.ts` dort ein.
-
-Verweist eine Anweisung auf das Schema eines Moduls, das nicht in `requires` steht, bricht der Befehl ab. Migrationen nie von Hand anlegen.
-
-Für Datenänderungen ohne Schemaänderung (z. B. Werte bereinigen) legt `pnpm run migration:create -- <modul|core> <name> --blank` eine leere, schon eingetragene Migration an; das SQL kommt in deren `up`.
-
-Indizes, die MikroORM nicht aus Eigenschaften ableiten kann (z. B. partielle Indizes), werden in der Entität mit `expression` deklariert, wie `report_one_primary_per_incident` in `incidents.entities.ts`. Stehen sie nur in einer Migration, erzeugt `migration:create` beim nächsten Lauf Anweisungen, die sie wieder löschen.
+1. Eine Schemaänderung ist eine neue Datei `NNNN_name.sql`, von Hand geschrieben, und ein Eintrag in `MIGRATIONS` (`migrate.rs`).
+2. `0001` und jede ausgelieferte Datei werden nie geändert: Der Migrator bricht bei einer abweichenden Prüfsumme ab (`migration.checksumMismatch`).
+3. Jede Datei läuft in einer eigenen Transaktion. Datenänderungen ohne Schemaänderung (Werte bereinigen) sind ebenfalls eine Datei.
+4. Der Server sagt beim Start, was er getan hat (`schema ready`, `kind`, `version`, `applied`). `forga-server migrate` (oder `FORGA_MIGRATE_ONLY=1`) migriert nur und beendet sich; es braucht nur `DATABASE_URL`.
+5. Entwicklungsdatenbank zurücksetzen: `docker compose -f docker/compose.dev.yml down -v`, wieder starten, Server starten (er baut das Schema), `pnpm run seed`.
+6. Die Integrationstests setzen die Testdatenbank vor jeder Datei zurück und lassen den Migrator das Schema bauen; sie prüfen damit jede neue Datei.
+7. Die Rolle der Anwendung (`forga_app`, Besitzerin der Datenbank, kein Superuser) prüft `tools/migrate-app-role-check.sh` in der CI.
+8. `tools/schema-diff.sh <struktur.sql>` vergleicht die Struktur einer Datenbank (`pg_dump --schema-only`, z. B. der Produktion) mit dem, was der Migrator auf einer leeren Datenbank anlegt; der Unterschied muss leer sein.
 
 ## CI
 
@@ -284,19 +264,20 @@ Der Workflow prüft, dass der Tag zur Version in `docker/package.json` passt (Nx
 
 Beispiel-ID `<m>`: englisch, Kleinbuchstaben, Bindestriche erlaubt.
 
-1. **Contracts:** `pnpm exec nx g @nx/js:library modules/<m>/<m>-contracts --bundler=tsc --linter=none --unitTestRunner=none`, danach `vitest.config.mts` und `tsconfig.spec.json` nach dem Muster der vorhandenen Module anlegen.
+1. **Contracts:** `pnpm exec nx g @nx/js:library modules/<m>/<m>-contracts --bundler=tsc --linter=none --unitTestRunner=none`, danach `vitest.config.mts` (mit `baseVitestConfig` aus `tools/vitest-base.mts`) und `tsconfig.spec.json` nach dem Muster der vorhandenen Module anlegen.
  - Das Manifest heißt `<M>_MANIFEST`.
  - Name, Berechtigungen und Navigation brauchen `{ de, en }`.
-2. **Backend:** `pnpm exec nx g @nx/nest:library modules/<m>/<m>-api --buildable --linter=none --unitTestRunner=none`, danach ebenfalls Vitest wie bei den bestehenden API-Paketen.
- - In `package.json` `"type": "module"` setzen.
- - `src/migrations/index.ts` mit `<M>_MIGRATIONS` anlegen.
- - Das Modul mit `defineModule` exportieren und in `apps/server/src/app/installed-modules.ts` eintragen.
- - Das Datenbankschema heißt wie die Modul-ID, mit `_` statt `-`.
+2. **Backend:** Crate `rust/crates/forga-module-<m>` nach dem Muster eines vorhandenen Moduls (zum Beispiel `forga-module-personal`).
+ - In `rust/Cargo.toml` unter `members` und in `rust/apps/forga-server/Cargo.toml` als Abhängigkeit eintragen.
+ - `routes(auth)` liefert den Router unter `/api/<m>/…`; `forga-server` (`main.rs`) hängt ihn ein und ruft die `register_*`-Funktionen des Moduls (Ereignisse, Hintergrundaufgaben, Personendaten, Historie, Listen, Suche).
+ - Berechtigungen, Rollenvorlagen und Modultabelle stehen in `rust/crates/forga-core/src/` (`permissions_catalog.json`, `role_templates.json`, `module_role_grants.json`, `modules_api.rs`); die Navigation erzeugt `pnpm exec tsx --conditions=@forga/source --tsconfig tools/tsconfig.json rust/tools/export-navigation.mts` aus den Contracts.
+ - Das Datenbankschema heißt wie die Modul-ID, mit `_` statt `-`, und kommt mit einer neuen Migrationsdatei ([Migrationen](#migrationen)).
+ - Integrationstests in `apps/server/src/<m>.integration.ts`.
 3. **Frontend:** `pnpm exec nx g @nx/react:provider modules/<m>/<m>-web --bundler=vite --consumer=shell`.
  - In `vite.config.mts` nach dem Muster der vorhandenen Module `base: '/modules/<m>/'` setzen, `./Module` exponieren und `SHARED` aus `tools/federation.mts` verwenden.
  - `src/module.tsx` exportiert `defineWebModule({ routes, translations: { de, en } })`.
  - Den Port in `MODULE_PORTS` eintragen.
-4. **Tags:** In jedem neuen Projekt `scope:module-<m>` und `type:contracts|api|web` setzen.
+4. **Tags:** In jedem neuen Projekt `scope:module-<m>` und `type:contracts|web` setzen.
 5. **Abhängigkeiten:** Abhängigkeiten zwischen Workspace-Paketen in der jeweiligen `package.json` eintragen, danach `pnpm install` und `pnpm exec nx sync` ausführen.
 
 ## Konventionen
@@ -306,6 +287,6 @@ Beispiel-ID `<m>`: englisch, Kleinbuchstaben, Bindestriche erlaubt.
  - Module legen ihre Texte in `translations` ab, gemeinsame Texte liegen im Namespace `common` des `web-sdk`.
  - Texte vom Server sind `LocalizedText`.
  - Neue Fehlercodes des Servers bekommen einen Eintrag unter `errors.<code>` in `common`.
-- **Importe:** Backend-Bibliotheken sind ESM mit `moduleResolution: nodenext`. Relative Importe enden deshalb auf `.js`.
+- **Importe:** Die `*-contracts`-Bibliotheken sind ESM mit `moduleResolution: nodenext`. Relative Importe enden deshalb auf `.js`.
 - **Modulgrenzen:** Module importieren voneinander nur `-contracts`-Pakete.
 - **Dokumentation:** Deutsch. Sie beschreibt immer den aktuellen Stand.

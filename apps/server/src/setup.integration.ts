@@ -7,7 +7,7 @@ beforeAll(async () => {
   test = await startTestApp();
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 const setup = (username: string, setupToken = SETUP_TOKEN) =>
   test.http.post('/api/core/setup').set(UI).send({ setupToken, brigadeName: 'FF Test', username, displayName: username, email: `${username}@example.org`, password: 'sehr-geheim-123' });

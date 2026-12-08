@@ -1,5 +1,4 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { MailService } from '@forga/core-api';
 import { ADMIN, setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 /**
@@ -57,7 +56,7 @@ afterEach(() => {
   delete process.env.FORGA_PUBLIC_URL;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('HTTPS and security headers (L1)', () => {
   it('sends the security headers on every response, HSTS only over HTTPS', async () => {
@@ -74,39 +73,12 @@ describe('HTTPS and security headers (L1)', () => {
     }
   });
 
-  // Switches `trust proxy` of the Nest process; against Rust the same is tested with the start variable in trust-proxy.integration.ts.
-  it.skip('sets HSTS and Secure cookies behind a trusted TLS proxy', async () => {
-    // Without FORGA_TRUST_PROXY the header of the proxy is not believed.
-    const plain = await test.http.post('/api/core/login').set(UI).set('X-Forwarded-Proto', 'https').send(ADMIN).expect(200);
-    expect(plain.headers['strict-transport-security']).toBeUndefined();
-    expect(String(plain.headers['set-cookie'])).not.toMatch(/;\s*Secure/i);
-    test.app.getHttpAdapter().getInstance().set('trust proxy', 'loopback');
-    try {
-      const secure = await test.http.post('/api/core/login').set(UI).set('X-Forwarded-Proto', 'https').send(ADMIN).expect(200);
-      expect(secure.headers['strict-transport-security']).toMatch(/^max-age=\d+/);
-      expect(String(secure.headers['set-cookie'])).toMatch(/;\s*Secure/i);
-      const status = (await get('/core/security/status').set('X-Forwarded-Proto', 'https').expect(200)).body;
-      expect(status).toMatchObject({ https: true, secureCookies: true });
-    } finally {
-      test.app.getHttpAdapter().getInstance().set('trust proxy', false);
-    }
-  });
-
   it('sends Secure cookies as soon as the address of f.orga is https', async () => {
     process.env.FORGA_PUBLIC_URL = 'https://forga.example.org';
     const login = await test.http.post('/api/core/login').set(UI).send(ADMIN).expect(200);
     expect(String(login.headers['set-cookie'])).toMatch(/;\s*Secure/i);
     expect((await get('/core/security/status').expect(200)).body).toEqual({ stage: 'development', https: false, publicUrlHttps: true, secureCookies: true });
     await get('/core/security/status', reader).expect(403);
-  });
-
-  // The Rust server has no API documentation (`/api/docs`): the page was dropped with the Node server.
-  it.skip('shows the API documentation only to signed-in users', async () => {
-    expect((await test.http.get('/api/docs').expect(401)).body.code).toBe('auth.required');
-    await test.http.get('/api/docs/openapi.json').expect(401);
-    const document = await get('/docs/openapi.json', reader).expect(200);
-    expect(document.body.info.title).toBe('f.orga');
-    await get('/docs/', reader).expect(200);
   });
 
   it('warns in the setup list while f.orga is opened over HTTP, except on the development machine', async () => {
@@ -248,7 +220,7 @@ describe('e-mails without health details (L18)', () => {
     const tasks = (await get(`/core/tasks?asOf=${asOf}`).expect(200)).body as { kind: string; health?: boolean; subject: { id: string } }[];
     expect(tasks.find((t) => t.kind === 'breathing-apparatus-examination' && t.subject.id === ids.jonas)?.health).toBe(true);
 
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     await post('/core/tasks/digest', {}).expect(200);
     const text = mail.sent.at(-1)!.text;
     expect(text).not.toContain('Eignungsuntersuchung erforderlich – Test, Jonas');

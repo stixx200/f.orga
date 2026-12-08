@@ -1,12 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DomainEvents } from '@forga/core-api';
-import {
-  BW_MEMBERSHIP_TEMPLATE,
-  MASTERDATA_EVENTS,
-  PERSON_DIRECTORY,
-  type PersonDirectory,
-  type PersonLeftEvent,
-} from '@forga/masterdata-contracts';
+import { BW_MEMBERSHIP_TEMPLATE, MASTERDATA_EVENTS, type PersonLeftEvent } from '@forga/masterdata-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -24,7 +17,7 @@ beforeAll(async () => {
   admin = await setUp(test);
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('catalogs', () => {
   it('applies the BW templates once and validates keys', async () => {
@@ -273,7 +266,7 @@ describe('course coordinator', () => {
 describe('leaving and other modules', () => {
   it('closes memberships, publishes an event and keeps the person visible for the department', async () => {
     const events: PersonLeftEvent[] = [];
-    test.app.get(DomainEvents).subscribe<PersonLeftEvent>(MASTERDATA_EVENTS.personLeft, (e) => {
+    test.events.subscribe<PersonLeftEvent>(MASTERDATA_EVENTS.personLeft, (e) => {
       events.push(e);
     });
 
@@ -288,26 +281,14 @@ describe('leaving and other modules', () => {
     expect(all.body).toHaveLength(2);
   });
 
-  it('offers a person directory to other modules', async () => {
-    const directory = test.app.get<PersonDirectory>(PERSON_DIRECTORY);
-    const [jonas] = await directory.snapshots([ids.jonas], '2026-10-15');
-    expect(jonas).toMatchObject({
-      primaryDepartmentId: ids.ahornfeld,
-      qualifications: ['breathing-apparatus', 'radio-operator', 'truppmann-1'],
-      rank: 'probation',
-    });
-    expect((await directory.search('kel')).map((p) => p.id)).toEqual([ids.jonas]);
-    expect(await directory.findByPersonnelNumber('1001')).toMatchObject({ id: ids.jonas });
-
-    // Offices with period: added, ended and offered to other modules; an unknown office is refused.
+  it('adds, ends and validates the offices of a person', async () => {
+    // Offices with period: added, ended; an unknown office is refused.
     await post(`persons/${ids.jonas}/offices`, { office: 'gibt-es-nicht', from: '2024-01-01' }).expect(400);
     const added = (await post(`persons/${ids.jonas}/offices`, { office: 'youth-warden', departmentId: ids.ahornfeld, from: '2024-01-01' }).expect(201)).body;
     const office = added.offices[0];
     expect(office).toMatchObject({ office: 'youth-warden', departmentId: ids.ahornfeld, from: '2024-01-01', to: null });
     await put(`persons/${ids.jonas}/offices/${office.id}`, { office: 'youth-warden', departmentId: ids.ahornfeld, from: '2024-01-01', to: '2023-12-31' }).expect(400);
     await put(`persons/${ids.jonas}/offices/${office.id}`, { office: 'youth-warden', departmentId: ids.ahornfeld, from: '2024-01-01', to: '2026-06-30' }).expect(200);
-    expect(await directory.offices({ offices: ['youth-warden'] })).toEqual([{ personId: ids.jonas, office: 'youth-warden', departmentId: ids.ahornfeld, from: '2024-01-01', to: '2026-06-30' }]);
-    expect((await directory.careers([ids.jonas]))[0].offices).toEqual([{ office: 'youth-warden', departmentId: ids.ahornfeld, from: '2024-01-01', to: '2026-06-30' }]);
   });
 });
 
@@ -439,7 +420,7 @@ describe('review fixes', () => {
 
   it('validates course attendances and withdraws deleted ones', async () => {
     const events: { name: string; body: unknown }[] = [];
-    const bus = test.app.get(DomainEvents);
+    const bus = test.events;
     for (const name of [MASTERDATA_EVENTS.coursePassed, MASTERDATA_EVENTS.courseRevoked, MASTERDATA_EVENTS.qualificationChanged]) {
       bus.subscribe(name, (body) => {
         events.push({ name, body });
@@ -697,7 +678,7 @@ describe('review fixes', () => {
 
   it('records courses whose qualifications are held only after confirmation, without a second allowance', async () => {
     const events: string[] = [];
-    test.app.get(DomainEvents).subscribe<{ personId: string }>(MASTERDATA_EVENTS.coursePassed, (body) => {
+    test.events.subscribe<{ personId: string }>(MASTERDATA_EVENTS.coursePassed, (body) => {
       if (body.personId === r.anna) events.push('passed');
     });
     const attend = (body: object) => post(`persons/${r.anna}/course-attendances`, { course: 'breathing-apparatus', startsOn: '2026-02-01', endsOn: '2026-02-10', result: 'passed', ...body });

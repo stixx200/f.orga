@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { zipSync } from 'fflate';
-import { MpFeuerRuns } from '@forga/mp-feuer-api';
 import type { MpFeuerRun } from '@forga/mp-feuer-contracts';
 import { type TestApp, UI } from './test-app';
 
@@ -56,7 +55,6 @@ export const mpPerson = (id: string, nr: string, firstName: string, lastName: st
 
 /** Calls of the module API as a script would make them. */
 export function mpFeuerClient(test: TestApp, cookie: () => string) {
-  const runs = () => test.app.get(MpFeuerRuns);
   const get = async (id: string): Promise<MpFeuerRun> => (await test.http.get(`/api/mp-feuer/runs/${id}`).set('Cookie', cookie()).expect(200)).body;
   /** Waits for the background run like a client polling `GET …/:id` until it no longer works. */
   const settle = async (id: string): Promise<MpFeuerRun> => {
@@ -69,7 +67,6 @@ export function mpFeuerClient(test: TestApp, cookie: () => string) {
     return get(id);
   };
   return {
-    runs,
     get,
     settle,
     /** The run read from the files; with another `status` the error body. */
