@@ -67,23 +67,24 @@ async fn nest_record(db: &Scratch, names: &[&str]) {
 async fn empty_database_gets_the_baseline_and_runs_again_without_change() {
     let Some(db) = Scratch::new().await else { return };
     let first = run(&db.url()).await.expect("first run");
-    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 1, vec![1]));
+    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 2, vec![1, 2]));
     for schema in APPLICATION_SCHEMAS {
         assert_eq!(db.count(&format!("select count(*) from pg_namespace where nspname = '{schema}'")).await, 1, "{schema}");
     }
     let list = APPLICATION_SCHEMAS.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
     assert_eq!(
         db.count(&format!("select count(*) from information_schema.tables where table_schema in ({list}) and table_type = 'BASE TABLE'")).await,
-        94
+        95
     );
-    let row: (i32, String) = sqlx::query_as("select version, checksum from public.forga_schema_migrations")
+    let row: (i32, String) = sqlx::query_as("select version, checksum from public.forga_schema_migrations where version = 1")
         .fetch_one(&mut db.connect().await)
         .await
         .expect("record");
     assert_eq!(row, (1, checksum(BASELINE_SQL)));
+    assert_eq!(db.count("select count(*) from core.import_schedule").await, 0);
     let second = run(&db.url()).await.expect("second run");
     assert_eq!((second.kind, second.applied.len()), ("current", 0));
-    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 1);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 2);
     db.drop_database().await;
 }
 
@@ -95,9 +96,9 @@ async fn database_of_the_nest_server_is_taken_over_without_change() {
     nest_record(&db, LEGACY_MIGRATIONS).await;
     let tables = db.count("select count(*) from pg_class where relkind = 'r'").await;
     let report = run(&db.url()).await.expect("takeover");
-    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 1, vec![1]));
-    // Only the version table is new; the Nest record stays.
-    assert_eq!(db.count("select count(*) from pg_class where relkind = 'r'").await, tables + 1);
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 2, vec![1, 2]));
+    // The version table and the table of the second migration are new; the Nest record stays.
+    assert_eq!(db.count("select count(*) from pg_class where relkind = 'r'").await, tables + 2);
     assert_eq!(db.count("select count(*) from public.forga_migrations").await, 18);
     assert_eq!(run(&db.url()).await.expect("again").kind, "current");
     db.drop_database().await;
@@ -149,7 +150,7 @@ async fn changed_checksum_and_newer_versions_stop_the_start() {
 #[tokio::test]
 async fn later_files_are_applied_in_order_each_in_its_own_transaction() {
     let Some(db) = Scratch::new().await else { return };
-    run(&db.url()).await.expect("fresh");
+    run_with(&db.url(), &MIGRATIONS[..1], LEGACY_MIGRATIONS, APPLICATION_SCHEMAS).await.expect("fresh");
     let second = Migration { version: 2, name: "probe", sql: "create table public.migrate_probe (id int primary key);" };
     let broken = Migration { version: 3, name: "broken", sql: "create table public.migrate_part (id int); select 1/0;" };
     let list = [MIGRATIONS[0], second];
@@ -177,6 +178,6 @@ async fn parallel_starts_migrate_once() {
     let kinds: Vec<&str> = results.iter().map(|r| r.as_ref().expect("run").kind).collect();
     assert_eq!(kinds.iter().filter(|k| **k == "fresh").count(), 1, "{kinds:?}");
     assert_eq!(kinds.iter().filter(|k| **k == "current").count(), 3, "{kinds:?}");
-    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 1);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 2);
     db.drop_database().await;
 }

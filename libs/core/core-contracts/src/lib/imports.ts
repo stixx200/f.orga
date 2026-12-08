@@ -190,3 +190,69 @@ export const RememberedMapping = z.object({
   lastUsedAt: z.string(),
 });
 export type RememberedMapping = z.infer<typeof RememberedMapping>;
+
+/** Rhythm of a scheduled calendar import; the time is Europe/Berlin. */
+export const ImportScheduleRhythm = z.enum(['weekly', 'daily']);
+export type ImportScheduleRhythm = z.infer<typeof ImportScheduleRhythm>;
+
+/**
+ * Save the schedule of an import profile that can load a calendar from an address. `url` is the new address; without it
+ * the stored one stays (it is required for a new schedule). The address is never sent back.
+ */
+export const ImportScheduleRequest = z.object({
+  url: z.string().trim().min(1).max(2048).optional(),
+  enabled: z.boolean(),
+  rhythm: ImportScheduleRhythm,
+  /** ISO weekday, 1 = Monday (only for `weekly`). */
+  weekday: z.number().int().min(1).max(7),
+  hour: z.number().int().min(0).max(23),
+});
+export type ImportScheduleRequest = z.input<typeof ImportScheduleRequest>;
+
+/** A problem of the last run (one row of the calendar or the whole run). */
+export const ImportScheduleError = z.object({
+  code: z.string(),
+  row: z.number().nullish(),
+  label: z.string().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+export type ImportScheduleError = z.infer<typeof ImportScheduleError>;
+
+export const ImportScheduleItem = z.object({
+  profile: z.string(),
+  name: LocalizedText,
+  lockedInTestStage: z.boolean(),
+  schedule: z
+    .object({
+      enabled: z.boolean(),
+      rhythm: ImportScheduleRhythm,
+      weekday: z.number(),
+      hour: z.number(),
+      /** Scheme and host only, e.g. `https://calendar.example.org/…`; the full address may contain a secret token. */
+      display: z.string(),
+      /** Display name of the user the run acts as (the last one who saved the schedule). */
+      configuredBy: z.string().nullable(),
+      updatedAt: z.string(),
+      nextRunAt: z.string().nullable(),
+    })
+    .nullable(),
+  lastRun: z
+    .object({
+      at: z.string(),
+      trigger: z.enum(['schedule', 'manual']).nullable(),
+      /** `ok`, `partial` (some rows failed) or `failed` (nothing imported). */
+      status: z.enum(['ok', 'partial', 'failed']).nullable(),
+      counts: z.record(z.string(), z.number()),
+      /** At most 50; the count of all errors is `counts.error`. */
+      errors: z.array(ImportScheduleError),
+    })
+    .nullable(),
+});
+export type ImportScheduleItem = z.infer<typeof ImportScheduleItem>;
+
+export const ImportSchedules = z.object({
+  /** The server can store addresses (`FORGA_SECRET_KEY` is set). */
+  canStore: z.boolean(),
+  items: z.array(ImportScheduleItem),
+});
+export type ImportSchedules = z.infer<typeof ImportSchedules>;

@@ -20,7 +20,7 @@ export const SETUP_TOKEN = 'test-setup-token';
 /** Environment the Rust server reads once at start: a change restarts the server. */
 const WATCHED_ENV = [
   'FORGA_SECRET_KEY', 'FORGA_BACKUP_ROOT', 'FORGA_STAGE', 'FORGA_PG_BIN', 'FORGA_MAINTENANCE_FILE', 'FORGA_BACKUP_SCHEDULER',
-  'FORGA_RESTORE_EXIT', 'FORGA_IMPORT_URL_ALLOW_PRIVATE', 'FORGA_INSTANCE', 'FORGA_IMAGE_SEARCH', 'FORGA_IMAGE_SEARCH_TEST_URL', 'FORGA_BACKUP_SCHEDULER_TICK_MS', 'FORGA_RUST_BACKUP_SCHEDULER', 'FORGA_MP_FEUER_PART_SIZE', 'FORGA_MP_FEUER_PART_DELAY_MS', 'FORGA_TRUST_PROXY', 'FORGA_PUBLIC_URL', 'FORGA_PLUGINS_DIR',
+  'FORGA_RESTORE_EXIT', 'FORGA_IMPORT_URL_ALLOW_PRIVATE', 'FORGA_INSTANCE', 'FORGA_IMAGE_SEARCH', 'FORGA_IMAGE_SEARCH_TEST_URL', 'FORGA_BACKUP_SCHEDULER_TICK_MS', 'FORGA_RUST_BACKUP_SCHEDULER', 'FORGA_MP_FEUER_PART_SIZE', 'FORGA_MP_FEUER_PART_DELAY_MS', 'FORGA_TRUST_PROXY', 'FORGA_PUBLIC_URL', 'FORGA_PLUGINS_DIR', 'FORGA_IMPORT_SCHEDULER',
 ];
 
 interface RustBackend {
@@ -88,6 +88,7 @@ export async function startTestApp(options: Parameters<typeof import('../app/app
   process.env.FORGA_RETENTION_SCHEDULER = 'off';
   process.env.FORGA_PRIVACY_SCHEDULER = 'off';
   process.env.FORGA_STATUS_SCHEDULER = 'off';
+  process.env.FORGA_IMPORT_SCHEDULER = 'off';
   process.env.FORGA_SETUP_TOKEN = SETUP_TOKEN;
   // Imported after DATABASE_URL is set: the ORM configuration is read when the module is evaluated.
   const { AppModule } = await import('../app/app.module.js');

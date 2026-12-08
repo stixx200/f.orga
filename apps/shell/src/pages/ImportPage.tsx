@@ -2,9 +2,10 @@ import { Button, Checkbox, Divider, FileInput, Group, Radio, Select, Stack, Step
 import { IconCalendar, IconUpload } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { ImportMapping, ImportProfileInfo, ImportRememberedUrl, ImportResult, ImportUnmatched, ImportUpload, ImportUrlRequest, ImportValueMappings } from '@forga/core-contracts';
+import type { ImportMapping, ImportProfileInfo, ImportRememberedUrl, ImportResult, ImportSchedules, ImportUnmatched, ImportUpload, ImportUrlRequest, ImportValueMappings } from '@forga/core-contracts';
 import { api, can, extensionsOf, send, upload, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
 import { EmptyState, mergeUnmatched, Notice, PageHeader, Panel, RememberedMappings, UnmatchedValues, useAction } from '@forga/web-ui';
+import { ImportSchedulesTab } from './ImportSchedules';
 import { ResultView } from './ImportResult';
 
 /** Share of the profile's fields the file covers; the best fitting profile is suggested first. */
@@ -42,6 +43,10 @@ export function ImportPage() {
   const { data: rememberedUrl } = useQuery({ queryKey: rememberedKey, queryFn: () => api<ImportRememberedUrl>('core/imports/url'), enabled: profiles.length > 0 });
   const [url, setUrl] = useState('');
   const [remember, setRemember] = useState(true);
+
+  // The server lists schedules only for profiles a calendar can fill and the user holds; otherwise 404 (no tab).
+  const { data: schedules } = useQuery({ queryKey: ['core', 'imports', 'schedules'], queryFn: () => api<ImportSchedules>('core/imports/schedules'), enabled: profiles.length > 0, retry: false });
+  const canSchedule = Boolean(schedules?.items.length);
 
   const chooseProfile = (id: string, source: ImportUpload) => {
     const chosen = profiles.find((p) => p.id === id);
@@ -114,6 +119,7 @@ export function ImportPage() {
         <Tabs.List mb="md">
           <Tabs.Tab value="file">{t('imports.tabs.file')}</Tabs.Tab>
           <Tabs.Tab value="mappings">{t('imports.tabs.mappings')}</Tabs.Tab>
+          {canSchedule && <Tabs.Tab value="schedule">{t('imports.tabs.schedule')}</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="mappings">
           <Stack gap="md">
@@ -121,6 +127,11 @@ export function ImportPage() {
             <RememberedMappings path="core/imports/mappings" deletable showProfile />
           </Stack>
         </Tabs.Panel>
+        {canSchedule && (
+          <Tabs.Panel value="schedule">
+            {schedules && <ImportSchedulesTab data={schedules} />}
+          </Tabs.Panel>
+        )}
         <Tabs.Panel value="file">
       <Stepper active={step} onStepClick={(s) => s < step && step < 4 && setStep(s)} size="sm">
         <Stepper.Step label={t('imports.steps.file')}>
