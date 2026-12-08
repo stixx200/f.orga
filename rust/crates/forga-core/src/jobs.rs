@@ -227,6 +227,17 @@ fn specs() -> Vec<JobSpec> {
             force_when: never,
         },
         JobSpec {
+            id: "import-schedules",
+            module: "core",
+            env_gate: "FORGA_IMPORT_SCHEDULER",
+            cadence: "1 min after start, then hourly; runs the calendar imports due by their weekday/hour (Europe/Berlin)",
+            nest_file: "(Rust only, no Nest counterpart)",
+            kind: JobKind::Real,
+            schedule: Schedule::Interval { delay: MINUTE, every: HOUR },
+            handler: |c| Box::pin(import_schedules(c)),
+            force_when: never,
+        },
+        JobSpec {
             id: "respiratory-status-daily",
             module: "respiratory-protection",
             env_gate: "FORGA_STATUS_SCHEDULER",
@@ -414,6 +425,12 @@ async fn retention_daily(ctx: JobContext) -> anyhow::Result<String> {
 /// links the modules); with none registered the run skips so Nest can still own a dual-run digest.
 async fn digest_weekly(ctx: JobContext) -> anyhow::Result<String> {
     crate::digest::run(ctx).await
+}
+
+/// Scheduled calendar imports (body in [`crate::import_schedule`]): every schedule whose slot has passed loads its
+/// address and applies the import; results and row errors are stored with the schedule.
+async fn import_schedules(ctx: JobContext) -> anyhow::Result<String> {
+    crate::import_schedule::run_due(&ctx.db, &ctx.config).await
 }
 
 /// Nest: `EvidenceService.refresh()` without person IDs (traffic lights for fitness/status of all wearers).

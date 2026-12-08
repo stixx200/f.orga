@@ -93,7 +93,8 @@ pub fn parse_csv(text: &str) -> ParsedTable {
     trim_table(headers, rows)
 }
 
-const ICS_HEADERS: [&str; 6] = ["UID", "SUMMARY", "DTSTART", "DTEND", "DESCRIPTION", "LOCATION"];
+/// Columns of the table a calendar file becomes.
+pub const ICS_HEADERS: [&str; 6] = ["UID", "SUMMARY", "DTSTART", "DTEND", "DESCRIPTION", "LOCATION"];
 
 fn ics_date(value: &str) -> String {
     let value = value.trim();
