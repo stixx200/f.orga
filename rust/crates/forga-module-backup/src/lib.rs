@@ -1,6 +1,7 @@
 //! Backup HTTP routes (list / status / settings reads; writes in `write`; scheduled job in `jobs`).
 
 mod audit_references;
+pub mod cli;
 mod digest;
 mod format;
 mod jobs;
