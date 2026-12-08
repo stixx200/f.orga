@@ -252,6 +252,7 @@ async fn main() -> anyhow::Result<()> {
     let app = router(db.clone(), config)
         .merge(forga_core::jobs::health_routes(db, jobs.clone()))
         .merge(forga_core::mail::test_outbox_routes())
+        .merge(forga_core::mail::test_event_routes(forga_core::events::EventContext::from(&auth)))
         .merge(axum::Router::new().route("/api/docs", axum::routing::get(forga_core::web_serving::docs_placeholder)).route("/api/docs/{*rest}", axum::routing::get(forga_core::web_serving::docs_placeholder)).with_state(auth.clone()))
         .merge(forga_core::core_reads::routes(auth.clone()))
         .merge(forga_core::core_admin::routes(auth.clone()))

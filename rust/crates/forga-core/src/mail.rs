@@ -334,7 +334,8 @@ fn impersonation_mail(to: &str, name: &str, german: bool, administrator: &str, r
 static MEMORY: Mutex<Vec<Mail>> = Mutex::new(Vec::new());
 static MEMORY_FAIL_WITH: Mutex<Option<String>> = Mutex::new(None);
 
-fn memory_transport() -> bool {
+/// Memory mail transport selected (`FORGA_MAIL_TRANSPORT=memory`): the mode of the integration tests.
+pub fn memory_transport() -> bool {
     std::env::var("FORGA_MAIL_TRANSPORT").is_ok_and(|v| v == "memory")
 }
 
@@ -484,4 +485,28 @@ pub fn test_outbox_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S>
                 Json(json!({ "ok": true }))
             }),
         )
+}
+
+/// `POST /api/core/test-events` `{ name, payload }`: publishes a domain event on the bus of this server, so integration
+/// tests can trigger the receivers of an event without going through the HTTP request that publishes it. Only added
+/// when `FORGA_MAIL_TRANSPORT=memory`, like the test outbox.
+pub fn test_event_routes(ctx: crate::events::EventContext) -> axum::Router {
+    use axum::routing::post;
+    use axum::Json;
+    use serde_json::{json, Value};
+    if !memory_transport() {
+        return axum::Router::new();
+    }
+    axum::Router::new().route(
+        "/api/core/test-events",
+        post(move |Json(body): Json<Value>| {
+            let ctx = ctx.clone();
+            async move {
+                let name = body.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+                let payload = body.get("payload").cloned().unwrap_or(Value::Null);
+                let outcome = crate::events::publish(&ctx, &name, payload).await;
+                Json(json!({ "handled": outcome.handled, "failed": outcome.failed }))
+            }
+        }),
+    )
 }
