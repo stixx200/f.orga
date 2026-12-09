@@ -1,0 +1,140 @@
+import {
+  addBox,
+  addColumn,
+  addGroup,
+  addRow,
+  ChartDefinition,
+  chartPalette,
+  chartText,
+  generateChart,
+  layoutChart,
+  moveItem,
+  removeBox,
+  removeGroup,
+  starterChart,
+  updateBox,
+  type GeneratorDepartment,
+  type GeneratorOffice,
+} from './organization-chart.js';
+
+const offices: GeneratorOffice[] = ['commander', 'deputy-commander', 'secretary', 'treasurer', 'department-commander', 'equipment-officer'].map((key) => ({ key, name: { de: key, en: key } }));
+const departments = (n: number): GeneratorDepartment[] =>
+  Array.from({ length: n }, (_, i) => ({ id: `d${i + 1}`, name: `Department ${String.fromCharCode(65 + i)}`, type: 'operational', parentId: null }));
+
+describe('generateChart / layoutChart', () => {
+  it('builds N department columns x M rows with a deterministic layout', () => {
+    const chart = generateChart({
+      groups: [{ id: 'a', title: { de: 'A' }, color: 'blue' }],
+      departments: departments(3),
+      offices,
+      leadership: [{ office: 'commander', group: 'a' }],
+      rows: [
+        { office: 'department-commander', group: 'a', scope: 'department' },
+        { office: 'secretary', group: 'a', scope: 'all' },
+      ],
+    });
+    expect(chart.columns).toHaveLength(3);
+    const scene = layoutChart(chart);
+    expect(layoutChart(chart)).toEqual(scene);
+    // Brigade column + 3 department columns; row 1 only in departments, row 2 everywhere.
+    const cells = scene.nodes.filter((n) => n.id.startsWith('cell:') && n.kind === 'title');
+    expect(cells).toHaveLength(3 + 4);
+    expect(new Set(cells.filter((c) => c.binding?.office === 'department-commander').map((c) => c.binding?.departmentId))).toEqual(new Set(['d1', 'd2', 'd3']));
+    expect(cells.find((c) => c.binding?.office === 'secretary' && c.binding.departmentId === null)).toBeTruthy();
+    // Cells of a column share x, rows do not overlap.
+    const byColumn = cells.filter((c) => c.binding?.departmentId === 'd2');
+    expect(new Set(byColumn.map((c) => c.x)).size).toBe(1);
+    expect(byColumn[0]!.y).toBeLessThan(byColumn[1]!.y);
+    expect(scene.width).toBeGreaterThan(4 * 190);
+    // Every node and edge point stays inside the scene.
+    for (const n of scene.nodes) expect(n.x + n.w).toBeLessThanOrEqual(scene.width + 1);
+    expect(scene.edges.every((e) => e.points.every(([x, y]) => x <= scene.width && y <= scene.height))).toBe(true);
+    expect(ChartDefinition.safeParse(chart).success).toBe(true);
+  });
+
+  it('grows rows with the number of holders', () => {
+    const chart = starterChart(offices, departments(2));
+    const flat = layoutChart(chart);
+    const tall = layoutChart(chart, { holderLines: () => 3 });
+    expect(tall.height).toBeGreaterThan(flat.height);
+  });
+
+  it('centres a parent above its children', () => {
+    const chart = addBox(addBox(addBox({ ...starterChart([], []), boxes: [] }, { title: { de: 'Root' }, group: '', parent: null, binding: null }), { title: { de: 'L' }, group: '', parent: 'b1', binding: null }), { title: { de: 'R' }, group: '', parent: 'b1', binding: null });
+    const scene = layoutChart(chart);
+    const [root, l, r] = ['b1', 'b2', 'b3'].map((id) => scene.nodes.find((n) => n.id === id)!);
+    expect(root!.x + root!.w / 2).toBeCloseTo((l!.x + r!.x + r!.w) / 2);
+    expect(l!.y).toBeGreaterThan(root!.y);
+  });
+});
+
+describe('starterChart', () => {
+  it('uses only offices that exist and the departments as columns', () => {
+    const chart = starterChart(offices, departments(2));
+    expect(chart.boxes.map((b) => b.binding?.office)).toEqual(['commander', 'deputy-commander', 'secretary', 'treasurer']);
+    expect(chart.rows.map((r) => r.office)).toEqual(['department-commander', 'secretary', 'treasurer', 'equipment-officer']);
+    expect(chart.groups.map((g) => g.id)).toEqual(['leadership', 'technology']);
+    expect(chart.boxes[1]!.parent).toBe('b1');
+  });
+});
+
+describe('editor operations', () => {
+  it('moves, removes and reassigns', () => {
+    let chart = starterChart(offices, departments(1));
+    expect(moveItem(chart.rows, 'r2', -1).map((r) => r.id)).toEqual(['r2', 'r1', 'r3', 'r4']);
+    expect(moveItem(chart.rows, 'r1', -1)).toEqual(chart.rows);
+    chart = removeBox(chart, 'b1');
+    expect(chart.boxes.every((b) => b.parent === null)).toBe(true);
+    expect(chart.columnsParent).toBeNull();
+    chart = removeGroup(chart, 'leadership');
+    expect(chart.rows.every((r) => r.group === 'technology')).toBe(true);
+    chart = addGroup(chart, { de: 'Neu' }, '#336699');
+    chart = addColumn(chart, { de: 'Spalte' }, null);
+    chart = addRow(chart, { office: 'x', group: 'g2', scope: 'brigade' });
+    expect(chart.groups.at(-1)!.id).toBe('g2');
+    expect(chart.rows.at(-1)!.id).toBe(`r${chart.rows.length}`);
+  });
+
+  it('refuses a parent that would create a cycle', () => {
+    let chart = starterChart(offices, departments(1));
+    chart = updateBox(chart, 'b1', { parent: 'b2' });
+    expect(chart.boxes[0]!.parent).toBeNull();
+  });
+});
+
+describe('texts and colours', () => {
+  it('falls back to the other language', () => {
+    expect(chartText({ de: 'Wehr' }, 'en')).toBe('Wehr');
+    expect(chartText({ en: 'Brigade' }, 'de')).toBe('Brigade');
+    expect(chartText({ de: 'Wehr', en: 'Brigade' }, 'en')).toBe('Brigade');
+  });
+  it('derives a palette from a free colour', () => {
+    expect(chartPalette('#000000').titleText).toBe('#ffffff');
+    expect(chartPalette('#ffff00').titleText).toBe('#000000');
+    expect(chartPalette('unknown').title).toBe('#647687');
+  });
+});
+
+import { applySuggestions, setNodeBinding, type ImportedChart } from './organization-chart.js';
+
+const node = (id: string, extra: object = {}) => ({ id, kind: 'title' as const, x: 0, y: 0, w: 10, h: 10, fill: '#fff', stroke: 'none', color: '#000', fontSize: 11, bold: false, ...extra });
+
+describe('imported charts', () => {
+  const chart: ImportedChart = {
+    version: 1,
+    kind: 'imported',
+    scene: { width: 10, height: 10, edges: [], legend: [], nodes: [node('a', { suggested: { office: 'new-one', departmentId: null } }), node('b', { suggested: { office: 'other', departmentId: 'd1' } }), node('c')] },
+  };
+  it('binds created suggestions and drops the others', () => {
+    const applied = applySuggestions(chart, new Set(['new-one']));
+    expect(applied.scene.nodes[0]).toMatchObject({ binding: { office: 'new-one', departmentId: null } });
+    expect(applied.scene.nodes[0]).not.toHaveProperty('suggested');
+    expect(applied.scene.nodes[1]).not.toHaveProperty('binding');
+    expect(applied.scene.nodes[1]).not.toHaveProperty('suggested');
+  });
+  it('sets and clears a binding', () => {
+    const set = setNodeBinding(chart, 'c', { office: 'x', departmentId: null });
+    expect(set.scene.nodes[2]?.binding?.office).toBe('x');
+    expect(setNodeBinding(set, 'c', null).scene.nodes[2]?.binding).toBeNull();
+  });
+});
