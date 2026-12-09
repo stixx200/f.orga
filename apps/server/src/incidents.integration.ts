@@ -1201,7 +1201,9 @@ describe('statistics of the incident', () => {
     await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
     await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
     // Taking the exclusion back brings the missing statistics back and clears the reason.
-    const back = (await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: false, version: excluded.version }).expect(200)).body;
+    // The release of the incident changed the version.
+    const { version: current } = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
+    const back = (await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: false, version: current }).expect(200)).body;
     expect(back).toMatchObject({ statisticsExcluded: false, statisticsExcludedReason: '', statisticsMissing: true });
     expect(await withoutCount()).toBe(before + 1);
     const changed = (await auditOf()).filter((e) => e.action === 'incidents.statistics-changed' && e.details['incidentId'] === incident.id);
