@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { CompensationSettings, FunctionHolder, Item, Run, RunDetail, YearTotal } from '@forga/compensation-contracts';
+import type { CompensationSettings, FunctionHolder, FunctionYearRow, Item, Run, RunDetail } from '@forga/compensation-contracts';
 import type { CatalogEntry, Course, Department, PersonSummary } from '@forga/masterdata-contracts';
 import { api, withQuery } from '@forga/web-sdk';
 
@@ -23,7 +23,7 @@ export const useOpenItems = () => useQuery({ queryKey: [...keys.all, 'items', 'o
 export const usePersonItems = (personId: string, year: number) =>
   useQuery({ queryKey: [...keys.all, 'persons', personId, year], queryFn: () => api<Item[]>(withQuery(`compensation/persons/${personId}/items`, { year })) });
 export const useHolders = () => useQuery({ queryKey: [...keys.all, 'functions'], queryFn: () => api<FunctionHolder[]>('compensation/functions') });
-export const useYearTotals = (year: number) => useQuery({ queryKey: [...keys.all, 'year-totals', year], queryFn: () => api<YearTotal[]>(withQuery('compensation/year-totals', { year })) });
+export const useFunctionYear = (year: number) => useQuery({ queryKey: [...keys.all, 'functions', 'year', year], queryFn: () => api<FunctionYearRow[]>(withQuery('compensation/functions/year', { year })) });
 export const useCompensationSettings = () => useQuery({ queryKey: keys.settings, queryFn: () => api<CompensationSettings | null>('core/settings/compensation.general') });
 
 export function useDepartments() {

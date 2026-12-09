@@ -2,10 +2,10 @@ import { ActionIcon, Button, Group, Select, SimpleGrid, Stack, Text } from '@man
 import { DateInput } from '@mantine/dates';
 import { IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
-import type { FunctionHolder, FunctionHolderInput, YearTotal } from '@forga/compensation-contracts';
+import type { FunctionHolder, FunctionHolderInput, FunctionYearRow } from '@forga/compensation-contracts';
 import { formatDate, formatMoney, send, useLocalized, useTranslation } from '@forga/web-sdk';
 import { DataTable, Notice, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
-import { keys, useCompensationSettings, useHolders, usePersonName, usePersons, useYearTotals } from '../api';
+import { keys, useCompensationSettings, useFunctionYear, useHolders, usePersons } from '../api';
 
 function HolderDialog({ holder, onClose }: { holder?: FunctionHolder; onClose: () => void }) {
   const { t } = useTranslation('compensation');
@@ -37,16 +37,15 @@ function HolderDialog({ holder, onClose }: { holder?: FunctionHolder; onClose: (
   );
 }
 
-/** Function holders, annual allowances and annual totals with the tax hint. */
+/** The function holders of one year with their holding period, allowance and state. */
 export function FunctionsPage() {
   const { t, i18n } = useTranslation('compensation');
   const localized = useLocalized();
-  const name = usePersonName();
   const { data: holders = [] } = useHolders();
   const { data: settings } = useCompensationSettings();
   const [thisYear] = useState(() => new Date().getFullYear());
   const [year, setYear] = useState(String(thisYear));
-  const { data: totals = [] } = useYearTotals(Number(year));
+  const { data: rows = [] } = useFunctionYear(Number(year));
   const [editing, setEditing] = useState<FunctionHolder | 'new' | null>(null);
   const [result, setResult] = useState<{ items: number; exceeded: { functionKey: string; holders: number; maxHolders: number }[] } | null>(null);
   const generate = useAction(() => send<NonNullable<typeof result>>('POST', 'compensation/functions/generate', { year: Number(year) }), { invalidate: [keys.all], onSuccess: setResult });
@@ -55,52 +54,45 @@ export function FunctionsPage() {
     const f = settings?.functionAllowances.find((x) => x.key === key);
     return f ? localized(f.name) : key;
   };
+  const total = rows.reduce((sum, r) => sum + r.amount, 0);
+  const state = (r: FunctionYearRow) => (r.amount <= 0 ? '' : r.paid ? t('functions.paid') : r.generated ? t('functions.generatedState') : t('functions.notGenerated'));
 
   return (
     <Stack gap="lg">
       <PageHeader breadcrumbs={[{ label: t('module') }, { label: t('functions.title') }]} title={t('functions.title')} subtitle={t('functions.subtitle')} />
-      <Panel title={t('functions.holders')} aside={<Button size="xs" onClick={() => setEditing('new')}>{t('functions.add')}</Button>}>
-        <DataTable<FunctionHolder>
-          rows={holders}
-          rowKey={(h) => h.id}
-          onRowClick={(h) => h.source === 'module' && setEditing(h)}
-          empty={t('functions.empty')}
+      <Group justify="space-between">
+        <Select aria-label={t('functions.yearLabel')} w={110} data={[1, 0, -1, -2, -3].map((n) => String(thisYear + n))} value={year} onChange={(v) => { if (v) { setYear(v); setResult(null); } }} allowDeselect={false} />
+        <Group gap="sm">
+          <Button variant="default" onClick={() => setEditing('new')}>{t('functions.add')}</Button>
+          <Button loading={generate.isPending} onClick={() => generate.mutate(undefined)}>{t('functions.generate')}</Button>
+        </Group>
+      </Group>
+      {result && <Notice kind="done">{t('functions.generated', { count: result.items })}</Notice>}
+      {result?.exceeded.map((e) => <Notice key={e.functionKey} kind="warning">{t('functions.exceeded', { name: functionName(e.functionKey), holders: e.holders, max: e.maxHolders })}</Notice>)}
+      <Panel title={t('functions.holdersIn', { year })}>
+        <DataTable<FunctionYearRow>
+          rows={rows}
+          rowKey={(r) => `${r.functionKey}:${r.personId}`}
+          onRowClick={(r) => {
+            const holder = r.holderId ? holders.find((h) => h.id === r.holderId) : undefined;
+            if (holder) setEditing(holder);
+          }}
+          empty={t('functions.empty', { year })}
           columns={[
-            { key: 'function', header: t('functions.function'), render: (h) => <Text size="sm" fw={700}>{functionName(h.functionKey)}</Text> },
-            { key: 'name', header: t('run.name'), render: (h) => name(h.personId) },
-            { key: 'from', header: t('functions.from'), render: (h) => formatDate(h.from, i18n.language) },
-            { key: 'to', header: t('functions.to'), render: (h) => formatDate(h.to, i18n.language) },
-            { key: 'source', header: '', render: (h) => h.source === 'masterdata' && <StatusBadge>{t('functions.fromOffices')}</StatusBadge> },
-            { key: 'actions', header: '', align: 'right', render: (h) => h.source === 'module' && <ActionIcon variant="subtle" color="red" aria-label={t('functions.delete')} onClick={(e) => { e.stopPropagation(); remove.mutate(h.id); }}><IconTrash size={16} /></ActionIcon> },
+            { key: 'function', header: t('functions.function'), render: (r) => <Text size="sm" fw={700}>{functionName(r.functionKey)}</Text> },
+            { key: 'name', header: t('run.name'), render: (r) => r.personName },
+            { key: 'period', header: t('functions.period'), render: (r) => `${formatDate(r.from, i18n.language)} – ${formatDate(r.to, i18n.language)} (${t('functions.months', { count: r.months })})` },
+            { key: 'amount', header: t('functions.amount'), align: 'right', render: (r) => <Text size="sm" fw={700}>{formatMoney(r.amount, i18n.language)}</Text> },
+            { key: 'state', header: t('functions.state'), render: (r) => state(r) && <StatusBadge>{state(r)}</StatusBadge> },
+            { key: 'source', header: '', render: (r) => r.source === 'masterdata' && <StatusBadge>{t('functions.fromOffices')}</StatusBadge> },
+            { key: 'actions', header: '', align: 'right', render: (r) => r.source === 'module' && r.holderId && <ActionIcon variant="subtle" color="red" aria-label={t('functions.delete')} onClick={(e) => { e.stopPropagation(); remove.mutate(r.holderId as string); }}><IconTrash size={16} /></ActionIcon> },
           ]}
         />
-      </Panel>
-      <Panel
-        title={t('functions.year')}
-        aside={
-          <Group gap="sm">
-            <Select aria-label={t('functions.yearLabel')} w={100} size="xs" data={[1, 0, -1, -2].map((n) => String(thisYear + n))} value={year} onChange={(v) => v && setYear(v)} allowDeselect={false} />
-            <Button size="xs" loading={generate.isPending} onClick={() => generate.mutate(undefined)}>{t('functions.generate')}</Button>
+        {rows.length > 0 && (
+          <Group justify="flex-end" mt="sm">
+            <Text size="sm" fw={700}>{t('functions.total')}: {formatMoney(total, i18n.language)}</Text>
           </Group>
-        }
-      >
-        <Stack gap="sm">
-          {result && <Notice kind="done">{t('functions.generated', { count: result.items })}</Notice>}
-          {result?.exceeded.map((e) => <Notice key={e.functionKey} kind="warning">{t('functions.exceeded', { name: functionName(e.functionKey), holders: e.holders, max: e.maxHolders })}</Notice>)}
-          <DataTable<YearTotal>
-            rows={totals}
-            rowKey={(r) => r.personId}
-            empty={t('functions.noTotals')}
-            columns={[
-              { key: 'name', header: t('run.name'), render: (r) => r.name },
-              { key: 'compensation', header: t('kind.compensation'), align: 'right', render: (r) => formatMoney(r.byKind['compensation'] ?? 0, i18n.language) },
-              { key: 'flat', header: t('kind.flat-rate'), align: 'right', render: (r) => formatMoney(r.byKind['flat-rate'] ?? 0, i18n.language) },
-              { key: 'loss', header: t('kind.loss-of-earnings'), align: 'right', render: (r) => formatMoney(r.byKind['loss-of-earnings'] ?? 0, i18n.language) },
-              { key: 'total', header: t('functions.total'), align: 'right', render: (r) => <Text size="sm" fw={700}>{formatMoney(r.total, i18n.language)}</Text> },
-              { key: 'hint', header: t('functions.taxHint'), render: (r) => <Text size="sm" c="orange.8">{[r.aboveYear ? t('functions.aboveYear') : '', r.monthsAbove.length ? t('functions.monthsAbove', { months: r.monthsAbove.join(', ') }) : ''].filter(Boolean).join(' · ')}</Text> },
-            ]}
-          />
-        </Stack>
+        )}
       </Panel>
       {editing && <HolderDialog holder={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
     </Stack>
