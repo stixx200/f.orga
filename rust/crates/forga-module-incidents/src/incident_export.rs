@@ -1016,7 +1016,7 @@ pub async fn export_incident(
         } else {
             let mut blocks = vec![
                 Block::Title((x.full_title)(&dispatch)),
-                        Block::Heading(t.incident.to_string()),
+                Block::Heading(t.incident.to_string()),
                 incident_facts(&incident, language, full_location(&incident.location), true, &t, &x),
             ];
             for (index, (report, dto)) in exported.iter().enumerate() {
