@@ -145,17 +145,38 @@ fn without_brackets(text: &str) -> String {
     out
 }
 
+/// Token all spellings of the deputy qualifier are normalised to ("Stellv.", "Stv.", "stellvertretender", …).
+const DEPUTY_TOKEN: &str = "stv";
+
+/// Role qualifiers of the text that the catalog entry must carry too, otherwise the entry names another role.
+const ROLE_QUALIFIERS: [&str; 1] = [DEPUTY_TOKEN];
+
+fn is_deputy_spelling(word: &str) -> bool {
+    matches!(word, "stellv" | "stv" | "stellvertreter" | "stellvertreterin")
+        || (word.starts_with("stellvertretende") && word.len() <= "stellvertretenden".len() + 1)
+}
+
 /// Words of a name without gender forms ("/-frau", "/-in") and filler words; `brackets` also drops "(…)".
 fn words(text: &str, brackets: bool) -> HashSet<String> {
     let mut value = without_gender_forms(&text.to_lowercase());
     if brackets {
         value = without_brackets(&value);
     }
-    value
+    let tokens: Vec<&str> = value
         .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, 'ä' | 'ö' | 'ü' | 'ß')))
         .filter(|w| !w.is_empty() && !STOP_WORDS.contains(w) && *w != STOP_WORD_COURSE)
-        .map(str::to_string)
-        .collect()
+        .collect();
+    let mut out = HashSet::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if is_deputy_spelling(token) {
+            out.insert(DEPUTY_TOKEN.to_string());
+        } else if token.chars().all(|c| c.is_ascii_digit()) && tokens.get(i + 1).is_some_and(|n| is_deputy_spelling(n)) {
+            // Ordinal in front of the deputy qualifier ("2. Stellv. Kommandant"): the catalog has no first/second deputy.
+        } else {
+            out.insert(token.to_string());
+        }
+    }
+    out
 }
 
 /// Index of the catalog entry (by its names: key, German and English name, abbreviation) for a name from another
@@ -187,6 +208,8 @@ fn match_catalog(entries: &[&[String]], text: &str) -> Option<usize> {
                 .iter()
                 .map(|n| words(n, true))
                 .filter(|w| !w.is_empty() && w.iter().all(|x| loose.contains(x)))
+                // A qualifier of the text (e.g. deputy) must not get lost: "Stellv. X" never maps to "X".
+                .filter(|w| ROLE_QUALIFIERS.iter().all(|q| !loose.contains(*q) || w.contains(*q)))
                 .map(|w| w.len())
                 .max()
                 .unwrap_or(0);
@@ -984,6 +1007,35 @@ mod tests {
         assert_eq!(match_catalog(&entries, "Gruppenführer/-in"), Some(1));
         assert_eq!(match_catalog(&entries, "Unbekannt"), None);
         assert_eq!(match_catalog(&entries, "in der"), None);
+    }
+
+    #[test]
+    fn deputy_qualifier_matches_deputy_entries() {
+        let entries = template_names("office");
+        let refs: Vec<&[String]> = entries.iter().map(|(_, n)| n.as_slice()).collect();
+        let key = |t: &str| match_catalog(&refs, t).map(|i| entries[i].0.clone());
+        assert_eq!(key("Stellv. Abteilungskommandant").as_deref(), Some("deputy-department-commander"));
+        assert_eq!(key("2. Stellv. Abteilungskommandant").as_deref(), Some("deputy-department-commander"));
+        assert_eq!(key("1. Stellv. Kommandant").as_deref(), Some("deputy-commander"));
+        assert_eq!(key("2. Stellv. Kommandant").as_deref(), Some("deputy-commander"));
+        assert_eq!(key("Stellvertretender Kommandant").as_deref(), Some("deputy-commander"));
+        assert_eq!(key("Abteilungskommandant").as_deref(), Some("department-commander"));
+        assert_eq!(key("Stellv. Atemschutzgerätewart"), None);
+        assert!(key("Atemschutzgerätewart").is_some());
+    }
+
+    #[test]
+    fn deputy_qualifier_matches_custom_deputy_entries() {
+        let head = names(&["command-group-leader", "Führungsgruppenleiter"]);
+        let deputy = names(&["deputy-command-group-leader", "Stellv. Führungsgruppenleiter"]);
+        let entries: Vec<&[String]> = vec![&head, &deputy];
+        assert_eq!(match_catalog(&entries, "Stellv. Führungsgruppenleiter"), Some(1));
+        assert_eq!(match_catalog(&entries, "Stv. Führungsgruppenleiter"), Some(1));
+        assert_eq!(match_catalog(&entries, "1. Stellv. Führungsgruppenleiter"), Some(1));
+        assert_eq!(match_catalog(&entries, "Führungsgruppenleiter"), Some(0));
+        // Without a deputy entry the deputy never becomes the head office.
+        let only_head: Vec<&[String]> = vec![&head];
+        assert_eq!(match_catalog(&only_head, "Stellv. Führungsgruppenleiter"), None);
     }
 
     #[test]
