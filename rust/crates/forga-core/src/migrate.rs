@@ -30,6 +30,9 @@ pub const IMPORT_SCHEDULE_SQL: &str = include_str!("../migrations/0002_import_sc
 /// Saved imports with schedule and optional deletion (`core.saved_import`, `core.saved_import_entry`).
 pub const SAVED_IMPORT_SQL: &str = include_str!("../migrations/0003_saved_import.sql");
 
+/// Version 4: incidents can be excluded from the statistics.
+pub const INCIDENT_STATISTICS_EXCLUDED_SQL: &str = include_str!("../migrations/0004_incident_statistics_excluded.sql");
+
 /// A numbered migration file.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -43,6 +46,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 1, name: "baseline", sql: BASELINE_SQL },
     Migration { version: 2, name: "import_schedule", sql: IMPORT_SCHEDULE_SQL },
     Migration { version: 3, name: "saved_import", sql: SAVED_IMPORT_SQL },
+    Migration { version: 4, name: "incident_statistics_excluded", sql: INCIDENT_STATISTICS_EXCLUDED_SQL },
 ];
 
 /// The schemas of core and modules (schema name = module ID with `_`).

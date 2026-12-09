@@ -1164,7 +1164,7 @@ fn equipment_group_key(category_key: &str, type_key: Option<&str>, name: &str) -
     hasher.update(type_key.unwrap_or("").as_bytes());
     hasher.update([0]);
     hasher.update(name.trim().as_bytes());
-    format!("group:{:x}", hasher.finalize())
+    format!("group:{}", hex::encode(hasher.finalize()))
 }
 
 /// Nest `EquipmentRetention.owners`: group photos/documents + inspection/defect attachment counts per item.

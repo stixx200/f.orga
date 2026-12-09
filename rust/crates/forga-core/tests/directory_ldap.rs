@@ -206,9 +206,10 @@ fn pki(subject_alt: &str) -> Pki {
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.distinguished_name.push(DnType::CommonName, "Test CA of the fire brigade");
     let ca = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = rcgen::Issuer::new(ca_params, ca_key);
     let server_key = KeyPair::generate().unwrap();
     let server_params = CertificateParams::new(vec![subject_alt.to_string()]).unwrap();
-    let server = server_params.signed_by(&server_key, &ca, &ca_key).unwrap();
+    let server = server_params.signed_by(&server_key, &issuer).unwrap();
     let chain = vec![server.der().clone()];
     let key = tokio_rustls::rustls::pki_types::PrivateKeyDer::try_from(server_key.serialize_der()).unwrap();
     let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());

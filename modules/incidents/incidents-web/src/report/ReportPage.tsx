@@ -20,7 +20,7 @@ import { TimesSection } from './TimesSection';
 
 function stepState(step: StepId, content: Content, report: Report): { state: 'done' | 'error' | 'open'; text: string; count?: number } {
   // Findings fixed on the page of the incident (its statistics) count for the check step.
-  const at = (f: Report['findings'][number]) => stepOf(f) === step || (step === 'check' && stepOf(f) === 'incident');
+  const at = (f: Report['findings'][number]) => stepOf(f) === step;
   const errors = blocking(mergeFindings(report.findings)).filter(at).length;
   const warnings = openWarnings(mergeFindings(report.findings)).filter(at).length;
   if (step === 'check') return { state: errors || warnings ? 'open' : 'done', text: '' };
@@ -255,7 +255,7 @@ function Editor({ report, userId }: { report: Report; userId: string }) {
             />
           ))}
       {step === 'check' && (
-        <CheckSection findings={report.findings} reasons={reasons} setReason={setReason} goTo={goTo} editable={editable && report.status === 'draft'} incidentId={report.incidentId} />
+        <CheckSection findings={report.findings} reasons={reasons} setReason={setReason} goTo={goTo} editable={editable && report.status === 'draft'} />
       )}
 
       <ActionBar
