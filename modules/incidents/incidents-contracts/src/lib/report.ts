@@ -61,7 +61,7 @@ export const IncidentMatch = z.object({
 });
 export type IncidentMatch = z.infer<typeof IncidentMatch>;
 
-export const ReportStatus = z.enum(['draft', 'review', 'released-compensation', 'released-billing']);
+export const ReportStatus = z.enum(['draft', 'review', 'released-compensation']);
 export type ReportStatus = z.infer<typeof ReportStatus>;
 
 export const ReportTimes = z.object({
@@ -213,14 +213,15 @@ export type Submit = z.input<typeof Submit>;
 export const ReturnToAuthor = z.object({ comment: z.string().trim().min(1) });
 export type ReturnToAuthor = z.infer<typeof ReturnToAuthor>;
 
-export const ReleaseLevel = z.enum(['compensation', 'billing']);
-export type ReleaseLevel = z.infer<typeof ReleaseLevel>;
-
-export const Release = z.object({ level: ReleaseLevel });
+/**
+ * A report is released for compensation (the payout is based on the report). `level` is optional and may only be
+ * `compensation`; the release for billing is a separate act on the incident (`POST incidents/incidents/:id/billing-release`).
+ */
+export const Release = z.object({ level: z.literal('compensation').optional() });
 export type Release = z.infer<typeof Release>;
 
 /** Releases several reports at once, e.g. all error-free reports for review or all reports of an incident. */
-export const ReleaseMany = z.object({ reportIds: z.array(z.uuid()).min(1).max(200), level: ReleaseLevel });
+export const ReleaseMany = z.object({ reportIds: z.array(z.uuid()).min(1).max(200), level: z.literal('compensation').optional() });
 export type ReleaseMany = z.infer<typeof ReleaseMany>;
 
 export const ReleaseManyResult = z.object({
@@ -233,6 +234,10 @@ export type ReleaseManyResult = z.infer<typeof ReleaseManyResult>;
 /** Lifts the lock; a locked draft can only go back to `draft`, a released report to `review` or `draft`. */
 export const Unlock = z.object({ reason: z.string().trim().min(1), toStatus: z.enum(['draft', 'review']).default('review') });
 export type Unlock = z.input<typeof Unlock>;
+
+/** Takes back the release of an incident for billing; the reason is audited. */
+export const BillingUnrelease = z.object({ reason: z.string().trim().min(1) });
+export type BillingUnrelease = z.infer<typeof BillingUnrelease>;
 
 /**
  * Statistics of an incident (`PUT incidents/incidents/:id/statistics`), set or removed (`null`) with the version of
@@ -398,6 +403,10 @@ export const Incident = z.object({
   retentionSpecialEditable: z.boolean(),
   /** Anonymised after the retention period: parties, free texts and attachments are removed. */
   anonymizedAt: z.string().nullable(),
+  /** The incident is released for billing (all reports were released for compensation); `null` while it is not. */
+  billingReleasedAt: z.string().nullable(),
+  /** Who released it; `null` when nobody did as a person (data migration) or while it is not released. */
+  billingReleasedBy: z.string().nullable(),
   reports: z.array(
     z.object({
       id: z.uuid(),

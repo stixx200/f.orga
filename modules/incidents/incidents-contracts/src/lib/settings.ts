@@ -99,11 +99,6 @@ export const IncidentSettings = z.object({
   rounding: Rounding.default('started-hour'),
   /** Billable hours of an incident are at least this many (not for standby); `null`: no minimum. */
   minimumHours: z.number().min(0).max(24).nullable().default(null),
-  /**
-   * Two-step release: first "for compensation payout", then "for billing".
-   * Without it, reports are only released for billing (which includes compensation).
-   */
-  compensationRelease: z.boolean().default(true),
   /** Assignments during working hours (for the employer, usually the municipality) are compensated too; otherwise they get nothing. */
   compensateDuringWorkingHours: z.boolean().default(false),
   /** Incidents and assignments longer than this many hours are flagged and not compared for overlaps (e.g. duty officer periods). */

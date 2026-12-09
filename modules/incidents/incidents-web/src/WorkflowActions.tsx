@@ -8,10 +8,11 @@ import { keys, ledByMpFeuer, RELEASE, UNLOCK, useNames, useReportAccess, useSett
 /** Long labels wrap in narrow panels instead of being cut off. */
 const WRAP = { root: { height: 'auto', minHeight: 36, paddingBlock: 8 }, label: { whiteSpace: 'normal' as const } };
 
-type Dialog = 'compensation' | 'billing' | 'return' | 'unlock' | null;
+type Dialog = 'release' | 'return' | 'unlock' | null;
 
 /**
- * Actions of the releaser on a report: release in one or two steps, return to the author, unlock.
+ * Actions of the releaser on a report: release (for compensation), return to the author, unlock. The release of the
+ * incident for billing is on the incident page.
  * Shows nothing for users without the permissions.
  */
 export function WorkflowActions({ report, onDone, framed }: { report: Report; onDone?: () => void; framed?: boolean }) {
@@ -23,10 +24,9 @@ export function WorkflowActions({ report, onDone, framed }: { report: Report; on
   const [dialog, setDialog] = useState<Dialog>(null);
   // A locked draft was never submitted: it can only go back to the author.
   const [toStatus, setToStatus] = useState<'review' | 'draft'>(report.status === 'draft' ? 'draft' : 'review');
-  const twoSteps = settings?.compensationRelease ?? true;
   // Releasing and unlocking apply to the whole brigade.
   const mayRelease = can(session, RELEASE);
-  const mayUnlock = can(session, UNLOCK);
+  const mayUnlock = can(session, UNLOCK) || mayRelease;
   // Department commanders (managers of a unit) pre-review: they return reports of their department (unit), but do
   // not release. A report locked by a releaser is returned only by releasers.
   const mayReturn = mayRelease || (access.review(report) && !report.locked);
@@ -35,7 +35,7 @@ export function WorkflowActions({ report, onDone, framed }: { report: Report; on
     setDialog(null);
     onDone?.();
   };
-  const release = useAction((level: 'compensation' | 'billing') => send<Report>('POST', `incidents/reports/${report.id}/release`, { level }), {
+  const release = useAction(() => send<Report>('POST', `incidents/reports/${report.id}/release`, {}), {
     invalidate,
     success: t('workflow.released'),
     onSuccess: done,
@@ -57,16 +57,13 @@ export function WorkflowActions({ report, onDone, framed }: { report: Report; on
   const buttons: ReactNode[] = [];
   if (mayRelease && report.status === 'review') {
     buttons.push(
-      <Button key="release" size="md" disabled={errors > 0} styles={WRAP} onClick={() => setDialog(twoSteps ? 'compensation' : 'billing')}>
-        {t(twoSteps ? 'workflow.releaseCompensation' : 'workflow.releaseBilling')}
+      <Button key="release" size="md" disabled={errors > 0} styles={WRAP} onClick={() => setDialog('release')}>
+        {t('workflow.release')}
       </Button>,
     );
   }
   if (mayReturn && report.status === 'review') {
     buttons.push(<Button key="return" variant="default" onClick={() => setDialog('return')}>{t('workflow.return')}</Button>);
-  }
-  if (mayRelease && report.status === 'released-compensation') {
-    buttons.push(<Button key="billing" variant="outline" onClick={() => setDialog('billing')}>{t('workflow.releaseBilling')}</Button>);
   }
   if (mayUnlock && (report.locked || report.status.startsWith('released'))) {
     buttons.push(<Button key="unlock" variant="default" onClick={() => setDialog('unlock')}>{t('workflow.unlock')}</Button>);
@@ -76,18 +73,18 @@ export function WorkflowActions({ report, onDone, framed }: { report: Report; on
 
   const content = (
     <Stack gap="xs">
-      {report.status === 'review' && twoSteps && mayRelease && <Text size="xs" c="dimmed">{t('workflow.stepHint')}</Text>}
+      {report.status === 'review' && mayRelease && <Text size="xs" c="dimmed">{t('workflow.stepHint')}</Text>}
       {errors > 0 && report.status === 'review' && <Text size="sm" c="brand">{t('workflow.errorsBlock', { count: errors })}</Text>}
       {framed ? <Group gap="sm">{buttons}</Group> : buttons}
-      {(dialog === 'compensation' || dialog === 'billing') && (
+      {dialog === 'release' && (
         <ConfirmDialog
           opened
           onClose={() => setDialog(null)}
           title={t('workflow.releaseTitle')}
-          description={t(dialog === 'compensation' ? 'workflow.releaseCompensationText' : 'workflow.releaseBillingText', { report: label })}
+          description={t('workflow.releaseText', { report: label })}
           confirmLabel={t('workflow.releaseNow')}
           loading={release.isPending}
-          onConfirm={() => release.mutate(dialog)}
+          onConfirm={() => release.mutate(undefined)}
         >
           <Text size="sm" fw={700} mt="xs">{summary}</Text>
         </ConfirmDialog>

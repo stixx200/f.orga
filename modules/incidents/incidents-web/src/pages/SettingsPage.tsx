@@ -162,7 +162,6 @@ function SettingsForm({ initial }: { initial: IncidentSettings }) {
               {!ratesElsewhere.length && <NumberInput label={t('settingsPage.minimumHours')} description={t('settingsPage.minimumHoursHint')} value={form.minimumHours ?? ''} onChange={(v) => set('minimumHours', v === '' ? null : Number(v))} min={0} max={24} decimalScale={2} suffix=" h" />}
               <NumberInput label={t('settingsPage.standbyHours')} value={form.standbyHours} onChange={(v) => set('standbyHours', Number(v) || 0)} min={0} decimalScale={1} />
               <NumberInput label={t('settingsPage.longDurationHours')} description={t('settingsPage.longDurationHint')} value={form.longDurationHours} onChange={(v) => set('longDurationHours', Number(v) || 24)} min={1} max={240} />
-              <Switch label={t('settingsPage.twoSteps')} description={t('settingsPage.twoStepsHint')} checked={form.compensationRelease} onChange={(e) => set('compensationRelease', e.currentTarget.checked)} />
               <Switch label={t('settingsPage.workingHours')} description={t('settingsPage.workingHoursHint')} checked={form.compensateDuringWorkingHours} onChange={(e) => set('compensateDuringWorkingHours', e.currentTarget.checked)} />
               <TagsInput label={t('settingsPage.homeMunicipalities')} description={t('settingsPage.homeMunicipalitiesHint')} value={form.homeMunicipalities} onChange={(v) => set('homeMunicipalities', v)} />
             </Stack>

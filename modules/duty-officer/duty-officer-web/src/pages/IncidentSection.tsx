@@ -6,7 +6,7 @@ import { can, formatDateTime, send, useSession, useTranslation } from '@forga/we
 import { Notice, Panel, ResponsiveDialog, StatusBadge, type Tone, useAction } from '@forga/web-ui';
 import { canAny, keys, MANAGE, personName, READ, useIncidentDutyOfficer, usePersons, WRITE } from '../api';
 
-const TONES: Record<string, Tone> = { draft: 'warning', review: 'primary', 'released-compensation': 'done', 'released-billing': 'done' };
+const TONES: Record<string, Tone> = { draft: 'warning', review: 'primary', 'released-compensation': 'done' };
 
 /** Card "Einsatzleiter vom Dienst" on the incident page: the EvD report, who was on duty, "no duty officer". */
 export function IncidentSection({ incidentId }: { incidentId?: unknown; chargeable?: unknown; disabled?: unknown }) {
