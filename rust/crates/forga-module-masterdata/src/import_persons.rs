@@ -450,6 +450,95 @@ fn row_result(row: u32, action: &str, label: &str, messages: Vec<Value>) -> Valu
     json!({ "row": row, "action": action, "label": label, "messages": messages })
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Additional memberships
+// ---------------------------------------------------------------------------------------------------------------
+
+enum MembershipOutcome {
+    Added,
+    /// The end date of a membership that had none was set.
+    EndSet,
+    Unchanged,
+}
+
+/// Adds a (non-primary) membership of `department` to the person unless one of that department overlaps the period
+/// (periods that only touch at the end/start day do not overlap). A membership with the same start and no end gets the
+/// end of the data, so that importing the same archives again changes nothing.
+async fn add_membership(
+    tx: &mut sqlx::PgConnection,
+    actor: &HistoryActor,
+    person: &mut PersonRec,
+    department: Uuid,
+    from: &str,
+    to: Option<&str>,
+    dry_run: bool,
+) -> Result<MembershipOutcome, ImportRunError> {
+    if let Some(existing) = person.memberships.iter_mut().find(|(d, f, _)| *d == department && f == from) {
+        let Some(to) = to.filter(|_| existing.2.is_none()) else {
+            return Ok(MembershipOutcome::Unchanged);
+        };
+        if !dry_run {
+            let id: Uuid = sqlx::query_scalar(
+                r#"select id from masterdata.membership where person_id = $1 and department_id = $2 and "from" = $3::date"#,
+            )
+            .bind(person.id)
+            .bind(department)
+            .bind(from)
+            .fetch_one(&mut *tx)
+            .await.map_err(internal)?;
+            let before = history::load_fields(&mut *tx, MEMBERSHIP_TABLE, id, MEMBERSHIP_RENAMES, &[]).await.map_err(internal)?.unwrap_or_default();
+            sqlx::query(r#"update masterdata.membership set "to" = $2::date where id = $1"#)
+                .bind(id)
+                .bind(to)
+                .execute(&mut *tx)
+                .await.map_err(internal)?;
+            history::record_updated(
+                &mut *tx,
+                actor,
+                MEMBERSHIP_TABLE,
+                id,
+                Some(HistoryParent::new(PERSON_TABLE, person.id)),
+                &before,
+                MEMBERSHIP_RENAMES,
+            )
+            .await.map_err(internal)?;
+        }
+        existing.2 = Some(to.to_string());
+        return Ok(MembershipOutcome::EndSet);
+    }
+    let overlaps = person.memberships.iter().any(|(d, f, t)| {
+        *d == department && to.map_or(true, |e| f.as_str() < e) && t.as_deref().map_or(true, |t| from < t)
+    });
+    if overlaps {
+        return Ok(MembershipOutcome::Unchanged);
+    }
+    if !dry_run {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            r#"insert into masterdata.membership (id, person_id, department_id, "from", "to", "primary")
+               values ($1, $2, $3, $4::date, $5::date, false)"#,
+        )
+        .bind(id)
+        .bind(person.id)
+        .bind(department)
+        .bind(from)
+        .bind(to)
+        .execute(&mut *tx)
+        .await.map_err(internal)?;
+        history::record_created(
+            &mut *tx,
+            actor,
+            MEMBERSHIP_TABLE,
+            id,
+            Some(HistoryParent::new(PERSON_TABLE, person.id)),
+            MEMBERSHIP_RENAMES,
+        )
+        .await.map_err(internal)?;
+    }
+    person.memberships.push((department, from.to_string(), to.map(str::to_string)));
+    Ok(MembershipOutcome::Added)
+}
+
 async fn run_persons(
     pool: &PgPool,
     rows: Vec<ImportRow>,
@@ -683,6 +772,53 @@ async fn run_persons(
         };
         if matches.len() > 1 {
             fail!("masterdata.import.ambiguous");
+        }
+
+        // A further department of a person (e.g. the youth fire brigade before the move to the operational department):
+        // only a membership is added; the data of the person stay as the main row left them.
+        if get("additionalMembership") == "ja" {
+            let Some(department) = department else {
+                fail!("masterdata.import.departmentRequired");
+            };
+            let Some(&i) = matches.first() else {
+                fail!("masterdata.import.unknownPerson", json!({ "name": label }));
+            };
+            if !can_in(&input.user, WRITE, &department.id.to_string())
+                || !can_for_departments(&input.user, WRITE, &persons[i].departments_of(&today))
+            {
+                fail!("auth.forbidden");
+            }
+            if !update_existing {
+                results.push(row_result(row, "unchanged", &label, messages));
+                continue;
+            }
+            // The data give the entry; without it no membership is made up.
+            let Some(from) = dates.get("joinedOn").cloned() else {
+                messages.push(message("masterdata.import.membershipNoStart", json!({ "name": department.name })));
+                results.push(row_result(row, "unchanged", &label, messages));
+                continue;
+            };
+            let to = dates.get("leftOn").cloned();
+            if to.as_deref().is_some_and(|t| t < from.as_str()) {
+                messages.push(message("masterdata.import.membershipPeriodInvalid", json!({ "name": department.name })));
+                results.push(row_result(row, "unchanged", &label, messages));
+                continue;
+            }
+            let outcome = add_membership(&mut *tx, &actor, &mut persons[i], department.id, &from, to.as_deref(), input.dry_run)
+                .await?;
+            let action = match outcome {
+                MembershipOutcome::Added => {
+                    messages.push(message("masterdata.import.membershipAdded", json!({ "name": department.name })));
+                    "update"
+                }
+                MembershipOutcome::EndSet => {
+                    messages.push(message("masterdata.import.membershipEndSet", json!({ "name": department.name })));
+                    "update"
+                }
+                MembershipOutcome::Unchanged => "unchanged",
+            };
+            results.push(row_result(row, action, &label, messages));
+            continue;
         }
 
         // Fields taken over; switched-off fields of the person file are not imported (L10), also not from MP-Feuer.
