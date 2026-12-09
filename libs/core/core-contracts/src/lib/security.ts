@@ -424,51 +424,6 @@ export const READ_ONLY_SCOPES: readonly string[] = [
 ];
 export const isReadOnlyScope = (id: string): boolean => READ_ONLY_SCOPES.includes(id);
 
-export const ApiTokenInput = z.object({
-  name: z.string().trim().min(1).max(100),
-  /** Who receives data through the token (system and operator), e.g. „Alarmierungsdienst XY (Firma Z)“; register and access report. */
-  recipient: z.string().trim().min(3).max(200),
-  /** What the receiving system does with the data; register and access report. */
-  purpose: z.string().trim().min(3).max(500),
-  /** Permission IDs the token may use, always brigade-wide. */
-  scopes: z.array(z.string()).min(1),
-  /** Last day the token works (Europe/Berlin); required, at most 2 years ahead (`tokens.expiryTooLate`). */
-  expiresOn: z.iso.date(),
-  /** Only requests from these addresses or networks are accepted; empty = any address. */
-  allowedAddresses: z.array(AllowedAddress).max(20).default([]),
-});
-export type ApiTokenInput = z.input<typeof ApiTokenInput>;
-
-/** Personal access tokens end after at most this many days; without a day in the request this many. */
-export const PERSONAL_TOKEN_MAX_DAYS = 365;
-export const PERSONAL_TOKEN_DEFAULT_DAYS = 90;
-/** Active personal access tokens per user. */
-export const PERSONAL_TOKEN_LIMIT = 10;
-/** Right to create personal access tokens. */
-export const PERSONAL_TOKENS_PERMISSION = 'core.tokens.personal';
-
-/**
- * Personal access token of a user (e.g. for an AI assistant): acts as the user with his rights as of now, reduced to the
- * scopes. Never administration and security (`core.*`, backup, privacy, step-up permissions); only exact permission IDs.
- * Creating needs a session confirmed with the second factor.
- */
-export const PersonalTokenInput = z.object({
-  name: z.string().trim().min(1).max(100),
-  scopes: z.array(z.string()).min(1),
-  /** Last day the token works (Europe/Berlin); left out = 90 days, at most 365 days ahead (`tokens.expiryTooLate`). */
-  expiresOn: z.iso.date().optional(),
-  /** Only requests from these addresses or networks are accepted; empty = any address. */
-  allowedAddresses: z.array(AllowedAddress).max(20).default([]),
-});
-export type PersonalTokenInput = z.input<typeof PersonalTokenInput>;
-
-/** A permission the user may name as a scope of a personal access token (held by him and allowed for tokens). */
-export const PersonalTokenScope = z.object({ id: z.string(), name: LocalizedText, scope: z.enum(['brigade', 'department']) });
-export type PersonalTokenScope = z.infer<typeof PersonalTokenScope>;
-
-/** Scopes that only read: preselected when creating a personal access token, everything else is chosen on purpose. */
-export const isReadOnlyScope = (id: string): boolean => /\.(read|directory|statistics)$/.test(id);
-
 export const ApiToken = z.object({
   id: z.string(),
   name: z.string(),

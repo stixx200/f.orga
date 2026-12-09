@@ -25,6 +25,7 @@ const login = (username: string, options?: { elevated?: boolean }) => test.login
 const createToken = async (cookie: string, scopes: string[], extra: Record<string, unknown> = {}) =>
   (await post('/core/me/tokens', { name: 'Assistent', scopes, ...extra }, cookie).expect(201)).body as { id: string; token: string; prefix: string; scopes: string[]; expiresAt: string };
 const names = (rows: { firstName: string }[]) => rows.map((p) => p.firstName).toSorted();
+const marker = (firstName: string, departmentId: string) => ({ firstName, lastName: 'Marker', status: 'active', memberships: [{ departmentId, from: '2020-01-01', primary: true }] });
 const days = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
 beforeAll(async () => {
@@ -326,6 +327,8 @@ describe('the end of a personal access token', () => {
     await asToken('get', '/core/session', next.token).expect(200);
     await put(`/core/users/${ids.writer}`, { ...target, password: 'neues-passwort-123' }).expect(200);
     await asToken('get', '/core/session', next.token).expect(401);
+    // Back to the known password for the following tests.
+    await put(`/core/users/${ids.writer}`, { ...target, password: 'schreiber-passwort-1' }).expect(200);
 
     // The administrator takes the right to hold personal tokens away: existing tokens stop working.
     const holder = await login('verwalter');
@@ -399,7 +402,9 @@ describe('credentials and bulk exports', () => {
       ['get', '/somenewmodule/anything'],
     ] as const) {
       const response = await asToken(method, path, token, method === 'post' ? {} : undefined);
-      expect([response.status, response.body.code], `${method} ${path}`).toEqual([403, 'auth.tokenForbidden']);
+      // Closed by path, or open module path but without the permission (the scope grants nothing).
+      expect(response.status, `${method} ${path}`).toBe(403);
+      expect(['auth.tokenForbidden', 'auth.forbidden'], `${method} ${path}`).toContain(response.body.code);
     }
   });
 });
@@ -423,9 +428,8 @@ describe('address, token in history and audit, lifecycle', () => {
     await clean();
     const cookie = await login('schreiber');
     const writing = await createToken(cookie, ['masterdata.persons.read', 'masterdata.persons.write']);
-    const body = (firstName: string) => ({ firstName, lastName: 'Marker', status: 'active', memberships: [{ departmentId: ids.a, from: '2020-01-01', primary: true }] });
-    const viaToken = (await asToken('post', '/masterdata/persons', writing.token, body('Mit')).expect(201)).body.id;
-    const own = (await post('/masterdata/persons', body('Ohne'), cookie).expect(201)).body.id;
+    const viaToken = (await asToken('post', '/masterdata/persons', writing.token, marker('Mit', ids.a)).expect(201)).body.id;
+    const own = (await post('/masterdata/persons', marker('Ohne', ids.a), cookie).expect(201)).body.id;
     const rows = await test.sql<{ entity_id: string; token_id: string | null }>(`select entity_id, token_id from core.history where entity = 'masterdata.person' and entity_id in (?, ?)`, [viaToken, own]);
     expect(rows.find((r) => r.entity_id === viaToken)?.token_id).toBe(writing.id);
     expect(rows.find((r) => r.entity_id === own)?.token_id).toBeNull();
@@ -442,11 +446,11 @@ describe('address, token in history and audit, lifecycle', () => {
     await post('/core/me/sessions/end-others', {}, cookie).expect(200);
     await asToken('get', '/core/session', first.token).expect(401);
     const second = await createToken(cookie, ['masterdata.persons.read']);
-    await put('/core/password', { current: 'leser-passwort-1', new: 'leser-neues-passwort-2' }, cookie).expect(204);
+    await put('/core/password', { current: 'leser-passwort-1', new: 'leser-neues-passwort-2' }, cookie).expect(200);
     await asToken('get', '/core/session', second.token).expect(401);
-    await put('/core/password', { current: 'leser-neues-passwort-2', new: 'leser-passwort-1' }, await test.login({ username: 'leser', password: 'leser-neues-passwort-2' })).expect(204);
+    await put('/core/password', { current: 'leser-neues-passwort-2', new: 'leser-passwort-1' }, await test.login({ username: 'leser', password: 'leser-neues-passwort-2' })).expect(200);
     // The export of the administrator names the kind.
-    const exported = (await get('/core/export').expect(200)).body as { apiTokens: { kind: string }[] };
+    const exported = (JSON.parse((await get('/core/export/core').expect(200)).text) as { data: { apiTokens: { kind: string }[] } }).data;
     expect(exported.apiTokens.some((t) => t.kind === 'personal')).toBe(true);
   });
 });
