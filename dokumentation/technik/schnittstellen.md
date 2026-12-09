@@ -467,7 +467,7 @@ Modul `privacy` ([Datenschutz](datenschutz.md#aufteilung-modul-datenschutz-und-s
 | Methode | Pfad | Recht | Zweck |
 | --- | --- | --- | --- |
 | `GET` | `/compensation/functions` | `compensation.runs` | Funktionsinhaber aller Jahre (`FunctionHolder`, `source` `module` oder `masterdata`) |
-| `GET` | `/compensation/functions/year?year` | `compensation.runs` | Funktionsträger des Jahres (`FunctionYearRow[]`): `functionKey`, `personId`, `personName`, `from`/`to` (auf das Jahr beschnitten), `months`, `amount` (wie von der Erzeugung gezahlt), `generated`, `paid`, `source`, `holderId`. Reihenfolge wie in der Einstellung, dann nach Name. Fehler: `validation.failed` bei Jahr außerhalb 2000–2100 |
+| `GET` | `/compensation/functions/year?year` | `compensation.runs` | Funktionsträger des Jahres (`FunctionYearRow[]`): `functionKey`, `personId`, `personName`, `from`/`to` (auf das Jahr beschnitten), `months`, `amount` (wie von der Erzeugung gezahlt), `generated`, `generatedAmount`, `paid`, `source`, `holderIds` (mehrere Zeiträume einer Person und Funktion sind eine Zeile). Reihenfolge wie in der Einstellung, dann nach Name. Fehler: `validation.failed` bei Jahr außerhalb 2000–2100 |
 | `POST` | `/compensation/functions/generate` | `compensation.runs` | Posten des Jahres erzeugen (`{ year }`); Antwort `{ items, exceeded }` |
 | `POST`, `PUT`, `DELETE` | `/compensation/functions`, `/compensation/functions/:id` | `compensation.runs` | Inhaber des Moduls pflegen (`compensation.functionFromOffices` bei Funktionen mit Amt) |
 

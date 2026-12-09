@@ -1,20 +1,20 @@
-import { ActionIcon, Button, Group, Select, SimpleGrid, Stack, Text } from '@mantine/core';
+import { ActionIcon, Button, Group, Loader, Select, SimpleGrid, Stack, Text } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
-import { IconTrash } from '@tabler/icons-react';
+import { IconPencil, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import type { FunctionHolder, FunctionHolderInput, FunctionYearRow } from '@forga/compensation-contracts';
-import { formatDate, formatMoney, send, useLocalized, useTranslation } from '@forga/web-sdk';
+import { ApiError, formatDate, formatMoney, send, useLocalized, useTranslation } from '@forga/web-sdk';
 import { DataTable, Notice, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, useCompensationSettings, useFunctionYear, useHolders, usePersons } from '../api';
 
-function HolderDialog({ holder, onClose }: { holder?: FunctionHolder; onClose: () => void }) {
+function HolderDialog({ holder, onClose, onSaved }: { holder?: FunctionHolder; onClose: () => void; onSaved: (input: FunctionHolderInput) => void }) {
   const { t } = useTranslation('compensation');
   const { t: common } = useTranslation('common');
   const localized = useLocalized();
   const { data: persons = [] } = usePersons();
   const { data: settings } = useCompensationSettings();
   const [form, setForm] = useState<FunctionHolderInput>(() => ({ personId: holder?.personId ?? '', functionKey: holder?.functionKey ?? '', from: holder?.from ?? `${new Date().getFullYear()}-01-01`, to: holder?.to ?? null }));
-  const save = useAction(() => (holder ? send('PUT', `compensation/functions/${holder.id}`, form) : send('POST', 'compensation/functions', form)), { success: t('functions.saved'), invalidate: [keys.all], onSuccess: onClose });
+  const save = useAction(() => (holder ? send('PUT', `compensation/functions/${holder.id}`, form) : send('POST', 'compensation/functions', form)), { success: t('functions.saved'), invalidate: [keys.all], onSuccess: () => { onSaved(form); onClose(); } });
   return (
     <ResponsiveDialog
       opened
@@ -37,6 +37,38 @@ function HolderDialog({ holder, onClose }: { holder?: FunctionHolder; onClose: (
   );
 }
 
+const yearOf = (date: string) => Number(date.slice(0, 4));
+
+/** Years to offer: from the earliest holding to the latest one, always including the current and the next year. */
+function offeredYears(holders: FunctionHolder[], thisYear: number): string[] {
+  const starts = holders.map((h) => yearOf(h.from));
+  const ends = holders.map((h) => (h.to ? yearOf(h.to) : thisYear + 1));
+  const first = Math.max(2000, Math.min(thisYear, ...starts));
+  const last = Math.min(2100, Math.max(thisYear + 1, ...starts, ...ends));
+  return Array.from({ length: last - first + 1 }, (_, i) => String(last - i));
+}
+
+/** The holdings of one person and function that make up a merged row: edit or delete each. */
+function HoldingsDialog({ holdings, title, onEdit, onDelete, onClose }: { holdings: FunctionHolder[]; title: string; onEdit: (h: FunctionHolder) => void; onDelete: (id: string) => void; onClose: () => void }) {
+  const { t, i18n } = useTranslation('compensation');
+  const { t: common } = useTranslation('common');
+  return (
+    <ResponsiveDialog opened onClose={onClose} title={title} actions={<Group justify="flex-end"><Button variant="default" onClick={onClose}>{common('actions.close')}</Button></Group>}>
+      <Stack gap="xs">
+        {holdings.map((h) => (
+          <Group key={h.id} justify="space-between">
+            <Text size="sm">{formatDate(h.from, i18n.language)} – {h.to ? formatDate(h.to, i18n.language) : t('functions.open')}</Text>
+            <Group gap="xs">
+              <ActionIcon variant="subtle" aria-label={t('functions.edit')} onClick={() => onEdit(h)}><IconPencil size={16} /></ActionIcon>
+              <ActionIcon variant="subtle" color="red" aria-label={t('functions.delete')} onClick={() => onDelete(h.id)}><IconTrash size={16} /></ActionIcon>
+            </Group>
+          </Group>
+        ))}
+      </Stack>
+    </ResponsiveDialog>
+  );
+}
+
 /** The function holders of one year with their holding period, allowance and state. */
 export function FunctionsPage() {
   const { t, i18n } = useTranslation('compensation');
@@ -45,23 +77,36 @@ export function FunctionsPage() {
   const { data: settings } = useCompensationSettings();
   const [thisYear] = useState(() => new Date().getFullYear());
   const [year, setYear] = useState(String(thisYear));
-  const { data: rows = [] } = useFunctionYear(Number(year));
+  const { data: rows = [], isLoading, error } = useFunctionYear(Number(year));
   const [editing, setEditing] = useState<FunctionHolder | 'new' | null>(null);
+  const [merged, setMerged] = useState<FunctionYearRow | null>(null);
   const [result, setResult] = useState<{ items: number; exceeded: { functionKey: string; holders: number; maxHolders: number }[] } | null>(null);
   const generate = useAction(() => send<NonNullable<typeof result>>('POST', 'compensation/functions/generate', { year: Number(year) }), { invalidate: [keys.all], onSuccess: setResult });
-  const remove = useAction((id: string) => send('DELETE', `compensation/functions/${id}`), { invalidate: [keys.all] });
+  const remove = useAction((id: string) => send('DELETE', `compensation/functions/${id}`), { invalidate: [keys.all], onSuccess: () => setResult(null) });
   const functionName = (key: string) => {
     const f = settings?.functionAllowances.find((x) => x.key === key);
     return f ? localized(f.name) : key;
   };
   const total = rows.reduce((sum, r) => sum + r.amount, 0);
-  const state = (r: FunctionYearRow) => (r.amount <= 0 ? '' : r.paid ? t('functions.paid') : r.generated ? t('functions.generatedState') : t('functions.notGenerated'));
+  const state = (r: FunctionYearRow) => {
+    if (r.generated && r.generatedAmount !== null && Math.abs(r.generatedAmount - r.amount) >= 0.005) return t('functions.changed');
+    if (r.amount <= 0 && !r.generated) return '';
+    return r.paid ? t('functions.paid') : r.generated ? t('functions.generatedState') : t('functions.notGenerated');
+  };
+  const holdingsOf = (r: FunctionYearRow) => holders.filter((h) => r.holderIds.includes(h.id));
+  // A saved holding outside the selected year switches the page to the year it starts in.
+  const saved = (input: FunctionHolderInput) => {
+    setResult(null);
+    const start = input.from.slice(0, 4);
+    const end = input.to?.slice(0, 4);
+    if (start > year || (end !== undefined && end < year)) setYear(start);
+  };
 
   return (
     <Stack gap="lg">
       <PageHeader breadcrumbs={[{ label: t('module') }, { label: t('functions.title') }]} title={t('functions.title')} subtitle={t('functions.subtitle')} />
       <Group justify="space-between">
-        <Select aria-label={t('functions.yearLabel')} w={110} data={[1, 0, -1, -2, -3].map((n) => String(thisYear + n))} value={year} onChange={(v) => { if (v) { setYear(v); setResult(null); } }} allowDeselect={false} />
+        <Select aria-label={t('functions.yearLabel')} w={110} data={offeredYears(holders, thisYear)} value={year} onChange={(v) => { if (v) { setYear(v); setResult(null); } }} allowDeselect={false} />
         <Group gap="sm">
           <Button variant="default" onClick={() => setEditing('new')}>{t('functions.add')}</Button>
           <Button loading={generate.isPending} onClick={() => generate.mutate(undefined)}>{t('functions.generate')}</Button>
@@ -69,32 +114,59 @@ export function FunctionsPage() {
       </Group>
       {result && <Notice kind="done">{t('functions.generated', { count: result.items })}</Notice>}
       {result?.exceeded.map((e) => <Notice key={e.functionKey} kind="warning">{t('functions.exceeded', { name: functionName(e.functionKey), holders: e.holders, max: e.maxHolders })}</Notice>)}
+      {error && <Notice kind="error">{error instanceof ApiError ? error.translated() : String(error)}</Notice>}
       <Panel title={t('functions.holdersIn', { year })}>
-        <DataTable<FunctionYearRow>
-          rows={rows}
-          rowKey={(r) => `${r.functionKey}:${r.personId}`}
-          onRowClick={(r) => {
-            const holder = r.holderId ? holders.find((h) => h.id === r.holderId) : undefined;
-            if (holder) setEditing(holder);
-          }}
-          empty={t('functions.empty', { year })}
-          columns={[
-            { key: 'function', header: t('functions.function'), render: (r) => <Text size="sm" fw={700}>{functionName(r.functionKey)}</Text> },
-            { key: 'name', header: t('run.name'), render: (r) => r.personName },
-            { key: 'period', header: t('functions.period'), render: (r) => `${formatDate(r.from, i18n.language)} – ${formatDate(r.to, i18n.language)} (${t('functions.months', { count: r.months })})` },
-            { key: 'amount', header: t('functions.amount'), align: 'right', render: (r) => <Text size="sm" fw={700}>{formatMoney(r.amount, i18n.language)}</Text> },
-            { key: 'state', header: t('functions.state'), render: (r) => state(r) && <StatusBadge>{state(r)}</StatusBadge> },
-            { key: 'source', header: '', render: (r) => r.source === 'masterdata' && <StatusBadge>{t('functions.fromOffices')}</StatusBadge> },
-            { key: 'actions', header: '', align: 'right', render: (r) => r.source === 'module' && r.holderId && <ActionIcon variant="subtle" color="red" aria-label={t('functions.delete')} onClick={(e) => { e.stopPropagation(); remove.mutate(r.holderId as string); }}><IconTrash size={16} /></ActionIcon> },
-          ]}
-        />
-        {rows.length > 0 && (
-          <Group justify="flex-end" mt="sm">
-            <Text size="sm" fw={700}>{t('functions.total')}: {formatMoney(total, i18n.language)}</Text>
-          </Group>
+        {isLoading ? (
+          <Group gap="sm"><Loader size="sm" /><Text size="sm">{t('loading')}</Text></Group>
+        ) : (
+          <>
+            <DataTable<FunctionYearRow>
+              rows={rows}
+              rowKey={(r) => `${r.functionKey}:${r.personId}`}
+              onRowClick={(r) => {
+                const own = holdingsOf(r);
+                if (own.length === 1) setEditing(own[0]);
+                else if (own.length > 1) setMerged(r);
+              }}
+              empty={t('functions.empty', { year })}
+              columns={[
+                { key: 'function', header: t('functions.function'), render: (r) => <Text size="sm" fw={700}>{functionName(r.functionKey)}</Text> },
+                { key: 'name', header: t('run.name'), render: (r) => r.personName },
+                { key: 'period', header: t('functions.period'), render: (r) => `${formatDate(r.from, i18n.language)} – ${formatDate(r.to, i18n.language)} (${t('functions.months', { count: r.months })})` },
+                { key: 'amount', header: t('functions.amount'), align: 'right', render: (r) => <Text size="sm" fw={700}>{formatMoney(r.amount, i18n.language)}</Text> },
+                { key: 'state', header: t('functions.state'), render: (r) => state(r) && <StatusBadge>{state(r)}</StatusBadge> },
+                { key: 'source', header: '', render: (r) => r.source === 'masterdata' && <StatusBadge>{t('functions.fromOffices')}</StatusBadge> },
+                {
+                  key: 'actions',
+                  header: '',
+                  align: 'right',
+                  render: (r) =>
+                    r.holderIds.length === 1 ? (
+                      <ActionIcon variant="subtle" color="red" aria-label={t('functions.delete')} onClick={(e) => { e.stopPropagation(); remove.mutate(r.holderIds[0] as string); }}><IconTrash size={16} /></ActionIcon>
+                    ) : r.holderIds.length > 1 ? (
+                      <ActionIcon variant="subtle" aria-label={t('functions.edit')} onClick={(e) => { e.stopPropagation(); setMerged(r); }}><IconPencil size={16} /></ActionIcon>
+                    ) : null,
+                },
+              ]}
+            />
+            {rows.length > 0 && (
+              <Group justify="flex-end" mt="sm">
+                <Text size="sm" fw={700}>{t('functions.total')}: {formatMoney(total, i18n.language)}</Text>
+              </Group>
+            )}
+          </>
         )}
       </Panel>
-      {editing && <HolderDialog holder={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+      {merged && (
+        <HoldingsDialog
+          holdings={holdingsOf(merged)}
+          title={`${functionName(merged.functionKey)} · ${merged.personName}`}
+          onEdit={(h) => { setMerged(null); setEditing(h); }}
+          onDelete={(id) => remove.mutate(id, { onSuccess: () => setMerged(null) })}
+          onClose={() => setMerged(null)}
+        />
+      )}
+      {editing && <HolderDialog holder={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onSaved={saved} />}
     </Stack>
   );
 }

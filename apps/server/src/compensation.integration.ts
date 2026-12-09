@@ -447,7 +447,7 @@ describe('compensation', () => {
   });
 
   it('lists the function holders of a year with the amounts the generation pays', async () => {
-    type Row = { functionKey: string; personId: string; personName: string; from: string; to: string; months: number; amount: number; generated: boolean; paid: boolean; source: string; holderId: string | null };
+    type Row = { functionKey: string; personId: string; personName: string; from: string; to: string; months: number; amount: number; generated: boolean; paid: boolean; source: string; holderIds: string[]; generatedAmount: number | null };
     const year = async (y: number, keys = ['secretary', 'department-commander']) => ((await get(`/compensation/functions/year?year=${y}`).expect(200)).body as Row[]).filter((r) => keys.includes(r.functionKey));
     const before = (await get('/core/settings/compensation.general').expect(200)).body;
     const allowances = (before.functionAllowances as { key: string }[]).map((f) => (f.key === 'department-commander' ? { ...f, office: 'deputy-commander', departmentIds: [ids.ahornfeld] } : f));
@@ -469,9 +469,9 @@ describe('compensation', () => {
       ['secretary', 'Test, Jonas', 'module'],
       ['secretary', 'Test, Lena', 'module'],
     ]);
-    expect(byMonths[0]).toMatchObject({ from: '2026-04-01', to: '2026-09-30', months: 6, amount: 150, holderId: null });
-    expect(byMonths[1]).toMatchObject({ from: '2026-01-01', to: '2026-03-31', months: 3, amount: 37.5, holderId: left, generated: false, paid: false });
-    expect(byMonths[2]).toMatchObject({ from: '2026-04-01', to: '2026-12-31', months: 9, amount: 112.5, holderId: started });
+    expect(byMonths[0]).toMatchObject({ from: '2026-04-01', to: '2026-09-30', months: 6, amount: 150, holderIds: [] });
+    expect(byMonths[1]).toMatchObject({ from: '2026-01-01', to: '2026-03-31', months: 3, amount: 37.5, holderIds: [left], generated: false, generatedAmount: null, paid: false });
+    expect(byMonths[2]).toMatchObject({ from: '2026-04-01', to: '2026-12-31', months: 9, amount: 112.5, holderIds: [started] });
     // A holder of the previous year only shows there.
     expect((await year(2025)).map((r) => [r.personName, r.amount])).toEqual([['Test, Jonas', 300], ['Test, Jonas', 150], ['Test, Max', 150]]);
 
@@ -489,6 +489,25 @@ describe('compensation', () => {
     expect(jonas.filter((i) => i.kind === 'flat-rate' && ['Schriftführer 2025', 'Abteilungskommandant Teilort 2025'].includes(i.label)).map((i) => i.amount).toSorted()).toEqual([150, 300]);
     expect(generated.items).toBeGreaterThanOrEqual(3);
     expect((await year(2026)).every((r) => !r.generated)).toBe(true);
+    expect(rows.map((r) => r.generatedAmount)).toEqual([300, 150, 150]);
+
+    // A holding starting on 31 December counts one month; two holdings of one person and function merge into one row.
+    const lastDay = (await post('/compensation/functions', { personId: ids.lena, functionKey: 'secretary', from: '2025-12-31', to: '2025-12-31' }).expect(201)).body.id as string;
+    const second = (await post('/compensation/functions', { personId: ids.lena, functionKey: 'secretary', from: '2025-12-31', to: '2026-01-31' }).expect(201)).body.id as string;
+    let lena = (await year(2025)).filter((r) => r.personId === ids.lena);
+    expect(lena).toHaveLength(1);
+    expect(lena[0]).toMatchObject({ from: '2025-12-31', to: '2025-12-31', months: 2, amount: 25, generated: false });
+    expect([...lena[0]!.holderIds].toSorted()).toEqual([lastDay, second].toSorted());
+    await post('/compensation/functions/generate', { year: 2025 }).expect(200);
+    lena = (await year(2025)).filter((r) => r.personId === ids.lena);
+    expect(lena[0]).toMatchObject({ amount: 25, generated: true, generatedAmount: 25 });
+    // The items no longer match the holders: the row shows the preview and the amount generated before.
+    await test.http.delete(`/api/compensation/functions/${second}`).set('Cookie', admin).set(UI).expect(204);
+    lena = (await year(2025)).filter((r) => r.personId === ids.lena);
+    expect(lena[0]).toMatchObject({ amount: 12.5, generated: true, generatedAmount: 25, holderIds: [lastDay] });
+    await post('/compensation/functions/generate', { year: 2025 }).expect(200);
+    expect((await year(2025)).find((r) => r.personId === ids.lena)).toMatchObject({ amount: 12.5, generatedAmount: 12.5 });
+    await test.http.delete(`/api/compensation/functions/${lastDay}`).set('Cookie', admin).set(UI).expect(204);
 
     // Not allowed without the right to prepare runs.
     await get('/compensation/functions/year?year=2026', reader).expect(403);

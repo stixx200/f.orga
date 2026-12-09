@@ -340,11 +340,13 @@ export const FunctionYearRow = z.object({
   amount: z.number(),
   /** Items for the allowance exist (generated for the year). */
   generated: z.boolean(),
+  /** Sum of the generated items (null: none yet); differs from `amount` when holders changed since. */
+  generatedAmount: z.number().nullable(),
   /** An item is part of a closed run. */
   paid: z.boolean(),
   source: z.enum(['module', 'masterdata']),
-  /** The holder kept in this module; empty for holders from the person files or with several holdings in the year. */
-  holderId: z.string().nullable(),
+  /** The holders kept in this module behind the row (several holdings of one person and function are merged). */
+  holderIds: z.array(z.string()),
 });
 export type FunctionYearRow = z.infer<typeof FunctionYearRow>;
 

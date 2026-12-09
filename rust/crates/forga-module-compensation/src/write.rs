@@ -1292,7 +1292,8 @@ struct YearQuery {
 }
 
 /// `GET /api/compensation/functions/year?year` (`compensation.runs`): the holders of the year with their holding period
-/// in the year, months, the allowance the generation pays, and whether items were generated (and paid out already).
+/// in the year, months, the allowance the generation pays, and whether items were generated (their sum, and paid out
+/// already). Several holdings of one person and function are merged into one row listing all `holderIds`.
 async fn year_rows(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap, Query(q): Query<YearQuery>) -> Reply {
     let user = require_user(&auth, &jar, &headers).await?;
     require_permission(&auth, &user, RUNS).await?;
@@ -1321,7 +1322,8 @@ async fn year_rows(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
     .map(|r| (r.get("id"), (r.get("last_name"), r.get("first_name"))))
     .collect();
     let items = sqlx::query(
-        r#"select i.source_id, i.person_id, bool_or(i.run_id is not null and r.status <> 'draft') as locked
+        r#"select i.source_id, i.person_id, bool_or(i.run_id is not null and r.status <> 'draft') as locked,
+                  coalesce(sum(i.amount), 0)::float8 as amount
            from compensation.item i left join compensation.run r on r.id = i.run_id
            where i.source = 'function' and i.source_id like $1
            group by i.source_id, i.person_id"#,
@@ -1329,12 +1331,12 @@ async fn year_rows(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
     .bind(format!("{year}:%"))
     .fetch_all(&mut *conn)
     .await?;
-    let generated: HashMap<(String, String), bool> = items
+    let generated: HashMap<(String, String), (bool, f64)> = items
         .iter()
         .map(|r| {
             let source_id: String = r.get("source_id");
             let key = source_id.split_once(':').map(|(_, k)| k.to_string()).unwrap_or_default();
-            ((key, r.get("person_id")), r.get::<bool, _>("locked"))
+            ((key, r.get("person_id")), (r.get::<bool, _>("locked"), round2(r.get::<f64, _>("amount"))))
         })
         .collect();
     let mut rows: Vec<(usize, String, Value)> = plan
@@ -1352,9 +1354,10 @@ async fn year_rows(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
                 "months": p.months,
                 "amount": p.amount,
                 "generated": state.is_some(),
-                "paid": state.copied().unwrap_or(false),
+                "generatedAmount": state.map(|s| s.1),
+                "paid": state.is_some_and(|s| s.0),
                 "source": if p.from_offices { "masterdata" } else { "module" },
-                "holderId": if p.holder_ids.len() == 1 { json!(p.holder_ids[0].to_string()) } else { Value::Null },
+                "holderIds": p.holder_ids.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             });
             (order, name.to_lowercase(), value)
         })
@@ -1484,6 +1487,28 @@ mod tests {
         assert_eq!(plan.len(), 2);
         assert_eq!((plan[0].person_id.as_str(), plan[0].from.as_str(), plan[0].to.as_str(), plan[0].months, plan[0].amount), ("a", "2026-01-01", "2026-03-31", 3, 300.0));
         assert_eq!((plan[1].person_id.as_str(), plan[1].from.as_str(), plan[1].to.as_str(), plan[1].months, plan[1].amount), ("b", "2026-04-01", "2026-12-31", 9, 900.0));
+    }
+
+    #[test]
+    fn plan_merges_holdings_and_handles_the_last_day() {
+        let config = Config {
+            function_allowances: vec![Allowance { key: "leader".into(), amount: 1200.0, ..Allowance::default() }],
+            ..Config::default()
+        };
+        let holder = |from: &str, to: Option<&str>| Holder {
+            id: Some(Uuid::from_u128(1)),
+            person_id: "a".into(),
+            function_key: "leader".into(),
+            from: from.into(),
+            to: to.map(String::from),
+        };
+        let merged = plan_allowances(&[holder("2026-01-01", Some("2026-02-28")), holder("2026-02-01", Some("2026-05-31"))], &config, 2026);
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].months, merged[0].amount, merged[0].holder_ids.len()), (6, 600.0, 2));
+        assert_eq!((merged[0].from.as_str(), merged[0].to.as_str()), ("2026-01-01", "2026-05-31"));
+        let last_day = plan_allowances(&[holder("2026-12-31", None)], &config, 2026);
+        assert_eq!((last_day[0].months, last_day[0].amount), (1, 100.0));
+        assert!(plan_allowances(&[holder("2027-01-01", None)], &config, 2026).is_empty());
     }
 
     #[test]
