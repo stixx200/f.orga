@@ -1419,11 +1419,11 @@ describe('release of the incident', () => {
 });
 
 describe('who releases and unlocks, and concurrent actions', () => {
-  const releasedIncident = async (dispatchNumber: string) => {
-    const incident = await augIncident(dispatchNumber, 8, [ids.musterstadt]);
-    await setStatistics(incident.id);
+  const releasedIncident = async (dispatchNumber: string, hour: string) => {
+    const incident = (await post('/incidents/incidents', { dispatchNumber, alarmKeyword: 'B1', alarmedAt: aug(`${hour}:00`), location: { street: 'Mühlweg', city: 'Ahornfeld' }, departmentIds: [ids.musterstadt] }).expect(201)).body;
+    await setStatistics(incident.id).then((r) => expect(r.status).toBe(200));
     const reportId = incident.reports[0].id as string;
-    await save(reportId, augReady(8)).expect(200);
+    await save(reportId, content([{ personId: ids.max, vehicleId: ids.lf }], { times: { alarmedAt: aug(`${hour}:00`), returnedAt: aug(`${hour}:45`) } })).expect(200);
     await post(`/incidents/reports/${reportId}/submit`, {}).expect(200);
     await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
     return { id: incident.id as string, reportId };
@@ -1434,7 +1434,7 @@ describe('who releases and unlocks, and concurrent actions', () => {
     await post('/core/users', { username: 'entsperrer', displayName: 'Entsperrer Test', password: 'auch-sehr-geheim', roles: [{ roleId: role, departmentId: null }] }).expect(201);
     const unlocker = await test.login({ username: 'entsperrer', password: 'auch-sehr-geheim' });
     const releaser = await test.login({ username: 'freigeber', password: 'auch-sehr-geheim' });
-    const { id, reportId } = await releasedIncident('2026-970001');
+    const { id, reportId } = await releasedIncident('2026-970001', '04');
 
     // Release: only with the release permission.
     expect((await post(`/incidents/incidents/${id}/billing-release`, {}, unlocker).expect(403)).body.code).toBe('auth.forbidden');
@@ -1451,7 +1451,7 @@ describe('who releases and unlocks, and concurrent actions', () => {
   });
 
   it('keeps unlocking and releasing apart when they happen at the same time', async () => {
-    const { id, reportId } = await releasedIncident('2026-970002');
+    const { id, reportId } = await releasedIncident('2026-970002', '05');
     const [unlock, release] = await Promise.all([
       post(`/incidents/reports/${reportId}/unlock`, { reason: 'Gleichzeitig' }),
       post(`/incidents/incidents/${id}/billing-release`, {}),
@@ -1472,7 +1472,7 @@ describe('who releases and unlocks, and concurrent actions', () => {
   });
 
   it('adds no report to a released incident', async () => {
-    const { id } = await releasedIncident('2026-970003');
+    const { id } = await releasedIncident('2026-970003', '06');
     await post(`/incidents/incidents/${id}/billing-release`, {}).expect(200);
     expect((await post(`/incidents/incidents/${id}/reports`, { departmentId: ids.ahornfeld }).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
   });

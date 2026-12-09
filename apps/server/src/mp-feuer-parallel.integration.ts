@@ -247,8 +247,6 @@ describe('Parallel operation with MP-Feuer', () => {
     const target = await incidentOf('1260000001');
     const before = (await get(`/incidents/incidents/${target.id}`).expect(200)).body;
     if (before.billingReleasedAt) await post(`/incidents/incidents/${target.id}/billing-unrelease`, { reason: 'Test' }).expect(200);
-    const { version } = (await get(`/incidents/incidents/${target.id}`).expect(200)).body;
-    await put(`/incidents/incidents/${target.id}/statistics`, { statistics: { mainType: 'fire', fireSize: 'small-a' }, version }).expect(200);
     await post(`/incidents/incidents/${target.id}/billing-release`, {}).expect(200);
     const fire = await reportOf('1260000001');
     expect(fire).toMatchObject({ status: 'released-compensation', managedBy: null, locked: true });
