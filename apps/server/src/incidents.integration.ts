@@ -854,6 +854,33 @@ describe('review fixes', () => {
     expect((await get(`/incidents/reports/${incident.reports[0].id}/previous-crew?vehicleId=${ids.tsf}`, writer).expect(200)).body.personnel).toEqual([]);
   });
 
+  it('offers preset reasons for chargeable incidents in the settings and accepts preset and custom reasons', async () => {
+    const stored = (await get('/core/settings/incidents.general').expect(200)).body;
+    expect(stored.chargeableReasons.length).toBeGreaterThanOrEqual(5);
+    expect(stored.chargeableReasons[0]).toEqual({ de: expect.any(String), en: expect.any(String) });
+    const base = { homeMunicipalities: ['Musterstadt'] };
+    const reasons = [{ de: 'Brandsicherheitswache', en: 'Fire watch' }, { de: 'Verursacher bekannt', en: 'Responsible party known' }];
+    const saved = (await put('/core/settings/incidents.general', { ...base, chargeableReasons: reasons }).expect(200)).body;
+    expect(saved.chargeableReasons).toEqual(reasons);
+    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons).toEqual(reasons);
+    const entry = { de: 'Grund', en: 'Reason' };
+    await put('/core/settings/incidents.general', { ...base, chargeableReasons: Array.from({ length: 31 }, () => entry) }).expect(400);
+    await put('/core/settings/incidents.general', { ...base, chargeableReasons: [{ de: 'x'.repeat(201), en: 'ok' }] }).expect(400);
+    await put('/core/settings/incidents.general', { ...base, chargeableReasons: [{ de: '', en: 'ok' }] }).expect(400);
+    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons).toEqual(reasons);
+
+    // The stored reason is plain text: a preset text and an own text work alike, an empty one is refused.
+    const incident = (await post('/incidents/incidents', { dispatchNumber: '2026-900009', alarmKeyword: 'B1', alarmedAt: '2026-09-17T08:00:00+02:00', departmentIds: [ids.musterstadt] }).expect(201)).body;
+    const preset = await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: reasons[0].de, version: incident.version }).expect(200);
+    expect(preset.body.chargeableReason).toBe('Brandsicherheitswache');
+    const custom = await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Eigene Begründung des Einsatzleiters', version: preset.body.version }).expect(200);
+    expect(custom.body.chargeableReason).toBe('Eigene Begründung des Einsatzleiters');
+    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: '  ', version: custom.body.version }).expect(400);
+
+    await put('/core/settings/incidents.general', base).expect(200);
+    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons.length).toBeGreaterThanOrEqual(5);
+  });
+
   it('starts without compensation rates; the example rates are a template', async () => {
     expect((await get('/core/settings/incidents.general').expect(200)).body.rates).toEqual([]);
   });
