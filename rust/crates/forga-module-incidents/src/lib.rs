@@ -398,7 +398,7 @@ fn incident_dto(
         "statistics": statistics,
         "statisticsSuggestion": suggestion,
         "statisticsCounted": counted,
-        "statisticsMissing": statistics_required && counted && statistics.is_none() && !excluded,
+        "statisticsMissing": statistics_required && counted && statistics.is_none() && !excluded && !closed.contains(&year),
         "statisticsExcluded": excluded,
         "statisticsExcludedReason": r.get::<String, _>("statistics_excluded_reason"),
         "statisticsEditable": statistics_editable,
@@ -570,7 +570,7 @@ async fn incidents(
         .iter()
         .map(|r| {
             let id: Uuid = r.get("id");
-            incident_dto(
+            let mut dto = incident_dto(
                 r,
                 &keywords,
                 &closed,
@@ -578,7 +578,9 @@ async fn incidents(
                 external_leading,
                 statistics_required,
                 reports_by.get(&id).cloned().unwrap_or_default(),
-            )
+            );
+            write::refine_statistics_rights(&mut dto, &user);
+            dto
         })
         .collect();
     Ok(Json(json!(items)))

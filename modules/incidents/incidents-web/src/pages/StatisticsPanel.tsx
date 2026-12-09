@@ -85,7 +85,7 @@ export function StatisticsPanel({ incident }: { incident: Incident }) {
         {incident.statisticsExcluded && (
           <Notice kind="info">{incident.statisticsExcludedReason ? t('statistics.excludedWithReason', { reason: incident.statisticsExcludedReason }) : t('statistics.excluded')}</Notice>
         )}
-        {editable && incident.statisticsCounted && (
+        {incident.statisticsExcludable && (
           <Stack gap="xs">
             <Switch
               label={t('statistics.excludeLabel')}
@@ -94,9 +94,9 @@ export function StatisticsPanel({ incident }: { incident: Incident }) {
               onChange={(e) => setExclusion({ excluded: e.currentTarget.checked, reason: exclusion?.reason ?? incident.statisticsExcludedReason })}
             />
             {exclusion?.excluded && (
-              <TextInput label={t('statistics.excludeReason')} maxLength={200} value={exclusion.reason} onChange={(e) => setExclusion({ ...exclusion, reason: e.currentTarget.value })} />
+              <TextInput label={t('statistics.excludeReason')} required maxLength={200} value={exclusion.reason} onChange={(e) => setExclusion({ ...exclusion, reason: e.currentTarget.value })} />
             )}
-            {exclusion && <Group><Button size="xs" loading={exclude.isPending} onClick={() => exclude.mutate(exclusion)}>{common('actions.save')}</Button></Group>}
+            {exclusion && <Group><Button size="xs" loading={exclude.isPending} disabled={exclusion.excluded && !exclusion.reason.trim()} onClick={() => exclude.mutate(exclusion)}>{common('actions.save')}</Button></Group>}
           </Stack>
         )}
         {incident.statisticsMissing && <Notice kind="warning">{t('statistics.missing')} {t(editable ? 'statistics.missingEditable' : 'statistics.missingOthers')}</Notice>}
