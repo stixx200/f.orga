@@ -9,6 +9,7 @@ Der Code ist englisch, die Dokumentation deutsch. Diese Tabelle ordnet die Begri
 | --- | --- |
 | Feuerwehr, Gesamtwehr | brigade (Geltungsbereich `brigade`, Einstellung `brigade`) |
 | Abteilung | `Department` (Geltungsbereich `department`) |
+| Organigramm | `ChartDefinition` (Einstellung `masterdata.organization-chart`); Bereich = `ChartGroup`, Spalte = `ChartColumn`, Zeile = `ChartRow`, Bindung = `ChartBinding` (Funktion + Abteilung) |
 | Abteilungstypen | `operational` (Einsatzabteilung), `youth` (Jugendfeuerwehr), `veterans` (Altersabteilung), `children` (Kinderfeuerwehr), `music` (Musikabteilung), `special-service` (Sonderdienst), `command` (Führungseinheit) |
 | Wache, Gerätehaus | `Station` |
 | Fahrzeug | `Vehicle` |

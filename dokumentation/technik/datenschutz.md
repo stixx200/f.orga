@@ -267,6 +267,15 @@ Tabelle `privacy.access_log` (`AccessLogEntity`): Benutzer, Person (`null` = all
 
 `apps/server/src/consents.integration.ts`: Recht und Vorlagen, Katalog mit Fassungen und Prüfung, Erfassen in der eigenen Abteilung mit Nachweis, Minderjährige und Erziehungsberechtigte, Mein Bereich und erste Anmeldung, Impersonation, Wirkung in Telefonliste (Abteilung, Führungskräfte) und Geburtstagsliste (Aushang), Widerruf über eine Anfrage, neue Fassung, Auskunft und Export; Berichtigung mit Frist, Aufgabe der Abteilung, Nachweis, Vermerk und Fehlerfällen; Wert in der Historie unkenntlich machen; Leseprotokoll für Personalakte, Listen, Exporte und Untersuchungen mit Recht, Step-up, Aufbewahrung und Auskunft; E-Mail und Liste „Anmeldungen als Sie“ mit Einstellung.
 
+## Organigramm und Namen der Funktionsinhaber
+
+Das Organigramm (`masterdata`, `GET /api/masterdata/organization-chart`) zeigt Funktionen mit den Namen ihrer heutigen Inhaber. Die Namen stammen aus den Ämtern der Personalakte (`masterdata.office_assignment`) und sind personenbezogen:
+
+- **Der Server gibt Namen nur aus**, wenn der Benutzer das Personenverzeichnis sehen darf (`masterdata.persons.directory` oder `masterdata.persons.read`, abteilungsbezogen wie die Personenliste: Personen anderer Abteilungen erscheinen nur bei einer Berechtigung für die Gesamtwehr). Alle anderen sehen die Kästen mit den Funktionsnamen ohne Namen (`namesVisible: false`, leere `assignments`); die Namen werden nicht erst im Browser ausgeblendet.
+- Ausgeschiedene Personen und Personen mit Einschränkung der Verarbeitung (Art. 18) erscheinen nicht.
+- Die gespeicherte Definition enthält nur Struktur, Bezeichnungen und Bindungen, keine Namen von Personen. Beim Import aus draw.io werden Namen in den Kästen der Funktionsinhaber nicht übernommen (Ausnahme: Kästen externer Rollen wie der Stadtverwaltung).
+- Änderungen der Definition stehen im Verlauf der Einstellung und im Audit-Log (`masterdata.organization-chart-saved`, `…-deleted`).
+
 ## Felder der Personalakte (L10)
 
 Datenminimierung (Art. 5 Abs. 1 c, Art. 25 DSGVO): Eine Feuerwehr schaltet optionale Felder ab, für die sie keinen Zweck hat. Seite „Verwaltung → Module → Stammdaten → Felder der Personalakte“.
