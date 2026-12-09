@@ -385,10 +385,10 @@ pub(crate) fn settings_view(loaded: &Loaded, auth: &AuthState) -> Value {
 fn passphrase_id(passphrase: &str) -> Option<String> {
     use unicode_normalization::UnicodeNormalization;
     let normalized: String = passphrase.nfc().collect();
-    let params = scrypt::Params::new(17, 8, 1, 32).ok()?;
+    let params = scrypt::Params::new(17, 8, 1).ok()?;
     let mut hash = [0u8; 32];
     scrypt::scrypt(normalized.as_bytes(), b"forga-backup passphrase id", &params, &mut hash).ok()?;
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&hash).ok()?;
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&hash).ok()?;
     mac.update(b"id");
     Some(hex::encode(mac.finalize().into_bytes())[..8].to_uppercase())
 }

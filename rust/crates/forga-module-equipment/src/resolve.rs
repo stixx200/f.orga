@@ -42,7 +42,8 @@ pub fn equipment_group_key(category_key: &str, type_key: Option<&str>, name: &st
     hasher.update(type_key.unwrap_or("").as_bytes());
     hasher.update([0]);
     hasher.update(name.trim().as_bytes());
-    format!("group:{:x}", hasher.finalize())
+    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    format!("group:{hex}")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

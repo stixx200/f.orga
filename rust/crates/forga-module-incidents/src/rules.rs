@@ -61,7 +61,6 @@ pub struct RuleInput {
     pub incident_alarmed_at: Option<String>,
     pub situation: String,
     pub actions: String,
-    pub incident_has_statistics: bool,
     pub department_id: Option<String>,
     /// `Some` for unit reports (EvD etc.); `None` for department reports.
     pub unit: Option<bool>,
@@ -219,12 +218,6 @@ pub fn evaluate_rules(input: &RuleInput, settings: &Value) -> Vec<Value> {
     }
     if input.situation.trim().is_empty() && input.actions.trim().is_empty() {
         add("report-empty", None, Map::new());
-    }
-    // Nest: keyword known and mainType not null.
-    let counted = matches!(&input.keyword_main_type, Some(Some(_)));
-
-    if input.primary && counted && !input.incident_has_statistics {
-        add("statistics-missing", None, Map::new());
     }
     if input.personnel.is_empty() {
         add("no-personnel", None, Map::new());
@@ -477,7 +470,6 @@ mod tests {
             incident_alarmed_at: None,
             situation: "Rauch aus Fenster".into(),
             actions: "Innenangriff".into(),
-            incident_has_statistics: true,
             department_id: None,
             unit: None,
             keyword_main_type: Some(Some("fire".into())),
@@ -531,19 +523,6 @@ mod tests {
     fn requires_a_primary_report_content_and_personnel() {
         let input = RuleInput { incident_has_primary: false, situation: String::new(), actions: String::new(), personnel: vec![], ..base() };
         assert_eq!(rules(&input), ["error:primary-missing", "error:report-empty", "error:no-personnel"]);
-    }
-
-    #[test]
-    fn reports_missing_statistics_on_the_primary_report_only_and_only_for_counted_keywords() {
-        assert_eq!(rules(&RuleInput { incident_has_statistics: false, ..base() }), ["error:statistics-missing"]);
-        assert!(rules(&RuleInput { primary: false, incident_has_statistics: false, ..base() }).is_empty());
-        assert!(rules(&RuleInput {
-            keyword_main_type: Some(None),
-            keyword_requires_vehicle: Some(false),
-            incident_has_statistics: false,
-            ..base()
-        })
-        .is_empty());
     }
 
     #[test]

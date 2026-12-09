@@ -343,13 +343,11 @@ export function useReportEditor(report: Report, userId: string) {
 export type StepId = 'times' | 'personnel' | 'narrative' | 'other' | 'check';
 export const STEPS: StepId[] = ['times', 'personnel', 'narrative', 'other', 'check'];
 
-/** The section of the editor where a finding can be fixed; `incident` for the statistics on the page of the incident. */
-export function stepOf(finding: Finding): StepId | 'incident' {
+/** The section of the editor where a finding can be fixed. */
+export function stepOf(finding: Finding): StepId {
   switch (finding.rule) {
     case 'report-empty':
       return 'narrative';
-    case 'statistics-missing':
-      return 'incident';
     case 'times-invalid':
       return finding.subject ? 'personnel' : 'times';
     case 'duration-long':

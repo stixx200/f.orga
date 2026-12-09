@@ -117,7 +117,7 @@ fn log_n(n: u32) -> Result<u8, BackupError> {
 fn derive_key(passphrase: &str, salt: &[u8], params: ScryptParams) -> Result<[u8; 32], BackupError> {
     let normalized: String = passphrase.nfc().collect();
     let log_n = log_n(params.n)?;
-    let scrypt_params = scrypt::Params::new(log_n, params.r, params.p, 32)
+    let scrypt_params = scrypt::Params::new(log_n, params.r, params.p)
         .map_err(|_| BackupError::corrupt("scrypt parameters"))?;
     let mut key = [0u8; 32];
     scrypt::scrypt(normalized.as_bytes(), salt, &scrypt_params, &mut key)
@@ -126,7 +126,7 @@ fn derive_key(passphrase: &str, salt: &[u8], params: ScryptParams) -> Result<[u8
 }
 
 fn key_check(key: &[u8; 32]) -> String {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(KEY_CHECK_MSG);
     B64.encode(&mac.finalize().into_bytes()[..16])
 }
@@ -134,7 +134,7 @@ fn key_check(key: &[u8; 32]) -> String {
 /// Fingerprint of a passphrase (e.g. `3F9AC21B`).
 pub fn passphrase_id(passphrase: &str, params: ScryptParams) -> Result<String, BackupError> {
     let hash = derive_key(passphrase, PASSPHRASE_ID_SALT, params)?;
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&hash).expect("HMAC accepts any key length");
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&hash).expect("HMAC accepts any key length");
     mac.update(b"id");
     Ok(hex::encode(mac.finalize().into_bytes())[..8].to_uppercase())
 }

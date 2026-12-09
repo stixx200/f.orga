@@ -152,33 +152,34 @@ pub fn render_letter_pdf(opts: &LetterOptions) -> Vec<u8> {
         match block {
             Block::Title(text) => {
                 y -= 4.0;
-                draw_wrapped(&mut ops, text, 14.0, true, SERVICE_RED, MARGIN_X, &mut y, CONTENT_W);
+                draw_wrapped_paged(&mut pages, &mut ops, &mut y, opts, text, 14.0, true, SERVICE_RED, MARGIN_X, CONTENT_W);
                 y -= 8.0;
             }
             Block::Heading(text) => {
                 y -= 6.0;
-                draw_wrapped(&mut ops, text, 10.0, true, SERVICE_RED, MARGIN_X, &mut y, CONTENT_W);
+                draw_wrapped_paged(&mut pages, &mut ops, &mut y, opts, text, 10.0, true, SERVICE_RED, MARGIN_X, CONTENT_W);
                 y -= 4.0;
             }
             Block::Paragraph(text) => {
-                draw_wrapped(&mut ops, text, 10.0, false, TEXT, MARGIN_X, &mut y, CONTENT_W);
+                draw_wrapped_paged(&mut pages, &mut ops, &mut y, opts, text, 10.0, false, TEXT, MARGIN_X, CONTENT_W);
                 y -= 6.0;
             }
             Block::BoldParagraph(text) => {
-                draw_wrapped(&mut ops, text, 10.0, true, TEXT, MARGIN_X, &mut y, CONTENT_W);
+                draw_wrapped_paged(&mut pages, &mut ops, &mut y, opts, text, 10.0, true, TEXT, MARGIN_X, CONTENT_W);
                 y -= 6.0;
             }
             Block::Small(text) => {
-                draw_wrapped(&mut ops, text, 8.0, false, META, MARGIN_X, &mut y, CONTENT_W);
+                draw_wrapped_paged(&mut pages, &mut ops, &mut y, opts, text, 8.0, false, META, MARGIN_X, CONTENT_W);
                 y -= 4.0;
             }
             Block::Warning(text) => {
-                draw_wrapped(&mut ops, text, 10.0, true, WARNING, MARGIN_X, &mut y, CONTENT_W);
+                draw_wrapped_paged(&mut pages, &mut ops, &mut y, opts, text, 10.0, true, WARNING, MARGIN_X, CONTENT_W);
                 y -= 6.0;
             }
             Block::Right(text) => {
                 let lines = wrap(text, 10.0, CONTENT_W);
                 for line in &lines {
+                    ensure_space(&mut pages, &mut ops, &mut y, opts, 12.0);
                     let w = text_width(line, 10.0);
                     draw_text(&mut ops, line, 10.0, false, TEXT, PAGE_W - MARGIN_X - w, y);
                     y -= 12.0;
@@ -191,13 +192,14 @@ pub fn render_letter_pdf(opts: &LetterOptions) -> Vec<u8> {
                         y -= 6.0;
                         continue;
                     }
-                    draw_wrapped(&mut ops, line, 10.0, false, TEXT, MARGIN_X, &mut y, CONTENT_W);
+                    draw_wrapped_paged(&mut pages, &mut ops, &mut y, opts, line, 10.0, false, TEXT, MARGIN_X, CONTENT_W);
                 }
                 y -= 10.0;
             }
             Block::Bullets(items) => {
                 for item in items {
-                    ensure_space(&mut pages, &mut ops, &mut y, opts, 14.0);
+                    let item_lines = wrap(item, 10.0, CONTENT_W - 12.0).len().max(1) as f32;
+                    ensure_space(&mut pages, &mut ops, &mut y, opts, item_lines * 12.5);
                     draw_text(&mut ops, "•", 10.0, false, TEXT, MARGIN_X, y);
                     let mut yy = y;
                     draw_wrapped(&mut ops, item, 10.0, false, TEXT, MARGIN_X + 12.0, &mut yy, CONTENT_W - 12.0);
@@ -208,7 +210,11 @@ pub fn render_letter_pdf(opts: &LetterOptions) -> Vec<u8> {
             Block::KeyValue(rows) => {
                 let label_w = 140.0;
                 for (label, value) in rows {
-                    ensure_space(&mut pages, &mut ops, &mut y, opts, 14.0);
+                    let row_lines = wrap(label, 9.0, label_w - 4.0)
+                        .len()
+                        .max(wrap(value, 9.0, CONTENT_W - label_w).len())
+                        .max(1) as f32;
+                    ensure_space(&mut pages, &mut ops, &mut y, opts, row_lines * 11.25 + 4.0);
                     let start_y = y;
                     draw_wrapped(&mut ops, label, 9.0, true, TEXT, MARGIN_X, &mut y, label_w - 4.0);
                     let mut value_y = start_y;
@@ -227,56 +233,66 @@ pub fn render_letter_pdf(opts: &LetterOptions) -> Vec<u8> {
                 y -= 4.0;
             }
             Block::Table { headers, rows } => {
+                const HEAD_SIZE: f32 = 8.0;
+                const BODY_SIZE: f32 = 8.5;
                 let cols = headers.len().max(1);
-                let col_w = CONTENT_W / cols as f32;
-                ensure_space(&mut pages, &mut ops, &mut y, opts, 16.0);
-                // Header row background.
+                let widths = table_column_widths(headers, rows, CONTENT_W);
+                // Header cells wrap inside their column; the bar is as high as the tallest header.
+                let header_lines: Vec<Vec<String>> = headers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| wrap(&h.to_uppercase(), HEAD_SIZE, widths[i] - 4.0))
+                    .collect();
+                let header_rows = header_lines.iter().map(Vec::len).max().unwrap_or(1) as f32;
+                let header_h = header_rows * HEAD_SIZE * 1.25 + 6.0;
+                ensure_space(&mut pages, &mut ops, &mut y, opts, header_h + 24.0);
+                // Rectangles are given by their lower left corner; the bar hangs below `y`.
                 ops.push(DrawOp::Rect {
                     x: MARGIN_X,
-                    y: y - 12.0,
+                    y: y - header_h,
                     w: CONTENT_W,
-                    h: 14.0,
+                    h: header_h,
                     fill: SERVICE_RED,
                 });
-                for (i, h) in headers.iter().enumerate() {
-                    draw_text(
-                        &mut ops,
-                        &h.to_uppercase(),
-                        8.0,
-                        true,
-                        (1.0, 1.0, 1.0),
-                        MARGIN_X + i as f32 * col_w + 2.0,
-                        y - 2.0,
-                    );
+                let mut x = MARGIN_X;
+                for (i, lines) in header_lines.iter().enumerate() {
+                    let mut line_y = y - 3.0 - HEAD_SIZE * 0.8;
+                    for line in lines {
+                        draw_text(&mut ops, line, HEAD_SIZE, true, (1.0, 1.0, 1.0), x + 2.0, line_y);
+                        line_y -= HEAD_SIZE * 1.25;
+                    }
+                    x += widths[i];
                 }
-                y -= 16.0;
+                y -= header_h + 2.0;
                 for (row_i, row) in rows.iter().enumerate() {
-                    ensure_space(&mut pages, &mut ops, &mut y, opts, 14.0);
+                    let cells: Vec<Vec<String>> = row
+                        .iter()
+                        .take(cols)
+                        .enumerate()
+                        .map(|(i, cell)| wrap(cell, BODY_SIZE, widths[i] - 4.0))
+                        .collect();
+                    let lines = cells.iter().map(Vec::len).max().unwrap_or(1).max(1) as f32;
+                    let row_h = lines * BODY_SIZE * 1.25 + 4.0;
+                    ensure_space(&mut pages, &mut ops, &mut y, opts, row_h);
                     if row_i % 2 == 1 {
                         ops.push(DrawOp::Rect {
                             x: MARGIN_X,
-                            y: y - 11.0,
+                            y: y - row_h,
                             w: CONTENT_W,
-                            h: 13.0,
+                            h: row_h,
                             fill: ALT_ROW,
                         });
                     }
-                    let mut row_bottom = y;
-                    for (i, cell) in row.iter().enumerate().take(cols) {
-                        let mut cy = y;
-                        draw_wrapped(
-                            &mut ops,
-                            cell,
-                            8.5,
-                            false,
-                            TEXT,
-                            MARGIN_X + i as f32 * col_w + 2.0,
-                            &mut cy,
-                            col_w - 4.0,
-                        );
-                        row_bottom = row_bottom.min(cy);
+                    let mut x = MARGIN_X;
+                    for (i, cell_lines) in cells.iter().enumerate() {
+                        let mut line_y = y - 2.0 - BODY_SIZE * 0.8;
+                        for line in cell_lines {
+                            draw_text(&mut ops, line, BODY_SIZE, false, TEXT, x + 2.0, line_y);
+                            line_y -= BODY_SIZE * 1.25;
+                        }
+                        x += widths[i];
                     }
-                    y = row_bottom - 4.0;
+                    y -= row_h;
                 }
                 y -= 6.0;
             }
@@ -384,6 +400,27 @@ fn block_min_height(block: &Block) -> f32 {
     }
 }
 
+/// Wrapped text that continues on the next page when it reaches the bottom margin, line by line.
+#[allow(clippy::too_many_arguments)]
+fn draw_wrapped_paged(
+    pages: &mut Vec<Vec<DrawOp>>,
+    ops: &mut Vec<DrawOp>,
+    y: &mut f32,
+    opts: &LetterOptions,
+    text: &str,
+    size: f32,
+    bold: bool,
+    color: (f32, f32, f32),
+    x: f32,
+    width: f32,
+) {
+    for line in wrap(text, size, width) {
+        ensure_space(pages, ops, y, opts, size * 1.25);
+        draw_text(ops, &line, size, bold, color, x, *y);
+        *y -= size * 1.25;
+    }
+}
+
 fn draw_wrapped(
     ops: &mut Vec<DrawOp>,
     text: &str,
@@ -436,12 +473,24 @@ fn wrap(text: &str, size: f32, width: f32) -> Vec<String> {
             } else {
                 format!("{current} {word}")
             };
-            if text_width(&candidate, size) <= width || current.is_empty() {
+            if text_width(&candidate, size) <= width {
                 current = candidate;
-            } else {
-                lines.push(current);
-                current = word.to_string();
+                continue;
             }
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            // A word wider than the column is broken by characters instead of running over the next column.
+            let mut piece = String::new();
+            for ch in word.chars() {
+                let mut next = piece.clone();
+                next.push(ch);
+                if text_width(&next, size) > width && !piece.is_empty() {
+                    lines.push(std::mem::take(&mut piece));
+                }
+                piece.push(ch);
+            }
+            current = piece;
         }
         if !current.is_empty() || paragraph.chars().all(char::is_whitespace) {
             lines.push(current);
@@ -451,6 +500,40 @@ fn wrap(text: &str, size: f32, width: f32) -> Vec<String> {
         lines.push(String::new());
     }
     lines
+}
+
+/// Column widths of a table: every column is at least as wide as its longest header word (bold, so a header never runs
+/// into the next column) and the remaining width is shared in proportion to the content of the column.
+fn table_column_widths(headers: &[String], rows: &[Vec<String>], total: f32) -> Vec<f32> {
+    let cols = headers.len().max(1);
+    let min_w: Vec<f32> = (0..cols)
+        .map(|i| {
+            let longest_word = headers
+                .get(i)
+                .map(|h| h.to_uppercase().split_whitespace().map(|w| text_width(w, 8.0)).fold(0.0_f32, f32::max))
+                .unwrap_or(0.0);
+            longest_word * 1.15 + 6.0
+        })
+        .collect();
+    let weights: Vec<f32> = (0..cols)
+        .map(|i| {
+            let longest_cell = rows
+                .iter()
+                .filter_map(|row| row.get(i))
+                .map(|cell| cell.chars().count())
+                .max()
+                .unwrap_or(0);
+            let header_len = headers.get(i).map(|h| h.chars().count()).unwrap_or(0);
+            longest_cell.max(header_len).clamp(3, 40) as f32
+        })
+        .collect();
+    let min_sum: f32 = min_w.iter().sum();
+    if min_sum >= total {
+        return min_w.iter().map(|w| w * total / min_sum).collect();
+    }
+    let weight_sum: f32 = weights.iter().sum();
+    let spare = total - min_sum;
+    (0..cols).map(|i| min_w[i] + spare * weights[i] / weight_sum).collect()
 }
 
 fn text_width(text: &str, size: f32) -> f32 {
@@ -691,6 +774,58 @@ mod tests {
         });
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.windows(5).any(|w| w == b"%%EOF"));
+    }
+
+    #[test]
+    fn table_columns_fit_their_headers_and_the_page() {
+        let headers: Vec<String> = ["Name", "Fahrzeug / Bereitschaft", "Funktion", "Von", "Bis", "Std.", "AS"]
+            .iter()
+            .map(|h| h.to_string())
+            .collect();
+        let rows = vec![vec![
+            "Stenzhorn, Jasmin".to_string(),
+            "Bereitschaft Feuerwehrhaus Erbach".to_string(),
+            String::new(),
+            "14:15".to_string(),
+            "14:16".to_string(),
+            "1".to_string(),
+            String::new(),
+        ]];
+        let widths = table_column_widths(&headers, &rows, CONTENT_W);
+        assert!((widths.iter().sum::<f32>() - CONTENT_W).abs() < 0.01);
+        for (i, header) in headers.iter().enumerate() {
+            for word in header.to_uppercase().split_whitespace() {
+                assert!(text_width(word, 8.0) <= widths[i] - 4.0, "{word} does not fit its column");
+            }
+        }
+        // The columns with the longest content get more room than the narrow time columns.
+        assert!(widths[1] > widths[3]);
+    }
+
+    #[test]
+    fn long_words_are_broken_inside_the_column() {
+        let lines = wrap("Donaurieden-Bereitschaftsraum", 8.5, 60.0);
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| text_width(l, 8.5) <= 60.0 + 8.5));
+        assert_eq!(lines.concat(), "Donaurieden-Bereitschaftsraum");
+    }
+
+    #[test]
+    fn table_with_wrapping_rows_renders() {
+        let bytes = render_letter_pdf(&LetterOptions {
+            title: "Einsatzbericht".into(),
+            brigade: "Feuerwehr Test".into(),
+            language: "de".into(),
+            date_label: "06.12.2026".into(),
+            blocks: vec![Block::Table {
+                headers: vec!["Name".into(), "Fahrzeug / Bereitschaft".into(), "Von".into()],
+                rows: (0..120)
+                    .map(|i| vec![format!("Person {i}, Vorname"), "Bereitschaft Feuerwehrhaus Erbach".into(), "14:15".into()])
+                    .collect(),
+            }],
+            attachments: vec![],
+        });
+        assert!(bytes.starts_with(b"%PDF-1.4"));
     }
 
     #[test]
