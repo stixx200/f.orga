@@ -28,6 +28,8 @@ const names = (rows: { firstName: string }[]) => rows.map((p) => p.firstName).to
 const days = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
 beforeAll(async () => {
+  // A proxy in front (the test client is the loopback address): the address of the client is read from the right.
+  process.env.FORGA_TRUST_PROXY = 'loopback';
   test = await startTestApp();
   admin = await setUp(test);
   await post('/masterdata/catalog/templates/bw', {}).expect(201);
@@ -45,6 +47,11 @@ beforeAll(async () => {
     permissions: ['masterdata.persons.read', 'core.tokens.personal', 'core.users.manage', 'core.roles.manage', 'core.tokens.manage', 'core.settings.manage', 'core.audit.read'],
   }).expect(201)).body.id;
   roles.noRight = (await post('/core/roles', { name: 'Ohne Recht', permissions: ['masterdata.persons.read'] }).expect(201)).body.id;
+  roles.credential = (await post('/core/roles', {
+    name: 'Zugangsdaten',
+    permissions: ['masterdata.persons.read', 'core.tokens.personal', 'personal.manage', 'personal.read', 'info-terminal.manage', 'info-terminal.read', 'mp-feuer.transfer', 'incidents.compensation.export', 'masterdata.lists.contact', 'training.settings.manage'],
+  }).expect(201)).body.id;
+  ids.credential = (await user('zugang', [{ roleId: roles.credential }])).id;
   ids.reader = (await user('leser', [{ roleId: roles.reader }])).id;
   ids.writer = (await user('schreiber', [{ roleId: roles.writer }])).id;
   ids.manager = (await user('verwalter', [{ roleId: roles.manager }])).id;
@@ -52,7 +59,10 @@ beforeAll(async () => {
   ids.deptReader = (await user('abteilungsleser', [{ roleId: roles.reader, departmentId: ids.a }])).id;
 });
 
-afterAll(() => test?.close());
+afterAll(() => {
+  delete process.env.FORGA_TRUST_PROXY;
+  return test?.close();
+});
 
 /** Starts a test without the tokens of the others (the limit of ten counts per user). */
 const clean = () => test.sql(`update core.api_token set revoked_at = now() where kind = 'personal' and revoked_at is null`);
@@ -231,7 +241,7 @@ describe('what a personal access token can do', () => {
     expect((await asToken('get', '/core/users', 'forga_pat_unbekannt').expect(403)).body.code).toBe('auth.tokenForbidden');
     // Nothing changed.
     expect(((await get('/core/tokens').expect(200)).body as { kind: string; revokedAt: string | null }[]).filter((t) => t.kind === 'personal' && !t.revokedAt)).toHaveLength(1);
-    expect((await get('/core/users').expect(200)).body).toHaveLength(6);
+    expect((await get('/core/users').expect(200)).body).toHaveLength(7);
   });
 
   it('is no session: no step-up, no cookies, no token management for service tokens either', async () => {
@@ -355,5 +365,88 @@ describe('the end of a personal access token', () => {
     await test.elevate(cookie);
     expect((await post('/core/me/tokens', { name: 'X', scopes: ['masterdata.persons.read'] }, cookie).expect(403)).body.code).toBe('tokens.impersonation');
     await post('/core/impersonation/end', {}, cookie).expect(200);
+  });
+});
+
+describe('credentials and bulk exports', () => {
+  const CREDENTIAL = ['personal.manage', 'personal.read', 'info-terminal.manage', 'info-terminal.read', 'mp-feuer.transfer', 'incidents.compensation.export', 'masterdata.lists.contact', 'training.settings.manage'];
+
+  it('are refused as scopes, and a token that somehow holds them reaches nothing that hands out logins or links', async () => {
+    await clean();
+    const cookie = await login('zugang');
+    for (const scope of CREDENTIAL) {
+      expect((await post('/core/me/tokens', { name: 'X', scopes: [scope] }, cookie).expect(400)).body.code, scope).toBe('tokens.forbiddenScopes');
+    }
+    expect(((await get('/core/me/tokens/scopes', cookie).expect(200)).body as { id: string }[]).map((p) => p.id)).toEqual(['masterdata.persons.read']);
+    // Even written into the database (restored dump, manual change) the scopes grant nothing.
+    const { token, id } = await createToken(cookie, ['masterdata.persons.read']);
+    await test.sql(`update core.api_token set scopes = ?::jsonb where id = ?`, [JSON.stringify(['masterdata.persons.read', ...CREDENTIAL]), id]);
+    const session = (await asToken('get', '/core/session', token).expect(200)).body;
+    expect(Object.keys(session.permissions)).toEqual(['masterdata.persons.read']);
+    for (const [method, path] of [
+      ['get', '/personal/links'],
+      ['get', `/personal/persons/${ids.personA}/link`],
+      ['post', `/personal/persons/${ids.personA}/link/show`],
+      ['post', `/personal/persons/${ids.personA}/link/mail`],
+      ['get', '/info-terminal/terminals'],
+      ['post', '/info-terminal/terminals/1/link'],
+      ['post', '/info-terminal/terminals/1/rotate'],
+      ['post', '/info-terminal/kiosk/session'],
+      ['get', '/mp-feuer/runs'],
+      ['get', '/training/feed-links'],
+      ['get', '/incidents/compensation/export'],
+      ['post', `/masterdata/persons/${ids.personA}/device-tokens`],
+      ['get', '/somenewmodule/anything'],
+    ] as const) {
+      const response = await asToken(method, path, token, method === 'post' ? {} : undefined);
+      expect([response.status, response.body.code], `${method} ${path}`).toEqual([403, 'auth.tokenForbidden']);
+    }
+  });
+});
+
+describe('address, token in history and audit, lifecycle', () => {
+  it('reads the address of the client from the right, so a spoofed X-Forwarded-For does not pass the address filter', async () => {
+    await clean();
+    const cookie = await login('leser');
+    const bound = await createToken(cookie, ['masterdata.persons.read'], { allowedAddresses: ['192.0.2.7'] });
+    const from = (forwarded: string) => test.http.get('/api/core/session').set('Authorization', `Bearer ${bound.token}`).set('X-Forwarded-For', forwarded);
+    // The proxy (loopback) appends the address it saw.
+    await from('192.0.2.7').expect(200);
+    await from('::ffff:192.0.2.7').expect(200);
+    // The client wrote 192.0.2.7 itself in front of its real address: the entry from the right counts.
+    await from('192.0.2.7, 198.51.100.9').expect(401);
+    await from('198.51.100.9').expect(401);
+    await from('not-an-address').expect(401);
+  });
+
+  it('marks changes made with a token in history and audit', async () => {
+    await clean();
+    const cookie = await login('schreiber');
+    const writing = await createToken(cookie, ['masterdata.persons.read', 'masterdata.persons.write']);
+    const body = (firstName: string) => ({ firstName, lastName: 'Marker', status: 'active', memberships: [{ departmentId: ids.a, from: '2020-01-01', primary: true }] });
+    const viaToken = (await asToken('post', '/masterdata/persons', writing.token, body('Mit')).expect(201)).body.id;
+    const own = (await post('/masterdata/persons', body('Ohne'), cookie).expect(201)).body.id;
+    const rows = await test.sql<{ entity_id: string; token_id: string | null }>(`select entity_id, token_id from core.history where entity = 'masterdata.person' and entity_id in (?, ?)`, [viaToken, own]);
+    expect(rows.find((r) => r.entity_id === viaToken)?.token_id).toBe(writing.id);
+    expect(rows.find((r) => r.entity_id === own)?.token_id).toBeNull();
+    // The audit entry of the creation holds the token, in the same transaction as the token itself.
+    const created = await test.sql<{ details: { tokenId: string } }>(`select details from core.audit where action = 'tokens.personal.created' and details->>'tokenId' = ?`, [writing.id]);
+    expect(created).toHaveLength(1);
+  });
+
+  it('ends at a new password and when all other sessions are ended; anonymised names and the export', async () => {
+    await clean();
+    const cookie = await login('leser');
+    const first = await createToken(cookie, ['masterdata.persons.read']);
+    await asToken('get', '/core/session', first.token).expect(200);
+    await post('/core/me/sessions/end-others', {}, cookie).expect(200);
+    await asToken('get', '/core/session', first.token).expect(401);
+    const second = await createToken(cookie, ['masterdata.persons.read']);
+    await put('/core/password', { current: 'leser-passwort-1', new: 'leser-neues-passwort-2' }, cookie).expect(204);
+    await asToken('get', '/core/session', second.token).expect(401);
+    await put('/core/password', { current: 'leser-neues-passwort-2', new: 'leser-passwort-1' }, await test.login({ username: 'leser', password: 'leser-neues-passwort-2' })).expect(204);
+    // The export of the administrator names the kind.
+    const exported = (await get('/core/export').expect(200)).body as { apiTokens: { kind: string }[] };
+    expect(exported.apiTokens.some((t) => t.kind === 'personal')).toBe(true);
   });
 });

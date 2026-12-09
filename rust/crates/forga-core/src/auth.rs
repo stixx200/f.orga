@@ -761,7 +761,7 @@ impl AuthState {
             return Ok(None);
         }
         let token_id: Uuid = row.get("id");
-        if personal {
+        if personal && !crate::personal_tokens::is_internal_dispatch() {
             let rule = rate_limits::RateLimitRule {
                 limit: PERSONAL_TOKEN_REQUESTS_PER_MINUTE,
                 window_ms: 60_000,
@@ -771,6 +771,7 @@ impl AuthState {
                 return Err(ForgaError::new(StatusCode::TOO_MANY_REQUESTS, "tokens.rateLimited"));
             }
         }
+        crate::personal_tokens::set_current_token(token_id);
         sqlx::query(r#"update core.api_token set last_used_at = $1 where id = $2"#)
             .bind(now)
             .bind(token_id)
@@ -786,11 +787,7 @@ impl AuthState {
                     .collect()
             })
             .unwrap_or_default();
-        let inactive: HashSet<String> = sqlx::query_scalar("select id from core.module where not active")
-            .fetch_all(&self.db.pool)
-            .await?
-            .into_iter()
-            .collect();
+        let inactive: HashSet<String> = crate::modules_api::inactive_ids(&self.db.pool).await?;
         let user_id: Uuid = row.get("user_id");
         let mut permissions = HashMap::new();
         if personal {
@@ -860,18 +857,8 @@ impl AuthState {
         user_id: Option<Uuid>,
         impersonator_id: Option<Uuid>,
     ) -> ApiResult<()> {
-        sqlx::query(
-            r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-               values ($1, now(), $2, $3, $4, $5)"#,
-        )
-        .bind(Uuid::now_v7())
-        .bind(user_id.map(|u| u.to_string()))
-        .bind(impersonator_id.map(|u| u.to_string()))
-        .bind(action)
-        .bind(details)
-        .execute(&self.db.pool)
-        .await?;
-        Ok(())
+        let mut conn = self.db.pool.acquire().await?;
+        audit_in(&mut conn, action, details, user_id, impersonator_id).await
     }
 
     /// Opens a session in which `actor` acts as `target_id`, for at most an hour (Nest `AuthService.impersonate`).
@@ -1571,6 +1558,11 @@ fn merge_grant(map: &mut HashMap<String, Value>, id: String, grant: Value) {
 }
 
 /// Nest `addressAllowed`: client IP matches an exact address or IPv4/IPv6 CIDR in the token allow-list.
+/// Whether an address (as text) is inside one of the addresses or networks.
+pub(crate) fn address_matches(ip: &str, entries: &[String]) -> bool {
+    address_allowed(Some(ip), entries)
+}
+
 fn address_allowed(ip: Option<&str>, entries: &[String]) -> bool {
     let client = ip.unwrap_or("").replacen("::ffff:", "", 1);
     if client.is_empty() {
@@ -1925,4 +1917,30 @@ pub fn trunc_ms(t: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
 
 pub fn iso_ms(t: chrono::DateTime<Utc>) -> String {
     t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// Writes an audit entry on a connection, so it can be part of a transaction (nothing without its entry). While a request
+/// authenticated with an API token, the entry carries it as `viaTokenId`.
+pub async fn audit_in(
+    conn: &mut sqlx::PgConnection,
+    action: &str,
+    mut details: Value,
+    user_id: Option<Uuid>,
+    impersonator_id: Option<Uuid>,
+) -> ApiResult<()> {
+    if let (Some(token), Some(map)) = (crate::personal_tokens::current_token(), details.as_object_mut()) {
+        map.insert("viaTokenId".into(), json!(token.to_string()));
+    }
+    sqlx::query(
+        r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
+           values ($1, now(), $2, $3, $4, $5)"#,
+    )
+    .bind(Uuid::now_v7())
+    .bind(user_id.map(|u| u.to_string()))
+    .bind(impersonator_id.map(|u| u.to_string()))
+    .bind(action)
+    .bind(details)
+    .execute(conn)
+    .await?;
+    Ok(())
 }

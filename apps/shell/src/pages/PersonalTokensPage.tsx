@@ -45,7 +45,7 @@ const emptyDraft = (): Draft => ({ name: '', scopes: null, expiresOn: dayAfter(P
 
 /**
  * Personal access tokens of the signed-in user ("Profile"): a program (e.g. an AI assistant) works on his behalf with
- * his rights, reduced to the chosen scopes. Creating asks for the second factor (the step-up dialog opens by itself);
+ * his rights, reduced to the chosen scopes. Creating asks for the second factor only if the brigade requires it (then the step-up dialog opens by itself);
  * the plain token is shown exactly once.
  */
 export function PersonalTokensPage({ session }: { session: Session }) {

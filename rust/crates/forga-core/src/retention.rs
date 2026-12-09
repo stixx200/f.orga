@@ -886,7 +886,8 @@ pub async fn anonymize_accounts(pool: &PgPool, user_ids: &[String]) -> Result<u6
     sqlx::query("delete from core.session where user_id = any($1)").bind(&ids).execute(&mut *tx).await?;
     sqlx::query("delete from core.password_reset where user_id = any($1)").bind(&ids).execute(&mut *tx).await?;
     sqlx::query("delete from core.user_mfa where user_id = any($1)").bind(&ids).execute(&mut *tx).await?;
-    sqlx::query("update core.api_token set revoked_at = now() where user_id = any($1) and revoked_at is null")
+    // Revoked tokens lose their names, too (a name may carry a person's name).
+    sqlx::query("update core.api_token set revoked_at = coalesce(revoked_at, now()), name = 'anonymized' where user_id = any($1)")
         .bind(&ids)
         .execute(&mut *tx)
         .await?;

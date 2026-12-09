@@ -1108,6 +1108,8 @@ async fn reset_mfa(
     if removed == 0 {
         return Err(ForgaError::bad_request("auth.mfaNotEnrolled"));
     }
+    // A reset of the second factor (lost device) ends the personal access tokens as well.
+    crate::personal_tokens::revoke_all(&auth.db.pool, id).await?;
     sqlx::query(r#"delete from core.session where user_id = $1"#)
         .bind(id)
         .execute(&auth.db.pool)
@@ -2138,6 +2140,11 @@ async fn change_password(
     sqlx::query(r#"delete from core.session where user_id = $1 and id <> $2"#)
         .bind(actor.id)
         .bind(&own)
+        .execute(&mut *tx)
+        .await?;
+    // A new password ends the personal access tokens (they were made with the old credentials).
+    sqlx::query(r#"update core.api_token set revoked_at = coalesce(revoked_at, now()) where user_id = $1 and kind = 'personal'"#)
+        .bind(actor.id)
         .execute(&mut *tx)
         .await?;
     sqlx::query(r#"update core.session set elevated_until = null where id = $1"#)

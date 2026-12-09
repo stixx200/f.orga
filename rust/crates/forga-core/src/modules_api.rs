@@ -232,11 +232,19 @@ fn name_json(m: &Manifest) -> Value {
     json!({ "de": m.name_de, "en": m.name_en })
 }
 
+/// Modules that are switched off until an administrator activates them.
+const DEFAULT_INACTIVE: &[&str] = &["mcp"];
+
 pub async fn inactive_ids(pool: &sqlx::PgPool) -> ApiResult<HashSet<String>> {
-    let rows: Vec<String> = sqlx::query_scalar("select id from core.module where active = false")
-        .fetch_all(pool)
-        .await?;
-    Ok(rows.into_iter().collect())
+    let rows: Vec<(String, bool)> = sqlx::query_as("select id, active from core.module").fetch_all(pool).await?;
+    let mut inactive: HashSet<String> = rows.iter().filter(|(_, active)| !active).map(|(id, _)| id.clone()).collect();
+    // Modules that are off by default count as inactive without a row too (e.g. a restored dump from before them).
+    for id in DEFAULT_INACTIVE {
+        if !rows.iter().any(|(row, _)| row == id) {
+            inactive.insert((*id).to_string());
+        }
+    }
+    Ok(inactive)
 }
 
 async fn status_list(pool: &sqlx::PgPool) -> ApiResult<Vec<Value>> {

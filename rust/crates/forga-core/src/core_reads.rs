@@ -295,6 +295,8 @@ async fn end_other_sessions(
         .execute(&auth.db.pool)
         .await?
         .rows_affected();
+    // Ending all other sessions (e.g. after a loss) also ends the personal access tokens.
+    crate::personal_tokens::revoke_all(&auth.db.pool, user.id).await?;
     auth.audit("auth.other-sessions-ended", json!({ "count": ended }), Some(user.id), None)
         .await?;
     Ok(Json(json!({ "ended": ended })))

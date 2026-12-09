@@ -114,8 +114,8 @@ pub async fn record_history(
 ) -> ApiResult<()> {
     sqlx::query(
         r#"insert into core.history
-           (id, entity, entity_id, parent_entity, parent_id, action, changes, user_id, impersonator_id, "timestamp")
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())"#,
+           (id, entity, entity_id, parent_entity, parent_id, action, changes, user_id, impersonator_id, "timestamp", token_id)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10)"#,
     )
     .bind(Uuid::now_v7())
     .bind(entry.entity)
@@ -126,6 +126,8 @@ pub async fn record_history(
     .bind(&entry.changes)
     .bind(&actor.user_id)
     .bind(&actor.impersonator_id)
+    // A change made with an API token carries the token, so it differs from the user's own change.
+    .bind(crate::personal_tokens::current_token())
     .execute(conn)
     .await?;
     Ok(())

@@ -43,13 +43,28 @@ pub const PERSONAL_TOKEN_MAX_DAYS: i64 = 365;
 /// Active (not revoked, not expired) personal access tokens per user.
 pub const PERSONAL_TOKEN_LIMIT: i64 = 10;
 
+/// Permissions of whole modules a PAT never reaches: administration and security (`core.*`, backup, privacy) and the
+/// modules whose endpoints hand out or send logins, links and keys for other people or devices (`personal`: access
+/// links of members; `info-terminal`: terminal keys and links; `mp-feuer`: transfer of data to a third party).
+const CLOSED_PERMISSION_PREFIXES: &[&str] = &["core.", "backup.", "privacy.", "personal.", "info-terminal.", "mp-feuer."];
+
+/// Single permissions outside those modules that export bulk data or release credentials: contact lists, the compensation
+/// export and the payout run, issuing notices (letters and e-mails to third parties).
+const CREDENTIAL_AND_EXPORT_PERMISSIONS: &[&str] = &[
+    "masterdata.lists.contact",
+    "incidents.compensation.export",
+    "compensation.runs",
+    "cost-recovery.issue",
+];
+
 /// The permissions a PAT never holds, whatever its scopes and the roles of its user say: administration and security
-/// (users, roles, tokens, settings, audit, second factor … are all `core.*`), backup, privacy administration, every
-/// permission that needs step-up or is privileged, and every unknown one.
+/// (users, roles, tokens, settings, audit, second factor … are all `core.*`), backup, privacy, every module that hands
+/// out credentials (see above), the settings of every module (`*.settings.manage`), bulk exports, every permission that
+/// needs step-up or is privileged, and every unknown one.
 pub fn forbidden_permission(id: &str) -> bool {
-    id.starts_with("core.")
-        || id.starts_with("backup.")
-        || id.starts_with("privacy.")
+    CLOSED_PERMISSION_PREFIXES.iter().any(|prefix| id.starts_with(prefix))
+        || CREDENTIAL_AND_EXPORT_PERMISSIONS.contains(&id)
+        || id.ends_with(".settings.manage")
         || permissions_catalog::by_id(id).is_none_or(permissions_catalog::token_forbidden)
 }
 
@@ -96,39 +111,82 @@ pub fn carries_personal_token(headers: &HeaderMap) -> bool {
 
 /// Endpoints of `/api/core` a PAT may call (read only). Everything else of the core is closed to it: users, roles,
 /// tokens, settings, second factor, password, profile, sessions, sign-in, imports, export, retention, audit.
-const CORE_READ_PATHS: &[&str] = &[
-    "/api/core/health",
-    "/api/core/session",
-    "/api/core/tasks",
-    "/api/core/search",
-    "/api/core/codes",
-    "/api/core/modules/status",
+const CORE_READ_PATHS: &[&str] = &["/api/core/session", "/api/core/tasks", "/api/core/search", "/api/core/codes"];
+
+/// The modules whose endpoints a PAT may use (the permissions decide what within them). Every other first segment is
+/// closed: `backup`, `privacy`, `personal`, `info-terminal`, `mp-feuer` and anything added later until it is listed here.
+const OPEN_MODULES: &[&str] = &[
+    "masterdata",
+    "incidents",
+    "training",
+    "respiratory-protection",
+    "compensation",
+    "equipment",
+    "cost-recovery",
+    "promotions",
+    "clothing",
+    "duty-officer",
+    "mcp",
 ];
 
-/// Modules whose API a PAT never reaches at all.
-const CLOSED_MODULES: &[&str] = &["backup", "privacy"];
+/// Path segments of endpoints that return, register, rotate or send logins, keys, links and codes for other people or
+/// devices (device and licence tokens, calendar feeds, check-in codes, kiosk, links). Closed in every module.
+const CLOSED_SEGMENTS: &[&str] = &["tokens", "device-tokens", "feed-links", "feed", "check-in", "kiosk", "link", "links", "rotate", "invitation", "invitations"];
 
-/// Whether a request with a personal access token may go to this path. Default deny for the core.
+/// Whether a request with a personal access token may go to this path: an allow-list. Not an API path: nothing a token
+/// reaches is protected there.
 pub fn path_allowed(method: &Method, path: &str) -> bool {
     let path = path.trim_end_matches('/').to_ascii_lowercase();
     let Some(rest) = path.strip_prefix("/api/") else {
-        // Not an API path (web client files, …): nothing a token reaches is protected there.
         return true;
     };
-    let module = rest.split('/').next().unwrap_or("");
+    let mut segments = rest.split('/');
+    let module = segments.next().unwrap_or("");
     if module == "core" {
         return matches!(*method, Method::GET | Method::HEAD) && CORE_READ_PATHS.contains(&path.as_str());
     }
-    !CLOSED_MODULES.contains(&module)
+    OPEN_MODULES.contains(&module) && !segments.any(|segment| CLOSED_SEGMENTS.contains(&segment))
 }
 
 /// Middleware in front of the whole router: a request with a personal access token only reaches the paths of
 /// `path_allowed`. It looks at the prefix of the token, so a wrong or expired token gets the same answer.
 pub async fn guard(request: Request, next: Next) -> Response {
+    let internal = request.extensions().get::<InternalDispatch>().is_some();
     if carries_personal_token(request.headers()) && !path_allowed(request.method(), request.uri().path()) {
         return ForgaError::new(StatusCode::FORBIDDEN, "auth.tokenForbidden").into_response();
     }
-    next.run(request).await
+    // The token of the request (set when it authenticates) goes into the history and audit entries of this request.
+    INTERNAL.scope(internal, TOKEN_CONTEXT.scope(std::sync::Mutex::new(None), next.run(request))).await
+}
+
+/// Marker (request extension, so no client can send it) of a request the server makes to itself on behalf of a caller
+/// that already authenticated and was counted, e.g. a tool of the MCP module. Such a request does not count again
+/// against the rate limit of the token.
+#[derive(Clone, Copy)]
+pub struct InternalDispatch;
+
+tokio::task_local! {
+    static TOKEN_CONTEXT: std::sync::Mutex<Option<Uuid>>;
+    static INTERNAL: bool;
+}
+
+/// Whether the current request is an `InternalDispatch`.
+pub fn is_internal_dispatch() -> bool {
+    INTERNAL.try_with(|internal| *internal).unwrap_or(false)
+}
+
+/// Called when an API token authenticated the request.
+pub fn set_current_token(id: Uuid) {
+    let _ = TOKEN_CONTEXT.try_with(|cell| {
+        if let Ok(mut slot) = cell.lock() {
+            *slot = Some(id);
+        }
+    });
+}
+
+/// The API token the current request authenticated with, if any (history and audit entries carry it).
+pub fn current_token() -> Option<Uuid> {
+    TOKEN_CONTEXT.try_with(|cell| cell.lock().ok().and_then(|slot| *slot)).ok().flatten()
 }
 
 pub fn routes(auth: AuthState) -> Router {
@@ -137,6 +195,17 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/core/me/tokens/scopes", get(available_scopes))
         .route("/api/core/me/tokens/{id}", delete(revoke))
         .with_state(auth)
+}
+
+/// Revokes every personal access token of a user (password change, reset of the second factor, ending all sessions).
+pub async fn revoke_all(pool: &sqlx::PgPool, user_id: Uuid) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        r#"update core.api_token set revoked_at = now() where user_id = $1 and kind = 'personal' and revoked_at is null"#,
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await?
+    .rows_affected())
 }
 
 fn iso(at: Option<chrono::DateTime<Utc>>) -> Option<String> {
@@ -333,8 +402,9 @@ async fn create(
     .bind(expires_at)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
-    auth.audit(
+    // The audit entry is part of the transaction: no token without its entry.
+    crate::auth::audit_in(
+        &mut tx,
         "tokens.personal.created",
         json!({
             "tokenId": token_id.to_string(),
@@ -346,6 +416,7 @@ async fn create(
         None,
     )
     .await?;
+    tx.commit().await?;
     let row = sqlx::query(&format!("select {COLUMNS} from core.api_token where id = $1"))
         .bind(token_id)
         .fetch_one(&auth.db.pool)
@@ -415,6 +486,19 @@ mod tests {
             "privacy.consents",
             "masterdata.persons.sensitive",
             "no.such.permission",
+            // Credentials and links for other people and devices, exports, settings of modules.
+            "personal.manage",
+            "personal.read",
+            "info-terminal.manage",
+            "info-terminal.read",
+            "mp-feuer.transfer",
+            "mp-feuer.read",
+            "incidents.compensation.export",
+            "masterdata.lists.contact",
+            "compensation.runs",
+            "cost-recovery.issue",
+            "training.settings.manage",
+            "equipment.settings.manage",
         ] {
             assert!(forbidden_permission(id), "{id}");
         }
@@ -476,7 +560,7 @@ mod tests {
             "/api/core/search",
             "/api/equipment/items",
             "/api/masterdata/persons",
-            "/api/personal/persons",
+            "/api/training/me",
         ] {
             assert!(path_allowed(&get, path), "{path}");
         }
@@ -506,6 +590,19 @@ mod tests {
             "/api/privacy/me/consents",
             "/api/privacy/register",
             "/API/Backup/backups",
+            "/api/personal/links",
+            "/api/personal/persons/1/link/show",
+            "/api/personal/persons/1/link/mail",
+            "/api/personal/kiosk/session",
+            "/api/info-terminal/terminals/1/link",
+            "/api/info-terminal/terminals/1/rotate",
+            "/api/info-terminal/kiosk/session",
+            "/api/mp-feuer/runs",
+            "/api/training/feed-links",
+            "/api/training/sessions/1/check-in",
+            "/api/masterdata/persons/1/device-tokens",
+            "/api/masterdata/persons/1/driver-license/tokens",
+            "/api/somenewmodule/data",
             "/api/core/Users",
             "/api/core/users/",
             "/api/core/session/../users",

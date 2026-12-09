@@ -6,6 +6,9 @@ ALTER TABLE core.api_token ADD COLUMN IF NOT EXISTS kind character varying(16) D
 ALTER TABLE core.api_token
     ADD CONSTRAINT api_token_kind_check CHECK (kind IN ('service', 'personal'));
 
+-- Changes made with an API token carry the token (`core.history.token_id`; audit entries carry `viaTokenId`).
+ALTER TABLE core.history ADD COLUMN IF NOT EXISTS token_id uuid;
+
 CREATE INDEX IF NOT EXISTS api_token_user_kind_idx ON core.api_token (user_id, kind);
 
 UPDATE core.role
