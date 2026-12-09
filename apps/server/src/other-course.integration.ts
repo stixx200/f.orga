@@ -140,17 +140,20 @@ describe('career import of courses', () => {
     expect(ranks.some((e) => e.key.startsWith('course:'))).toBe(false);
 
     await post('/masterdata/courses', { key: 'badge-bronze', name: { de: 'Leistungsabzeichen Bronze', en: 'Performance badge bronze' }, level: 'municipal', grantsQualifications: [] }).expect(201);
-    const honor = (name: string, date: string) => ['Name;Art;Bezeichnung;Datum', `Keller Jonas;Ehrung;${name};${date}`];
     const before = (await attendances()).length;
     // Without a mapping the unknown honor stays an error.
-    const unmapped = await importCsv('masterdata.career', honor('Leistungsabzeichen BW in Bronze', '01.05.2021'), true);
+    const unmapped = await importCsv('masterdata.career', honorRows('Leistungsabzeichen BW in Bronze', '01.05.2021'), true);
     expect(unmapped.counts).toMatchObject({ error: 1 });
     expect(unmapped.rows[0].messages).toEqual([expect.objectContaining({ code: 'masterdata.import.unknownCatalogEntry' })]);
     expect(await attendances()).toHaveLength(before);
     // Mapped to the course it becomes a passed attendance, unchanged when repeated.
     const mappings = { honor: { 'Leistungsabzeichen BW in Bronze': 'course:badge-bronze' } };
-    expect((await importCsv('masterdata.career', honor('Leistungsabzeichen BW in Bronze', '01.05.2021'), true, mappings)).counts).toMatchObject({ create: 1 });
+    expect((await importCsv('masterdata.career', honorRows('Leistungsabzeichen BW in Bronze', '01.05.2021'), true, mappings)).counts).toMatchObject({ create: 1 });
     expect(await attendances()).toContainEqual(expect.objectContaining({ course: 'badge-bronze', startsOn: '2021-05-01', result: 'passed' }));
-    expect((await importCsv('masterdata.career', honor('Leistungsabzeichen BW in Bronze', '01.05.2021'), true)).counts).toMatchObject({ unchanged: 1 });
+    expect((await importCsv('masterdata.career', honorRows('Leistungsabzeichen BW in Bronze', '01.05.2021'), true)).counts).toMatchObject({ unchanged: 1 });
   });
 });
+
+function honorRows(name: string, date: string): string[] {
+  return ['Name;Art;Bezeichnung;Datum', `Keller Jonas;Ehrung;${name};${date}`];
+}
