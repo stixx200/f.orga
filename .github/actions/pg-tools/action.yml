@@ -1,0 +1,21 @@
+name: PostgreSQL 17 client tools
+description: Installs the PostgreSQL 17 client tools (pg_dump, psql), waits for the service and creates the database forga_e2e.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PGPASSWORD: forga
+      run: |
+        set -euo pipefail
+        . /etc/os-release
+        sudo install -d /usr/share/postgresql-common/pgdg
+        sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+        echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+        sudo apt-get update -q
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql-client-17
+        echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+        until pg_isready -h 127.0.0.1 -U forga -d forga; do sleep 1; done
+        if ! psql -h 127.0.0.1 -U forga -d forga -tc "SELECT 1 FROM pg_database WHERE datname = 'forga_e2e'" | grep -q 1; then
+          psql -h 127.0.0.1 -U forga -d forga -v ON_ERROR_STOP=1 -c "CREATE DATABASE forga_e2e OWNER forga"
+        fi
