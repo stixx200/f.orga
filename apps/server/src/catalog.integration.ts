@@ -35,7 +35,7 @@ beforeAll(async () => {
   ).body.id;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('deleting catalog entries', () => {
   it('deletes an unused entry, only with the permission to manage catalogs', async () => {

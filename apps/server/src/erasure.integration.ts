@@ -1,8 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type EntityName, EntityManager } from '@mikro-orm/core';
 import type { ErasureCheck, PrivacyRequest } from '@forga/privacy-contracts';
-import { AuditEntry } from '@forga/core-api';
 import type { AccessReportFixture } from './testing/access-report/fixture';
 import { findAnywhere, IDENTIFYING, leaveLongAgo, seedEverything } from './testing/erasure/seed';
 import { setUp, startTestApp, type TestApp } from './testing/test-app';
@@ -15,8 +13,8 @@ import { setUp, startTestApp, type TestApp } from './testing/test-app';
 let test: TestApp;
 let fx: AccessReportFixture;
 let requestId: string;
-const entity = (name: string) => name as unknown as EntityName<object>;
-const em = () => test.app.get(EntityManager).fork();
+const count = async (table: string, personId: string) => (await test.sql<{ n: number }>(`select count(*)::int as n from ${table} where person_id = ?`, [personId]))[0].n;
+const audits = async (action: string) => (await test.sql<{ details: Record<string, unknown> }>('select details from core.audit where action = ? order by "timestamp" asc', [action])).map((a) => ({ details: a.details }));
 const check = async () => (await fx.get(`/privacy/requests/${requestId}/erasure`).expect(200)).body as ErasureCheck;
 const area = (c: ErasureCheck, key: string) => c.areas.find((a) => a.key === key);
 
@@ -28,7 +26,7 @@ beforeAll(async () => {
 }, 240_000);
 
 afterAll(async () => {
-  await test?.app.close();
+  await test?.close();
   delete process.env['FORGA_SECRET_KEY'];
 });
 
@@ -102,24 +100,24 @@ describe('executing the erasure', () => {
     result = (await fx.post(`/privacy/requests/${requestId}/erasure`, { confirmName: ' tobias  probe ' }).expect(201)).body as ErasureCheck;
     expect(result.executed).toMatchObject({ deleted: expect.any(Number), anonymized: expect.any(Number), kept: expect.any(Number), restrictedUntil: null });
     expect(result.executed!.kept).toBeGreaterThan(0);
-    const audit = await em().find(AuditEntry, { action: 'privacy.erasure-executed' });
+    const audit = await audits('privacy.erasure-executed');
     expect(audit).toHaveLength(1);
     expect(audit[0].details).toMatchObject({ requestId, personId: fx.ids.person, kept: result.executed!.kept });
     expect(JSON.stringify(audit[0].details)).not.toMatch(/Tobias|Probe|Lindenweg/);
-    const restricted = await em().find(AuditEntry, { action: 'privacy.restricted' });
+    const restricted = await audits('privacy.restricted');
     expect(restricted.at(-1)!.details).toMatchObject({ personId: fx.ids.person, reason: 'retention', requestId });
   });
 
   it('deletes, anonymises and keeps as reported', async () => {
-    expect(await em().count(entity('EvidenceEntity'), { personId: fx.ids.person })).toBe(0);
-    expect(await em().count(entity('SizeProfileEntity'), { personId: fx.ids.person })).toBe(0);
-    expect(await em().count(entity('ExclusionEntity'), { personId: fx.ids.person })).toBe(0);
+    expect(await count('respiratory_protection.evidence', fx.ids.person)).toBe(0);
+    expect(await count('clothing.size_profile', fx.ids.person)).toBe(0);
+    expect(await count('promotions.exclusion', fx.ids.person)).toBe(0);
     // Booking records stay.
-    expect(await em().count(entity('ItemEntity'), { personId: fx.ids.person })).toBeGreaterThan(0);
-    const person = (await em().findOneOrFail(entity('Person'), { id: fx.ids.person })) as { firstName: string };
-    expect(person).toMatchObject({ firstName: 'N.' });
+    expect(await count('compensation.item', fx.ids.person)).toBeGreaterThan(0);
+    const [person] = await test.sql<{ first_name: string }>('select first_name from masterdata.person where id = ?', [fx.ids.person]);
+    expect(person).toMatchObject({ first_name: 'N.' });
     // The kept areas are restricted (module privacy) until their periods end.
-    expect(await em().findOneOrFail(entity('ProcessingRestrictionEntity'), { personId: fx.ids.person })).toMatchObject({ reason: 'retention', until: null });
+    expect((await test.sql('select reason, until from privacy.restriction where person_id = ?', [fx.ids.person]))[0]).toMatchObject({ reason: 'retention', until: null });
   });
 
   it('leaves the identifying data nowhere, as the name was erased', async () => {

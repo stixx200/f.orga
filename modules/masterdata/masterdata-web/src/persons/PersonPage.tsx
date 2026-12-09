@@ -127,7 +127,7 @@ function PersonFile({ person }: { person: Person }) {
         </Group>
       </Panel>
       <Tabs value={tab} onChange={setTab} keepMounted={false}>
-        <Tabs.List mb="lg" style={{ flexWrap: 'nowrap', overflowX: 'auto' }}>
+        <Tabs.List mb="lg" style={{ flexWrap: 'wrap' }}>
           <Tabs.Tab value="master">{t('person.tabs.master')}</Tabs.Tab>
           <Tabs.Tab value="brigade">{t('person.tabs.brigade')}</Tabs.Tab>
           <Tabs.Tab value="courses">{t('person.tabs.courses')}</Tabs.Tab>

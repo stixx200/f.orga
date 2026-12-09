@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
 import { BW_TEMPLATE } from '@forga/cost-recovery-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -83,7 +82,7 @@ beforeAll(async () => {
   await put(`/incidents/incidents/${ids.incident}/costs`, { chargeable: true, chargeableReason: 'Täuschungsalarm BMA' }).expect(200);
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('cost recovery', () => {
   it('lists chargeable incidents with the suggested legal ground', async () => {
@@ -292,7 +291,7 @@ describe('cost recovery', () => {
     // Open again (reverse the last payment) and past due.
     const notice = (await get(`/cost-recovery/notices/${id}`).expect(200)).body;
     await post(`/cost-recovery/notices/${id}/payments/${notice.payments.at(-1).id}/reverse`, { reason: 'Rücklastschrift' }).expect(200);
-    await test.app.get(EntityManager).getConnection().execute(`update cost_recovery.notice set due_on = '2026-01-31' where id = '${id}'`);
+    await test.sql(`update cost_recovery.notice set due_on = '2026-01-31' where id = '${id}'`);
     expect((await get(`/cost-recovery/notices/${id}`).expect(200)).body).toMatchObject({ overdue: true, balance: 100 });
     expect(((await get('/cost-recovery/notices?overdue=true').expect(200)).body as { id: string }[]).map((n) => n.id)).toEqual([id]);
     // Search by debtor, number or dispatch number, also in the global search.
@@ -421,15 +420,14 @@ describe('cost recovery', () => {
 
   it('reminds with a new term, counts duplicate payments consistently and hands over paid notices', async () => {
     const id = ids.fourEyes;
-    const sql = test.app.get(EntityManager).getConnection();
-    await sql.execute(`update cost_recovery.notice set due_on = '2026-01-31' where id = '${id}'`);
+    await test.sql(`update cost_recovery.notice set due_on = '2026-01-31' where id = '${id}'`);
     await post(`/cost-recovery/notices/${id}/reminders`, {}).expect(200);
     // After the reminder the new term applies: not overdue, no second reminder, no task.
     expect((await get(`/cost-recovery/notices/${id}`).expect(200)).body.overdue).toBe(false);
     expect((await post(`/cost-recovery/notices/${id}/reminders`, {}).expect(409)).body.code).toBe('cost-recovery.notOverdue');
     const tasks = async () => ((await get(`/core/tasks?asOf=${today}`).expect(200)).body as { kind: string; title: { de: string }; subject: { id: string } }[]).filter((t) => t.subject.id === id);
     expect(await tasks()).toEqual([]);
-    await sql.execute(`update cost_recovery.notice set reminders = jsonb_set(reminders, '{0,dueOn}', '"2026-02-15"') where id = '${id}'`);
+    await test.sql(`update cost_recovery.notice set reminders = jsonb_set(reminders, '{0,dueOn}', '"2026-02-15"') where id = '${id}'`);
     expect((await get(`/cost-recovery/notices/${id}`).expect(200)).body.overdue).toBe(true);
     expect(await tasks()).toEqual([expect.objectContaining({ kind: 'cost-recovery-overdue', title: expect.objectContaining({ de: 'Kostenbescheid trotz Zahlungserinnerung offen' }) })]);
 

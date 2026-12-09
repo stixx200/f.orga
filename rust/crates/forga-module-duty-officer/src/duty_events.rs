@@ -88,6 +88,13 @@ async fn publish_rows(ctx: &EventContext, rows: &[sqlx::postgres::PgRow], delete
     Ok(())
 }
 
+/// Publishes deleted duties with an existing event context (deletion of entries removed from an imported calendar).
+pub async fn publish_deleted_rows(ctx: &EventContext, rows: &[sqlx::postgres::PgRow]) {
+    if let Err(error) = publish_rows(ctx, rows, true).await {
+        tracing::error!(%error, "publishing duty-officer.duty.changed (deleted) failed");
+    }
+}
+
 /// Publishes after create / update / import (Nest `DutyEvents.changed(duties)`).
 pub async fn publish_changed(auth: &AuthState, rows: &[sqlx::postgres::PgRow]) {
     let ctx = EventContext::from(auth);

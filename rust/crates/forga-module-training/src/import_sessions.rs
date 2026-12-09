@@ -15,7 +15,7 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset, Ti
 use chrono_tz::Europe::Berlin;
 use forga_core::access::can_in;
 use forga_core::history::{self, HistoryActor, HistoryParent};
-use forga_core::import_normalize::{normalize_heading, parse_date};
+use forga_core::import_normalize::{name_key, normalize_heading, parse_date, unique_by_name};
 use forga_core::import_run::{
     ImportProfileRunner, ImportRow, ImportRunError, ImportRunFuture, ImportRunInput, ImportRunResult,
     SharedRunner, ValueMappings,
@@ -76,17 +76,6 @@ struct Member {
     key: String,
     /// Membership periods as ISO dates (`from`, `to`).
     periods: Vec<(String, Option<String>)>,
-}
-
-/// Words of a name, lowercase and sorted, so "Mustermann Max" equals "Max, Mustermann".
-fn name_key(text: &str) -> String {
-    let lower = text.to_lowercase();
-    let mut words: Vec<&str> = lower
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|w| !w.is_empty())
-        .collect();
-    words.sort_unstable();
-    words.join(" ")
 }
 
 /// "entschuldigt", "krank", "Urlaub" count as excused, "abwesend" as absent, everything else as present.
@@ -430,7 +419,8 @@ async fn run_sessions(
                 }));
                 continue;
             }
-            // Personnel number first, otherwise "Last First" in any order among the members on that day.
+            // Personnel number first, otherwise "Last First" in any order among the members on that day,
+            // then a unique name among all persons.
             let person_id: Option<String> = if !personnel_number.is_empty() {
                 sqlx::query_scalar::<_, String>(r#"select id::text from masterdata.person where personnel_number = $1"#)
                     .bind(personnel_number)
@@ -439,7 +429,10 @@ async fn run_sessions(
                     .map_err(internal)?
             } else {
                 let wanted = name_key(person_name);
-                on_date.iter().find(|m| m.key == wanted).map(|m| m.id.clone())
+                // Nobody on that day: a name that is unique among all persons still counts (membership may start later).
+                on_date.iter().find(|m| m.key == wanted).map(|m| m.id.clone()).or_else(|| {
+                    unique_by_name(&wanted, members.iter().map(|m| (m.key.clone(), m.id.clone())))
+                })
             };
             let Some(person_id) = person_id else {
                 let name = value("personName").or(value("personnelNumber")).unwrap_or("");

@@ -81,6 +81,35 @@ fn regex_is_iso_date(value: &str) -> bool {
         && value[8..].chars().all(|c| c.is_ascii_digit())
 }
 
+/// Words of a name, lowercase and sorted, so "Mustermann Max" equals "Max, Mustermann".
+pub fn name_key(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let mut words: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.sort_unstable();
+    words.join(" ")
+}
+
+/// The only candidate whose name key equals `wanted`; `None` if there is no such candidate or several.
+/// Used as the fallback of the person lookup in imports when nobody matches among the members on the event date.
+pub fn unique_by_name<T>(wanted: &str, candidates: impl IntoIterator<Item = (String, T)>) -> Option<T> {
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    for (key, item) in candidates {
+        if key == wanted {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(item);
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +132,15 @@ mod tests {
         assert_eq!(parse_date("2000-05-01").as_deref(), Some("2000-05-01"));
         assert_eq!(parse_date("01.05.85").as_deref(), Some("1985-05-01"));
         assert_eq!(parse_date("morgen"), None);
+    }
+
+    #[test]
+    fn unique_by_name_rejects_none_and_ambiguous() {
+        let c = |keys: &[&str]| keys.iter().enumerate().map(|(i, k)| (k.to_string(), i)).collect::<Vec<_>>();
+        assert_eq!(unique_by_name("a b", c(&["a b", "c d"])), Some(0));
+        assert_eq!(unique_by_name("a b", c(&["a b", "a b"])), None);
+        assert_eq!(unique_by_name("a b", c(&["c d"])), None);
+        assert_eq!(unique_by_name("", c(&[""])), None);
+        assert_eq!(name_key("Müller, Anna"), name_key("Anna Müller"));
     }
 }

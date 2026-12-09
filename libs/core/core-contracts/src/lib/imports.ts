@@ -102,7 +102,8 @@ export type ImportMessage = z.infer<typeof ImportMessage>;
 export const ImportRowResult = z.object({
   /** 1-based row number in the file, counting the heading row. */
   row: z.number(),
-  action: ImportRowAction,
+  /** `delete`: an entry removed from the calendar of a saved import (with `row` 0). */
+  action: z.union([ImportRowAction, z.literal('delete')]),
   /** Human-readable identification, e.g. "Keller, Jonas". */
   label: z.string(),
   messages: z.array(ImportMessage),
@@ -115,7 +116,8 @@ export type ImportUnmatched = z.infer<typeof ImportUnmatched>;
 
 export const ImportResult = z.object({
   dryRun: z.boolean(),
-  counts: z.record(ImportRowAction, z.number()),
+  /** `delete` only when a saved import deleted entries removed from its calendar. */
+  counts: z.object({ create: z.number(), update: z.number(), unchanged: z.number(), error: z.number(), delete: z.number().optional() }),
   rows: z.array(ImportRowResult),
   /** Distinct per kind and value; an entry can be chosen for each with `mappings`. */
   unmatched: z.array(ImportUnmatched),
@@ -190,3 +192,113 @@ export const RememberedMapping = z.object({
   lastUsedAt: z.string(),
 });
 export type RememberedMapping = z.infer<typeof RememberedMapping>;
+
+/** Rhythm of a scheduled calendar import; the time is Europe/Berlin. */
+export const ImportScheduleRhythm = z.enum(['weekly', 'daily']);
+export type ImportScheduleRhythm = z.infer<typeof ImportScheduleRhythm>;
+
+export const SavedImportSchedule = z.object({
+  enabled: z.boolean(),
+  rhythm: ImportScheduleRhythm,
+  /** ISO weekday, 1 = Monday (only for `weekly`). */
+  weekday: z.number().int().min(1).max(7),
+  hour: z.number().int().min(0).max(23),
+});
+export type SavedImportSchedule = z.infer<typeof SavedImportSchedule>;
+
+/**
+ * Create or change a saved calendar import: profile, column mapping (field key -> calendar column), options, address,
+ * optional deletion of events removed from the calendar and the schedule. `url` is the new address; without it the stored
+ * one stays (it is required for a new saved import unless `rememberedAddress` takes the address the user remembered).
+ * The address is never sent back.
+ */
+export const SavedImportRequest = z.object({
+  name: z.string().trim().min(1).max(120),
+  /** Only when creating. */
+  profile: z.string().optional(),
+  mapping: ImportMapping,
+  options: z.record(z.string(), z.boolean()).default({}),
+  url: z.string().trim().min(1).max(2048).optional(),
+  rememberedAddress: z.boolean().optional(),
+  deleteMissing: z.boolean().default(false),
+  schedule: SavedImportSchedule.optional(),
+});
+export type SavedImportRequest = z.input<typeof SavedImportRequest>;
+
+/** A problem of the last run (one row of the calendar or the whole run). */
+export const ImportScheduleError = z.object({
+  code: z.string(),
+  row: z.number().nullish(),
+  label: z.string().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+export type ImportScheduleError = z.infer<typeof ImportScheduleError>;
+
+export const SavedImportItem = z.object({
+  id: z.string(),
+  name: z.string(),
+  profile: z.string(),
+  profileName: LocalizedText.nullable(),
+  lockedInTestStage: z.boolean(),
+  /** The profile can delete entries removed from the calendar. */
+  supportsDeletion: z.boolean(),
+  mapping: ImportMapping,
+  options: z.record(z.string(), z.boolean()),
+  deleteMissing: z.boolean(),
+  /** Scheme and host only, e.g. `https://calendar.example.org/…`; the full address may contain a secret token. */
+  display: z.string(),
+  /** Display name of the user a scheduled run acts as (the last one who saved the import). */
+  configuredBy: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  /** Entries this import delivered and may delete when they disappear from the calendar. */
+  trackedEntries: z.number(),
+  schedule: SavedImportSchedule.extend({ nextRunAt: z.string().nullable() }),
+  lastRun: z
+    .object({
+      at: z.string(),
+      trigger: z.enum(['schedule', 'manual']).nullable(),
+      /** `ok`, `partial` (some rows failed or a deletion was refused) or `failed` (nothing imported). */
+      status: z.enum(['ok', 'partial', 'failed']).nullable(),
+      counts: z.record(z.string(), z.number()),
+      /** At most 50; the count of all errors is `counts.error`. */
+      errors: z.array(ImportScheduleError),
+    })
+    .nullable(),
+});
+export type SavedImportItem = z.infer<typeof SavedImportItem>;
+
+export const SavedImports = z.object({
+  /** The server can store addresses (`FORGA_SECRET_KEY` is set). */
+  canStore: z.boolean(),
+  /** Columns a calendar provides: UID, SUMMARY, DTSTART, DTEND, DESCRIPTION, LOCATION. */
+  calendarColumns: z.array(z.string()),
+  /** Profiles a calendar can fill (and the user may import), with the mapping f.orga suggests. */
+  profiles: z.array(z.object({ profile: z.string(), defaultMapping: ImportMapping.nullable(), supportsDeletion: z.boolean() })),
+  items: z.array(SavedImportItem),
+});
+export type SavedImports = z.infer<typeof SavedImports>;
+
+/** Run or preview of a saved import. */
+export const SavedImportRunRequest = z.object({
+  /** Delete events removed from the calendar in this run, whatever the saved setting says. */
+  deleteMissing: z.boolean().optional(),
+  /** Confirm a deletion above the limit; only after the preview showed it. */
+  confirmDeletions: z.boolean().optional(),
+});
+export type SavedImportRunRequest = z.input<typeof SavedImportRunRequest>;
+
+export const SavedImportPreview = ImportResult.extend({
+  /** Up to three events of the calendar as the columns provide them. */
+  sample: z.array(z.record(z.string(), z.string())),
+  eventCount: z.number(),
+  sync: z.object({
+    supported: z.boolean(),
+    enabled: z.boolean(),
+    /** Why nothing is deleted although events disappeared (`imports.sync.*`). */
+    refused: z.object({ code: z.string(), params: z.record(z.string(), z.unknown()).optional() }).nullable(),
+    /** Entries that disappeared from the calendar (deleted unless refused). */
+    candidates: z.array(z.object({ uid: z.string(), label: z.string(), from: z.string() })),
+  }),
+});
+export type SavedImportPreview = z.infer<typeof SavedImportPreview>;

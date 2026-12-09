@@ -1,7 +1,3 @@
-import { type EntityName, EntityManager } from '@mikro-orm/core';
-
-// The entities of the module are not exported; MikroORM resolves them by name.
-const entity = (name: string) => name as unknown as EntityName<object>;
 import type { AccessReportFixture, SeedResult } from './fixture';
 
 /**
@@ -9,10 +5,9 @@ import type { AccessReportFixture, SeedResult } from './fixture';
  * stored directly, as a real run needs the transfer files of MP-Feuer.
  */
 export async function seedMpFeuer(fx: AccessReportFixture): Promise<SeedResult> {
-  const em = fx.test.app.get(EntityManager).fork();
   const run = '0190a000-0000-7000-8000-000000000001';
   const at = new Date('2026-10-19T08:00:00Z');
-  await em.insert(entity('MpFeuerRunEntity'), {
+  await fx.test.insert('mp_feuer.run', {
     id: run,
     userId: fx.ids.otherUser,
     createdBy: 'Kommandant',
@@ -26,9 +21,9 @@ export async function seedMpFeuer(fx: AccessReportFixture): Promise<SeedResult> 
     createdAt: at,
     finishedAt: at,
   });
-  await em.insert(entity('MpFeuerRunDatasetEntity'), {
+  await fx.test.insert('mp_feuer.run_dataset', {
     id: '0190a000-0000-7000-8000-000000000002',
-    run,
+    runId: run,
     profile: 'masterdata.persons',
     position: 0,
     rowCount: 2,

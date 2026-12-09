@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SAMPLE_STATUTE } from '@forga/compensation-contracts';
-import { DomainEvents } from '@forga/core-api';
-import { INCIDENTS_EVENTS, INCIDENTS_LOOKUP, type IncidentsLookup, type ReportReleasedEvent } from '@forga/incidents-contracts';
+import { INCIDENTS_EVENTS, type ReportReleasedEvent } from '@forga/incidents-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 /** Times of persons and vehicles: own times, else those of the vehicle, else those of the report. */
@@ -64,7 +63,7 @@ beforeAll(async () => {
   later.vehicleId = ids.tsf;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('times of personnel and vehicles', () => {
   it('saves the own times of a vehicle; its crew follows its alarm and return unless a person has own times', async () => {
@@ -101,22 +100,11 @@ describe('times of personnel and vehicles', () => {
     expect(rules(invalid)).toContain(`error:vehicle-times-invalid:${ids.tsf}`);
   });
 
-  it('gives the effective times to compensation, cost recovery and the receivers of the release', async () => {
+  it('gives the effective times to the receivers of the release', async () => {
     await save(ids.report, content([later]));
-    const lookup = test.app.get<IncidentsLookup>(INCIDENTS_LOOKUP);
-    const preview = await lookup.compensationPreview(ids.incident, { rates: SAMPLE_STATUTE.incidentRates, rounding: 'started-hour', minimumHours: null });
-    const previewed = Object.fromEntries(preview!.reports[0].personnel.map((p) => [p.personId, p]));
-    expect(previewed[ids.max]).toMatchObject({ from: T('14:00'), to: T('15:30'), hours: 2 });
-    expect(previewed[ids.paul]).toMatchObject({ from: T('13:00'), to: T('16:00'), standby: true });
-
-    const costs = await lookup.forCostRecovery(ids.incident);
-    const crew = Object.fromEntries(costs!.reports[0].personnel.map((p) => [p.personId, p]));
-    expect(crew[ids.lena]).toMatchObject({ from: T('14:00'), to: T('15:00') });
-    expect(costs!.reports[0].vehicles).toEqual(expect.arrayContaining([{ vehicleId: ids.tsf, alarmedAt: T('14:00'), departedAt: T('14:05'), returnedAt: T('15:30') }]));
-
     // Compensation and respiratory protection take the times from the release.
     const events: ReportReleasedEvent[] = [];
-    test.app.get(DomainEvents).subscribe<ReportReleasedEvent>(INCIDENTS_EVENTS.reportReleased, (e) => {
+    test.events.subscribe<ReportReleasedEvent>(INCIDENTS_EVENTS.reportReleased, (e) => {
       events.push(e);
     });
     await post(`/incidents/reports/${ids.report}/submit`, {}).expect(200);

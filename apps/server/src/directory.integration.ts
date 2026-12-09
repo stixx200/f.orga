@@ -65,7 +65,7 @@ describe.skipIf(!enabled)('sign-in with Active Directory', () => {
 
   afterAll(async () => {
     directory?.kill();
-    await test?.app.close();
+    await test?.close();
   });
 
   it('knows the section and keeps the password of the service account out of the answers', async () => {

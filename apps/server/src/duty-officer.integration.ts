@@ -1,8 +1,6 @@
-import { EntityManager } from '@mikro-orm/core';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SAMPLE_STATUTE } from '@forga/compensation-contracts';
-import { DomainEvents } from '@forga/core-api';
 import { BW_TEMPLATE } from '@forga/cost-recovery-contracts';
 import { DUTY_KIND_TEMPLATE } from '@forga/duty-officer-contracts';
 import { type IncidentCreatedEvent, INCIDENTS_EVENTS } from '@forga/incidents-contracts';
@@ -86,7 +84,7 @@ beforeAll(async () => {
   writer = await test.login({ username: 'gf.musterstadt', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('duty roster', () => {
   it('starts without duty kinds; the template has to be taken over', async () => {
@@ -203,7 +201,7 @@ describe('EvD reports', () => {
     await get(`/incidents/reports/${evd.id}`).expect(404);
     expect(evdOf((await get(`/incidents/incidents/${created.id}`).expect(200)).body)).toBeUndefined();
     // The incident is not created again by a repeated event.
-    await test.app.get(DomainEvents).publish<IncidentCreatedEvent>(INCIDENTS_EVENTS.incidentCreated, { incidentId: created.id, dispatchNumber: '2026-300002', alarmKeyword: 'B2', alarmedAt: T('13:05'), createdVia: 'ui' });
+    await test.events.publish<IncidentCreatedEvent>(INCIDENTS_EVENTS.incidentCreated, { incidentId: created.id, dispatchNumber: '2026-300002', alarmKeyword: 'B2', alarmedAt: T('13:05'), createdVia: 'ui' });
     expect(evdOf((await get(`/incidents/incidents/${created.id}`).expect(200)).body)).toBeUndefined();
 
     const restored = (await post(`/duty-officer/incidents/${created.id}/report`, {}).expect(200)).body;
@@ -219,7 +217,7 @@ describe('EvD reports', () => {
 
   it('reports an expected EvD report that is missing as a task of the managers', async () => {
     const created = await incident('2026-300003');
-    await test.app.get(EntityManager).getConnection().execute(`delete from "incidents"."report" where "id" = ?`, [evdOf(created)!.id]);
+    await test.sql(`delete from "incidents"."report" where "id" = ?`, [evdOf(created)!.id]);
     expect((await get(`/duty-officer/incidents/${created.id}`).expect(200)).body).toMatchObject({ expected: true, missing: true, report: null });
     const tasks = (await get('/core/tasks?asOf=2026-10-28&all=true').expect(200)).body as { module: string; kind: string; to?: string }[];
     expect(tasks).toEqual(expect.arrayContaining([expect.objectContaining({ module: 'duty-officer', kind: 'evd-report-missing', to: `/incidents/incidents/${created.id}` })]));
@@ -236,7 +234,7 @@ describe('EvD reports', () => {
     await put('/core/settings/duty-officer.general', { reportRequired: true, dutyKinds: DUTY_KIND_TEMPLATE }).expect(200);
     // Incidents from before (or taken over from another system) never show up as missing.
     expect((await get(`/duty-officer/incidents/${off.id}`).expect(200)).body).toMatchObject({ expected: false, missing: false });
-    await test.app.get(DomainEvents).publish<IncidentCreatedEvent>(INCIDENTS_EVENTS.incidentCreated, { incidentId: off.id, dispatchNumber: '2026-300004', alarmKeyword: 'B2', alarmedAt: T('13:05'), createdVia: 'import' });
+    await test.events.publish<IncidentCreatedEvent>(INCIDENTS_EVENTS.incidentCreated, { incidentId: off.id, dispatchNumber: '2026-300004', alarmKeyword: 'B2', alarmedAt: T('13:05'), createdVia: 'import' });
     expect((await get(`/incidents/incidents/${off.id}`).expect(200)).body.reports).toHaveLength(1);
   });
 

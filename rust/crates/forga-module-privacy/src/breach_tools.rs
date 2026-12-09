@@ -115,6 +115,11 @@ fn audit_label(action: &str, language: &str) -> String {
         "tokens.created" => ("API-Token erzeugt", "API token created"),
         "tokens.revoked" => ("API-Token widerrufen", "API token revoked"),
         "imports.applied" => ("Import übernommen", "Import applied"),
+        "imports.schedule-saved" => ("Import-Zeitplan gespeichert", "Import schedule saved"),
+        "imports.schedule-removed" => ("Import-Zeitplan entfernt", "Import schedule removed"),
+        "imports.saved-import-created" => ("Gespeicherter Import angelegt", "Saved import created"),
+        "imports.saved-import-updated" => ("Gespeicherter Import geändert", "Saved import changed"),
+        "imports.saved-import-removed" => ("Gespeicherter Import entfernt", "Saved import removed"),
         _ => (action, action),
     };
     if language == "en" {

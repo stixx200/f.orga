@@ -18,8 +18,6 @@
     "target": "es2023",
     "customConditions": ["@forga/source"],
     "noUncheckedSideEffectImports": false,
-    "types": ["*"],
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true
+    "types": ["*"]
   }
 }

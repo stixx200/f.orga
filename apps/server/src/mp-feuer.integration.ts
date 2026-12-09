@@ -1,4 +1,3 @@
-import { EntityManager } from '@mikro-orm/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MpFeuerRun } from '@forga/mp-feuer-contracts';
 import { countsOf, mpFeuerClient, mpPerson as person, transferZip } from './testing/mp-feuer';
@@ -112,7 +111,7 @@ beforeAll(async () => {
   ids.mtw = (await post('/masterdata/vehicles', { designation: 'MTW', vehicleType: 'mtw', departmentId: ids.musterstadt }).expect(201)).body.id;
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 /** The part size and a pause before each part are start variables of the Rust server. */
 const setPartSize = (size: number, delayMs = 0) => {
@@ -138,7 +137,7 @@ describe('MP-Feuer: a run from upload to apply', () => {
       { key: '11', fileName: FILES[1][1], label: 'Altersabt. Musterstadt', content: { persons: 1, incidents: 0, sessions: 0 }, department: 'Altersabteilung Musterstadt', unit: null, skip: false, remembered: false, superseded: [] },
     ]);
     expect(run.datasets.map((d) => [d.profile, d.rowCount, d.enabled, d.locked])).toEqual([
-      ['masterdata.persons', 3, true, false],
+      ['masterdata.persons', 4, true, false],
       ['masterdata.career', 6, true, false],
       ['respiratory-protection.examinations', 1, true, false],
       ['respiratory-protection.stress-exercises', 1, true, false],
@@ -164,7 +163,7 @@ describe('MP-Feuer: a run from upload to apply', () => {
     await mp.select(run.id, { datasets: off });
     const checked = await mp.dryRun(run.id);
     expect(checked).toMatchObject({ status: 'checked', phase: 'dry-run', dryRunOutdated: false, error: null });
-    expect(countsOf(checked, 'masterdata.persons')).toEqual({ create: 3, update: 0, unchanged: 0, error: 0 });
+    expect(countsOf(checked, 'masterdata.persons')).toEqual({ create: 3, update: 1, unchanged: 0, error: 0 });
     expect(await personId('Probe')).toBeUndefined();
 
     // Changing the selection outdates the dry run.
@@ -176,8 +175,9 @@ describe('MP-Feuer: a run from upload to apply', () => {
   it('applies in the background and reports counts, messages and progress', async () => {
     await mp.dryRun(run.id);
     const applied = await mp.apply(run.id);
-    expect(applied).toMatchObject({ status: 'applied', phase: 'apply', error: null, progress: { rowsDone: 22, rows: 22 } });
-    expect(countsOf(applied, 'masterdata.persons')).toMatchObject({ create: 3, error: 0 });
+    expect(applied).toMatchObject({ status: 'applied', phase: 'apply', error: null, progress: { rowsDone: 23, rows: 23 } });
+    // The second department of Karl (the archived membership) is a further row of his person.
+    expect(countsOf(applied, 'masterdata.persons')).toMatchObject({ create: 3, update: 1, error: 0 });
     expect(countsOf(applied, 'masterdata.career')).toMatchObject({ create: 4, error: 2 });
     expect(countsOf(applied, 'clothing.inventory')).toMatchObject({ create: 1, error: 0 });
     expect(countsOf(applied, 'equipment.inventory')).toMatchObject({ create: 1, error: 0 });
@@ -194,7 +194,14 @@ describe('MP-Feuer: a run from upload to apply', () => {
     expect(anna).toMatchObject({ status: 'active', personnelNumber: null, gender: 'female', email: 'anna@example.org' });
     expect(anna.qualifications).toMatchObject([{ qualification: 'squad-leader', acquiredOn: '2018-05-05' }]);
     expect(anna.offices).toMatchObject([{ office: 'department-commander', departmentId: ids.musterstadt, from: '2021-01-01', to: null }]);
-    expect((await get(`/masterdata/persons/${await personId('Alt')}`)).body.memberships).toMatchObject([{ departmentId: ids.veterans, to: null }]);
+    const karl = (await get(`/masterdata/persons/${await personId('Alt')}`)).body;
+    expect(karl.memberships).toHaveLength(2);
+    expect(karl.memberships).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ departmentId: ids.veterans, to: null, primary: true }),
+        expect.objectContaining({ departmentId: ids.musterstadt, from: '1975-01-01', to: '2010-12-31', primary: false }),
+      ]),
+    );
     const evidence = (await get(`/respiratory-protection/persons/${await personId('Probe')}`).expect(200)).body.evidence as { kind: string; date: string }[];
     expect(evidence.map((e) => [e.kind, e.date])).toEqual(expect.arrayContaining([['examination', '2025-02-01'], ['training-track', '2025-03-01']]));
     const [session] = (await get('/training/sessions?from=2025-05-05&to=2025-05-05')).body as { title: string }[];
@@ -235,7 +242,7 @@ describe('MP-Feuer: a run from upload to apply', () => {
 
     // The rows read are gone after the apply; the run stays in the history.
     expect((await get('/mp-feuer/runs').expect(200)).body[0]).toMatchObject({ id: run.id, status: 'applied', files: FILES.map((f) => f[1]) });
-    const rows = await test.app.get(EntityManager).fork().getConnection().execute(`select count(*)::int as n from mp_feuer.run_dataset where run_id = ? and rows is not null`, [run.id]);
+    const rows = await test.sql(`select count(*)::int as n from mp_feuer.run_dataset where run_id = ? and rows is not null`, [run.id]);
     expect(rows[0].n).toBe(0);
 
     // Audit: the run and every part, with the source.
@@ -254,7 +261,8 @@ describe('MP-Feuer: a run from upload to apply', () => {
     expect((await get('/mp-feuer/remembered').expect(200)).body).toMatchObject({ archives: { '01': { department: 'Abteilung Musterstadt', skip: false } } });
     await mp.dryRun(again.id);
     const applied = await mp.apply(again.id);
-    expect(countsOf(applied, 'masterdata.persons')).toMatchObject({ create: 0, unchanged: 3 });
+    expect(countsOf(applied, 'masterdata.persons')).toMatchObject({ create: 0, update: 0, unchanged: 4 });
+    expect(await test.sql(`select 1 from masterdata.membership m join masterdata.person p on p.id = m.person_id where p.last_name = 'Alt'`)).toHaveLength(2);
     expect(countsOf(applied, 'incidents.personnel')).toMatchObject({ create: 0, update: 6, error: 0 });
     expect((await get('/incidents/incidents?from=2025-06-01&to=2025-06-02')).body).toHaveLength(2);
   });
@@ -462,7 +470,6 @@ describe('MP-Feuer: background run in parts', () => {
     expect(cancelled.datasets.find((d) => d.profile === 'incidents.personnel')).toMatchObject({ parts: 4, partsDone: 2, counts: { create: 6 } });
     expect((await audit('mp-feuer.run-cancelled'))[0].details).toMatchObject({ runId: run.id });
     expect((await get('/incidents/incidents?from=2025-08-01&to=2025-08-01')).body).toHaveLength(2);
-    mp.runs().beforePart = undefined;
     setPartSize(3);
 
     // The finished parts stay; a new run with the same files completes the rest without duplicating.
@@ -504,9 +511,9 @@ describe('MP-Feuer: background run in parts', () => {
 
   it('marks a run that worked when the server stopped as interrupted', async () => {
     const run = await mp.upload([FILE]);
-    const em = test.app.get(EntityManager).fork();
-    await em.getConnection().execute(`update mp_feuer.run set status = 'applying', lock = 'running' where id = ?`, [run.id]);
-    expect(await mp.runs().recoverInterrupted()).toBe(1);
+    await test.sql(`update mp_feuer.run set status = 'applying', lock = 'running' where id = ?`, [run.id]);
+    // The server finds the run at its start: a changed environment restarts it with the next request.
+    process.env.FORGA_INSTANCE = `restart-${Date.now()}`;
     expect(await mp.get(run.id)).toMatchObject({ status: 'failed', error: 'mp-feuer.interrupted' });
     expect((await get('/mp-feuer/runs').expect(200)).body[0]).toMatchObject({ id: run.id, status: 'failed', error: 'mp-feuer.interrupted' });
   });
@@ -571,11 +578,110 @@ describe('MP-Feuer: only switched-on fields of the person file (L10, L28)', () =
     await mp.dryRun(run.id);
     const applied = await mp.apply(run.id);
     expect(countsOf(applied, 'masterdata.persons')).toMatchObject({ create: 1, error: 0 });
-    const stored: { gender: string; phone_private: string; email: string }[] = await test.app
-      .get(EntityManager)
-      .getConnection()
-      .execute(`select gender, phone_private, email from masterdata.person where last_name = 'Feldsparsam'`);
+    const stored = await test.sql<{ gender: string; phone_private: string; email: string }>(`select gender, phone_private, email from masterdata.person where last_name = 'Feldsparsam'`);
     expect(stored).toEqual([{ gender: 'unspecified', phone_private: '', email: 'frieda@example.org' }]);
     await put('/core/settings/masterdata.personFields', { disabled: [] }).expect(200);
+  });
+});
+
+const jugend = (id: string, firstName: string, lastName: string, extra: Record<string, string> = {}) => ({
+  JUG_ID: id,
+  JUG_VORNAME: firstName,
+  JUG_NACHNAME: lastName,
+  JUG_GEB_DAT: '1990-01-02',
+  JUG_AKTIV_VD: '',
+  JUG_AKTIV_BD: '',
+  JUG_ARCHIV_DAT: '',
+  ...extra,
+});
+
+const memberships = (lastName: string) =>
+  test.sql<{ department: string; from: string; to: string | null; primary: boolean }>(
+    `select d.name as department, m."from"::text as "from", m."to"::text as "to", m."primary" from masterdata.membership m
+       join masterdata.person p on p.id = m.person_id join masterdata.department d on d.id = m.department_id
+      where p.last_name = ? order by m."from", d.name`,
+    [lastName],
+  );
+
+describe('MP-Feuer: a person in several department archives gets one membership per department', () => {
+  const erbach = transferZip({
+    PER_STAMM: [
+      person('E-MIA', '0001', 'Mia', 'Wechsel', { PER_AKTIV_VD: '2019-05-01' }),
+      person('E-TOM', '0002', 'Tom', 'Kommando', { PER_AKTIV_VD: '2015-01-01' }),
+      person('E-LENA', '0003', 'Lena', 'Solo', { PER_AKTIV_VD: '2016-06-01' }),
+      person('E-UWE', '0004', 'Uwe', 'Frueh', { PER_AKTIV_VD: '2011-01-01' }),
+      person('E-NORA', '0005', 'Nora', 'Ohnedatum', { PER_AKTIV_VD: '2016-01-01' }),
+    ],
+  });
+  const youth = transferZip({
+    JUG_STAMM: [
+      jugend('J-MIA', 'Mia', 'Wechsel', { JUG_AKTIV_VD: '2012-04-01' }),
+      jugend('J-UWE', 'Uwe', 'Frueh', { JUG_AKTIV_VD: '2005-01-01', JUG_AKTIV_BD: '2010-12-31', JUG_ARCHIV_DAT: '2011-01-01' }),
+    ],
+  });
+  const command = transferZip({
+    PER_STAMM: [
+      person('F-TOM', '0001', 'Tom', 'Kommando', { PER_AKTIV_VD: '2020-02-01' }),
+      person('F-NORA', '0002', 'Nora', 'Ohnedatum', { PER_AKTIV_VD: '' }),
+    ],
+  });
+  const files: [Buffer, string][] = [
+    [erbach, 'MPTRA_21_2026-10-25-074935_Abt._Erbach.zip'],
+    [youth, 'MPTRA_22_2026-10-25-074935_Gesamt-Jugendfeuerwehr.zip'],
+    [command, 'MPTRA_23_2026-10-25-074935_Führungsgruppe.zip'],
+  ];
+  beforeAll(async () => {
+    await post('/masterdata/departments', { name: 'Abteilung Erbach', shortName: 'Erbach', type: 'operational' }).expect(201);
+    await post('/masterdata/departments', { name: 'Gesamt-Jugendfeuerwehr', shortName: 'Jugend', type: 'youth' }).expect(201);
+    await post('/masterdata/departments', { name: 'Führungsgruppe', shortName: 'Führung', type: 'command' }).expect(201);
+  });
+
+  const importAll = async () => {
+    const run = await mp.upload(files);
+    const off = Object.fromEntries(run.datasets.map((d) => [d.profile, { enabled: d.profile === 'masterdata.persons' }]));
+    await mp.select(run.id, {
+      archives: {
+        '21': { department: 'Abteilung Erbach', unit: null, skip: false },
+        '22': { department: 'Gesamt-Jugendfeuerwehr', unit: null, skip: false },
+        '23': { department: 'Führungsgruppe', unit: null, skip: false },
+      },
+      datasets: off,
+    });
+    await mp.dryRun(run.id);
+    return mp.apply(run.id);
+  };
+
+  it('makes the department of each archive a membership with the dates of the data', async () => {
+    const applied = await importAll();
+    // Mia, Tom, Lena, Uwe, Nora as persons; the youth and command rows of Mia, Uwe and Tom add memberships, Nora's has no entry date.
+    expect(countsOf(applied, 'masterdata.persons')).toMatchObject({ create: 5, update: 3, unchanged: 1, error: 0 });
+
+    // The youth years end where the operational membership starts (open youth membership).
+    expect(await memberships('Wechsel')).toEqual([
+      { department: 'Gesamt-Jugendfeuerwehr', from: '2012-04-01', to: '2019-05-01', primary: false },
+      { department: 'Abteilung Erbach', from: '2019-05-01', to: null, primary: true },
+    ]);
+    // Parallel memberships in the command group; no end made up.
+    expect(await memberships('Kommando')).toEqual([
+      { department: 'Abteilung Erbach', from: '2015-01-01', to: null, primary: true },
+      { department: 'Führungsgruppe', from: '2020-02-01', to: null, primary: false },
+    ]);
+    // An archived youth membership keeps its own exit date.
+    expect(await memberships('Frueh')).toEqual([
+      { department: 'Gesamt-Jugendfeuerwehr', from: '2005-01-01', to: '2010-12-31', primary: false },
+      { department: 'Abteilung Erbach', from: '2011-01-01', to: null, primary: true },
+    ]);
+    // A person of a single archive is unchanged; a further department without entry date makes up no membership.
+    expect(await memberships('Solo')).toEqual([{ department: 'Abteilung Erbach', from: '2016-06-01', to: null, primary: true }]);
+    expect(await memberships('Ohnedatum')).toEqual([{ department: 'Abteilung Erbach', from: '2016-01-01', to: null, primary: true }]);
+  });
+
+  it('updates instead of duplicating when the archives are imported again', async () => {
+    const before = await test.sql<{ n: number }>(`select count(*)::int as n from masterdata.membership`);
+    const applied = await importAll();
+    expect(countsOf(applied, 'masterdata.persons')).toMatchObject({ create: 0, update: 0, unchanged: 9, error: 0 });
+    expect(await test.sql<{ n: number }>(`select count(*)::int as n from masterdata.membership`)).toEqual(before);
+    expect(await memberships('Wechsel')).toHaveLength(2);
+    expect(await memberships('Kommando')).toHaveLength(2);
   });
 });

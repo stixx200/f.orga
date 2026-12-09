@@ -34,7 +34,7 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset, Ti
 use chrono_tz::Europe::Berlin;
 use forga_core::events::EventContext;
 use forga_core::history::{self, HistoryActor, HistoryParent};
-use forga_core::import_normalize::normalize_heading;
+use forga_core::import_normalize::{name_key, normalize_heading, unique_by_name};
 use forga_core::import_run::{
     ImportProfileRunner, ImportRow, ImportRunError, ImportRunFuture, ImportRunInput, ImportRunResult,
     SharedRunner, ValueMappings,
@@ -180,14 +180,6 @@ fn normalize_name(text: &str) -> String {
         lower.as_str()
     };
     rest.trim_start().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, 'ä' | 'ö' | 'ü' | 'ß')).collect()
-}
-
-/// Matches "Nachname Vorname" in any order of the two parts.
-fn name_key(text: &str) -> String {
-    let lowered = text.to_lowercase();
-    let mut parts: Vec<&str> = lowered.split(|c: char| c.is_whitespace() || c == ',').filter(|p| !p.is_empty()).collect();
-    parts.sort_unstable();
-    parts.join(" ")
 }
 
 /// `Number.parseInt(text.trim(), 10)` as a non-negative kilometre count.
@@ -383,6 +375,29 @@ struct Dept {
     name: String,
     short_name: String,
     dept_type: String,
+    parent_id: Option<String>,
+}
+
+/// The operational department whose reports take the personnel of a `command` department (e.g. the command group):
+/// the operational department it belongs to (`parentId`), else the only operational department, else the one with
+/// the most reports. A tie (or no reports at all among several departments) gives nothing, so nobody is guessed.
+fn command_target<'a>(departments: &'a [Dept], command: &Dept, report_counts: &HashMap<String, i64>) -> Option<&'a Dept> {
+    if let Some(parent) = command.parent_id.as_deref() {
+        if let Some(d) = departments.iter().find(|d| d.id.to_string() == parent && d.dept_type == "operational") {
+            return Some(d);
+        }
+    }
+    let operational: Vec<&Dept> = departments.iter().filter(|d| d.dept_type == "operational").collect();
+    if let [only] = operational.as_slice() {
+        return Some(only);
+    }
+    let count = |d: &Dept| report_counts.get(&d.id.to_string()).copied().unwrap_or(0);
+    let most = operational.iter().map(|d| count(d)).max()?;
+    let mut best = operational.iter().filter(|d| count(d) == most);
+    match (best.next(), best.next()) {
+        (Some(d), None) if most > 0 => Some(d),
+        _ => None,
+    }
 }
 
 struct Vehicle {
@@ -699,13 +714,21 @@ async fn run_personnel(
         (false, None)
     };
 
-    let departments: Vec<Dept> = sqlx::query(r#"select id, name, short_name, type from masterdata.department"#)
+    let departments: Vec<Dept> = sqlx::query(r#"select id, name, short_name, type, parent_id::text as parent_id from masterdata.department"#)
         .fetch_all(&mut *tx)
         .await
         .map_err(internal)?
         .into_iter()
-        .map(|r| Dept { id: r.get("id"), name: r.get("name"), short_name: r.get("short_name"), dept_type: r.get("type") })
+        .map(|r| Dept { id: r.get("id"), name: r.get("name"), short_name: r.get("short_name"), dept_type: r.get("type"), parent_id: r.get("parent_id") })
         .collect();
+    let report_counts: HashMap<String, i64> =
+        sqlx::query(r#"select department_id, count(*) as n from incidents.report where department_id is not null group by department_id"#)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .map(|r| (r.get("department_id"), r.get("n")))
+            .collect();
     let vehicles: Vec<Vehicle> = sqlx::query(r#"select id, radio_call_sign, designation from masterdata.vehicle"#)
         .fetch_all(&mut *tx)
         .await
@@ -825,6 +848,16 @@ async fn run_personnel(
         groups.entry(key).or_default().push(row);
     }
 
+    // Rows of a command department join the reports of an operational department (see `command_target`); they come
+    // after all other rows, so the report is written from the rows of the operational department first.
+    let is_command = |key: &String| {
+        let wanted = normalize_name(groups[key][0].values.get("department").map(String::as_str).unwrap_or(""));
+        departments.iter().any(|d| d.dept_type == "command" && (normalize_name(&d.name) == wanted || normalize_name(&d.short_name) == wanted))
+    };
+    group_keys.sort_by_key(|k| is_command(k));
+    // Reports that took over personnel without being rewritten (they were not part of the run otherwise).
+    let mut appended: HashSet<Uuid> = HashSet::new();
+
     for group_key in &group_keys {
         let group = &groups[group_key];
         let first = &group[0].values;
@@ -860,10 +893,19 @@ async fn run_personnel(
         if unit.is_none() && department.is_none() {
             fail_all!("masterdata.import.unknownDepartment", json!({ "name": f("department") }));
         }
-        // Only operational departments write incident reports (not e.g. youth, veterans or the command group).
+        // Only operational departments write incident reports (not e.g. youth or veterans). The personnel of a command
+        // department (e.g. the command group) joins the report of its operational department instead.
+        let named_department = department;
+        let mut moved_to: Option<&Dept> = None;
         if let Some(d) = department.filter(|d| d.dept_type != "operational") {
-            fail_all!("incidents.departmentNotOperational", json!({ "name": d.name }));
+            if d.dept_type == "command" {
+                moved_to = command_target(&departments, d, &report_counts);
+            }
+            if moved_to.is_none() {
+                fail_all!("incidents.departmentNotOperational", json!({ "name": d.name }));
+            }
         }
+        let department = moved_to.or(department);
         let Some(begin) = time(f("begin")) else {
             fail_all!("imports.invalidDate");
         };
@@ -907,7 +949,9 @@ async fn run_personnel(
         // Without a dispatch number each report is an incident of its own, numbered stably for re-imports.
         let owner_key = match (unit, department) {
             (Some(u), _) => normalize_name(u.number_prefix),
-            (None, Some(d)) => normalize_name(&d.short_name),
+            // Without a dispatch number the numbers of the command department stay its own: they do not belong to the
+            // incident of the same number in the operational department.
+            (None, Some(_)) => normalize_name(&named_department.map(|d| d.short_name.as_str()).unwrap_or_default()),
             (None, None) => String::new(),
         };
         let dispatch_number = if !f("dispatchNumber").trim().is_empty() {
@@ -1054,6 +1098,31 @@ async fn run_personnel(
         let report_index = at.unwrap_or_default();
         let report_id = reports[report_index].id;
 
+        // A command department joins an existing report it does not rewrite: it only adds the personnel that is missing.
+        if moved_to.is_some() && !created && !handled.contains_key(&report_id) {
+            let booked: Vec<String> = sqlx::query_scalar(r#"select person_id from incidents.report_personnel where report_id = $1"#)
+                .bind(report_id)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(internal)?;
+            let r = sqlx::query(r#"select alarmed_at, returned_at from incidents.report where id = $1"#)
+                .bind(report_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(internal)?;
+            handled.insert(
+                report_id,
+                ReportMem {
+                    alarmed_at: r.get("alarmed_at"),
+                    departed_at: None,
+                    returned_at: r.get("returned_at"),
+                    seen: booked.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect(),
+                    vehicles: vec![],
+                    crew_vehicles: vec![],
+                },
+            );
+            appended.insert(report_id);
+        }
         // MP-Feuer may hold several reports of a department for one dispatch number; f.orga keeps one and merges
         // their personnel.
         if let Some(mem) = handled.get_mut(&report_id) {
@@ -1330,12 +1399,17 @@ async fn run_personnel(
             let get = |k: &str| values.get(k).map(String::as_str).unwrap_or("");
             // Messages about the report appear once, at its first row.
             let mut messages: Vec<Value> = if position == 0 { group_messages.clone() } else { vec![] };
+            if let (Some(target), Some(from)) = (moved_to, named_department) {
+                messages.push(message("incidents.import.commandMovedToDepartment", json!({ "name": target.name, "department": from.name })));
+            }
+            // Vehicles of a report that is not rewritten stay as they are.
+            let keeps_vehicles = appended.contains(&report_id);
             let Some(mem) = handled.get_mut(&report_id) else { continue };
 
             // A row without a person carries only the report (e.g. the report row of a data transfer).
             if get("personName").trim().is_empty() && get("personnelNumber").trim().is_empty() {
                 // A vehicle of the report that nobody is booked on (MP-Feuer keeps those in EIN_FAHRZ).
-                let vehicle_text = get("vehicle").trim();
+                let vehicle_text = if keeps_vehicles { "" } else { get("vehicle").trim() };
                 if !vehicle_text.is_empty() {
                     let found = find_vehicle(&vehicles, vehicle_text).or_else(|| {
                         let key = mappings.mapped("vehicle", vehicle_text)?;
@@ -1355,7 +1429,7 @@ async fn run_personnel(
                 continue;
             }
 
-            // The person: by personnel number, else by name among the members on the day.
+            // The person: by personnel number, else by name among the members on the day, else by a unique name among all persons.
             let by_number = if get("personnelNumber").is_empty() {
                 None
             } else {
@@ -1371,7 +1445,15 @@ async fn run_personnel(
                     .map(|&i| &persons[i])
                     .filter(|p| name_key(&format!("{} {}", p.last_name, p.first_name)) == wanted)
                     .collect();
-                if matches.len() == 1 { Some(matches[0]) } else { None }
+                if matches.len() == 1 {
+                    return Some(matches[0]);
+                }
+                if !matches.is_empty() {
+                    return None;
+                }
+                // Nobody on that day: a name that is unique among all persons still counts (membership may start later).
+                let all = persons.iter().filter(|p| !p.periods.is_empty()).map(|p| (name_key(&format!("{} {}", p.last_name, p.first_name)), p));
+                unique_by_name(&wanted, all)
             });
             let Some(person) = person else {
                 let name = if !get("personName").is_empty() { get("personName") } else { get("personnelNumber") };
@@ -1384,7 +1466,7 @@ async fn run_personnel(
             }
             mem.seen.insert(person.id);
 
-            let vehicle_text = get("vehicle").trim();
+            let vehicle_text = if keeps_vehicles { "" } else { get("vehicle").trim() };
             let vehicle = find_vehicle(&vehicles, vehicle_text).or_else(|| {
                 if vehicle_text.is_empty() {
                     return None;
@@ -1540,6 +1622,29 @@ fn locks_on_import(status: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dept(name: &str, dept_type: &str, parent: Option<&Dept>) -> Dept {
+        Dept { id: Uuid::now_v7(), name: name.into(), short_name: name.into(), dept_type: dept_type.into(), parent_id: parent.map(|p| p.id.to_string()) }
+    }
+
+    #[test]
+    fn command_department_goes_to_its_parent_else_to_the_busiest_operational_one() {
+        let erbach = dept("Abteilung Erbach", "operational", None);
+        let bach = dept("Abteilung Bach", "operational", None);
+        let command = dept("Führungsgruppe", "command", None);
+        let own = dept("Führungsgruppe Bach", "command", Some(&bach));
+        let counts = HashMap::from([(erbach.id.to_string(), 30), (bach.id.to_string(), 5)]);
+        let all = vec![erbach, bach, command, own];
+        let target = |c: &Dept, counts: &HashMap<String, i64>| command_target(&all, c, counts).map(|d| d.name.clone());
+        assert_eq!(target(&all[2], &counts).as_deref(), Some("Abteilung Erbach"));
+        assert_eq!(target(&all[3], &counts).as_deref(), Some("Abteilung Bach"));
+        // A tie or no reports at all is ambiguous.
+        assert_eq!(target(&all[2], &HashMap::new()), None);
+        assert_eq!(target(&all[2], &HashMap::from([(all[0].id.to_string(), 5), (all[1].id.to_string(), 5)])), None);
+        // The only operational department needs no reports.
+        let alone = vec![dept("Abteilung Erbach", "operational", None), dept("Führungsgruppe", "command", None)];
+        assert_eq!(command_target(&alone, &alone[1], &HashMap::new()).map(|d| d.name.as_str()), Some("Abteilung Erbach"));
+    }
 
     #[test]
     fn locks_only_reports_released_for_billing() {

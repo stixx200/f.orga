@@ -10,9 +10,8 @@ import { join } from 'node:path';
 /** Which types a project of a given type may import. */
 const ALLOWED_TYPES = {
   'type:contracts': ['type:contracts'],
-  'type:api': ['type:api', 'type:contracts'],
   'type:web': ['type:web', 'type:contracts'],
-  'type:server': ['type:api', 'type:contracts'],
+  'type:server': ['type:contracts'],
   'type:shell': ['type:web', 'type:contracts'],
   // Playwright projects only share helpers via relative imports under `e2e/support`, not Nx graph edges.
   'type:e2e': [],

@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MailService } from '@forga/core-api';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -34,7 +33,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await test?.app.close();
+  await test?.close();
   delete process.env['FORGA_SECRET_KEY'];
   delete process.env['FORGA_PUBLIC_URL'];
 });
@@ -68,7 +67,7 @@ describe('personal access', () => {
 
     await test.http.post('/api/personal/kiosk/session').set(UI).send({ key: 'fpa_nope' }).expect(401);
 
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const sent = mail.sent.length;
     expect((await post(`/personal/persons/${personId}/link/mail`).expect(201)).body.email).toBe('jonas@example.org');
     expect(mail.sent[sent]).toMatchObject({ to: 'jonas@example.org', subject: 'f.orga: Persönlicher Zugang / Personal access' });

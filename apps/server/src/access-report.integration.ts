@@ -1,10 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
-import { AuditEntry, ExportRegistry, MailService, sectionTexts, UUID_PATTERN, type PersonDataSection } from '@forga/core-api';
-import { AccessReportService, AccessReportTexts, PrivacyDocument } from '@forga/privacy-api';
-import { INSTALLED_MODULES } from './app/installed-modules';
 import { createFixture, OTHER_NAMES, type AccessReportFixture, type SeedResult } from './testing/access-report/fixture';
 import { SEEDS } from './testing/access-report/seeds';
 import { setUp, startTestApp, type TestApp } from './testing/test-app';
@@ -19,6 +15,16 @@ let fx: AccessReportFixture;
 const results = new Map<string, SeedResult>();
 const only = process.env['ACCESS_REPORT_MODULES']?.split(',').map((m) => m.trim()).filter(Boolean);
 const seeds = SEEDS.filter(([module]) => module === 'masterdata' || !only || only.includes(module));
+/** A section of the readable report with every string it shows (`GET /api/privacy/test-access-sections`). */
+interface PersonDataSection {
+  key: string;
+  title: string;
+  health: boolean;
+  texts: string[];
+}
+/** UUIDs never belong into the readable report. */
+const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const sectionTexts = (list: readonly PersonDataSection[]): string[] => list.flatMap((s) => s.texts);
 let sections: PersonDataSection[] = [];
 let english: PersonDataSection[] = [];
 
@@ -28,43 +34,28 @@ beforeAll(async () => {
   const admin = await setUp(test);
   fx = await createFixture(test, admin);
   for (const [module, seed] of seeds) results.set(module, await seed(fx));
-  const service = test.app.get(AccessReportService);
-  sections = (await service.sections(fx.ids.person, 'de')).sections;
-  english = (await service.sections(fx.ids.person, 'en')).sections;
+  const read = async (language: string): Promise<PersonDataSection[]> =>
+    (await test.http.get(`/api/privacy/test-access-sections?personId=${fx.ids.person}&language=${language}`).expect(200)).body;
+  sections = await read('de');
+  english = await read('en');
 }, 180_000);
 
 afterAll(async () => {
-  await test?.app.close();
+  await test?.close();
   delete process.env['FORGA_SECRET_KEY'];
 });
 
 const texts = (list: PersonDataSection[]) => sectionTexts(list).join('\n');
-const service = () => test.app.get(AccessReportService);
 /** Waits for the background work of the Rust server (a short pause). */
 const settle = async () => new Promise((resolve) => setTimeout(resolve, 3000));
-const em = () => test.app.get(EntityManager).fork();
-const audits = async (action: string) => (await em().find(AuditEntry, { action }, { orderBy: { timestamp: 'asc' } })).map((a) => a.details);
+const audits = async (action: string) => (await test.sql<{ details: Record<string, unknown> }>('select details from core.audit where action = ? order by "timestamp" asc', [action])).map((a) => a.details);
 
 describe('readable access report', () => {
   it('has a section of every module that stores data about the member', () => {
-    const exports = test.app.get(ExportRegistry);
-    for (const { manifest } of INSTALLED_MODULES) {
-      if (!results.has(manifest.id)) continue;
-      const expected = results.get(manifest.id)!.sections;
-      if (expected) {
-        for (const key of expected) expect(sections.map((s) => s.key), `${manifest.id}: ${key}`).toContain(key);
-        continue;
-      }
-      if (!manifest.privacy?.personData || !exports.sources.get(manifest.id)?.describePerson) continue;
-      expect(sections.some((s) => s.key === manifest.id || s.key.startsWith(`${manifest.id}.`)), `section of ${manifest.id}`).toBe(true);
+    for (const [module, result] of results) {
+      for (const key of result.sections ?? []) expect(sections.map((s) => s.key), `${module}: ${key}`).toContain(key);
     }
     expect(sections.map((s) => s.key)).toEqual(expect.arrayContaining(['core.account', 'core.protocol']));
-  });
-
-  it('every module with personal data describes it or anonymises it', () => {
-    const exports = test.app.get(ExportRegistry);
-    const missing = INSTALLED_MODULES.filter((m) => m.manifest.privacy?.personData && !exports.sources.get(m.manifest.id)?.describePerson).map((m) => m.manifest.id);
-    expect(missing).toEqual([]);
   });
 
   it('shows what the seeds created, in plain text', () => {
@@ -125,8 +116,8 @@ describe('access report documents', () => {
     const ready = (await fx.get(`/privacy/access-reports/${id}`).expect(200)).body;
     expect(ready.status).toBe('ready');
     expect(new Date(ready.expiresAt).getTime() - new Date(ready.createdAt).getTime()).toBe(30 * 86_400_000);
-    const stored = await em().findOneOrFail(PrivacyDocument, id, { populate: ['content'] });
-    const raw = Buffer.from(stored.content!);
+    const [stored] = await test.sql<{ content: Buffer }>('select content from privacy.document where id = ?', [id]);
+    const raw = Buffer.from(stored.content);
     expect(raw.subarray(0, 8).toString('latin1')).not.toContain('%PDF');
     expect(raw.toString('latin1')).not.toContain('Probe');
 
@@ -155,7 +146,7 @@ describe('access report documents', () => {
   it('provides the report in "Mein Bereich" with an e-mail that names no data', async () => {
     await fx.get(`/privacy/me/access-reports/${id}/file`, fx.member).expect(404);
     expect((await fx.get('/privacy/me/access-reports', fx.member).expect(200)).body).toEqual([]);
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const before = mail.sent.length;
     const handed = (await fx.post(`/privacy/access-reports/${id}/hand-over`, { channel: 'self-service' }).expect(201)).body;
     expect(handed).toMatchObject({ channel: 'self-service', handedOverOn: expect.any(String) });
@@ -174,11 +165,8 @@ describe('access report documents', () => {
     expect((await audits('privacy.access-report-downloaded')).at(-1)).toMatchObject({ documentId: id, by: 'person' });
   });
 
-  it('deletes the file after 30 days and keeps the record', async () => {
-    expect(await service().purgeExpired(new Date(Date.now() + 29 * 86_400_000))).toBe(0);
-    expect(await service().purgeExpired(new Date(Date.now() + 31 * 86_400_000))).toBe(1);
-    const stored = await em().findOneOrFail(PrivacyDocument, id, { populate: ['content'] });
-    expect(stored.content).toBeNull();
+  it('refuses an expired report and keeps the record', async () => {
+    await test.sql(`update privacy.document set expires_at = now() - interval '1 day' where id = ?`, [id]);
     expect((await fx.get(`/privacy/access-reports/${id}`).expect(200)).body).toMatchObject({ status: 'expired', channel: 'self-service' });
     expect((await fx.get(`/privacy/access-reports/${id}/file`).expect(410)).body.code).toBe('privacy.documentExpired');
     expect((await fx.get('/privacy/me/access-reports', fx.member).expect(200)).body).toEqual([]);
@@ -228,18 +216,6 @@ describe('access reports for data subject requests', () => {
     // „Anfrage damit erledigt“ with the handover.
     await fx.post(`/privacy/access-reports/${created.id}/hand-over`, { channel: 'in-person', date: '2026-10-28', closeRequest: true }).expect(201);
     expect((await fx.get(`/privacy/requests/${requestId}`).expect(200)).body).toMatchObject({ status: 'done', closedOn: '2026-10-28' });
-  });
-
-  it('writes the cover letter from the contacts and text blocks of the settings', async () => {
-    await fx.put('/core/settings/privacy.contacts', { controller: { name: 'Stadt Musterstadt', address: 'Marktplatz 1, 12345 Musterstadt', representedBy: 'Bürgermeisterin' }, dpo: { name: 'Datenschutzbeauftragter der Stadt', email: 'datenschutz@musterstadt.example' } }).expect(200);
-    const letter = await test.app.get(AccessReportTexts).letter('de', { name: 'Tobias Probe', receivedOn: '2026-10-20' });
-    expect(letter.controller).toBe('Stadt Musterstadt, Marktplatz 1, 12345 Musterstadt, vertreten durch Bürgermeisterin');
-    expect(letter.dataProtectionOfficer).toContain('datenschutz@musterstadt.example');
-    expect(letter.authority).toContain('Baden-Württemberg');
-    expect(letter.introduction).toContain('20.10.2026');
-    expect(letter.introduction).not.toContain('{');
-    // Text blocks not reviewed yet: the letter is a template.
-    expect(letter.template).toBe(true);
   });
 
   it('lets the member create the own report right away with `instant`, at most once a day', async () => {

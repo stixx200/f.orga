@@ -7,9 +7,10 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Europe::Berlin;
 use forga_core::history::{self, HistoryActor};
 use forga_core::import_normalize::normalize_heading;
+use forga_core::import_parse::calendar_time;
 use forga_core::import_run::{
     ImportProfileRunner, ImportRow, ImportRunError, ImportRunFuture, ImportRunInput, ImportRunResult,
-    SharedRunner,
+    SharedRunner, SyncEntry, SyncFuture,
 };
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
@@ -32,32 +33,73 @@ impl ImportProfileRunner for DutyRosterRunner {
     ) -> ImportRunFuture<'a> {
         Box::pin(async move { run_roster(pool, rows, input).await })
     }
-}
 
-fn calendar_time(value: &str) -> Option<DateTime<Utc>> {
-    let value = value.trim();
-    if value.is_empty() {
-        return None;
+    fn supports_sync(&self) -> bool {
+        true
     }
-    if let Ok(d) = NaiveDate::parse_from_str(value, "%Y-%m-%d") {
-        let local = Berlin
-            .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
-            .single()?;
-        return Some(local.with_timezone(&Utc));
-    }
-    if let Ok(ndt) = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S") {
-        let local = Berlin.from_local_datetime(&ndt).single()?;
-        return Some(local.with_timezone(&Utc));
-    }
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|d| d.with_timezone(&Utc))
-        .or_else(|| {
-            // Nest `new Date(value)` fallback
-            DateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%SZ")
-                .ok()
-                .map(|d| d.with_timezone(&Utc))
+
+    fn sync_entries<'a>(&'a self, pool: &'a PgPool, uids: Vec<String>) -> SyncFuture<'a, Vec<SyncEntry>> {
+        Box::pin(async move {
+            let rows = sqlx::query(
+                r#"select d.external_uid, d."from", d.version, p.first_name, p.last_name
+                   from duty_officer.duty_assignment d
+                   left join masterdata.person p on p.id::text = d.person_id
+                   where d.external_uid = any($1)"#,
+            )
+            .bind(&uids)
+            .fetch_all(pool)
+            .await
+            .map_err(|_| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
+            Ok(rows
+                .into_iter()
+                .filter_map(|r| {
+                    let uid: String = r.get::<Option<String>, _>("external_uid")?;
+                    let first: Option<String> = r.get("first_name");
+                    let last: Option<String> = r.get("last_name");
+                    let from: DateTime<Utc> = r.get("from");
+                    let name = format!("{} {}", first.unwrap_or_default(), last.unwrap_or_default()).trim().to_string();
+                    Some(SyncEntry { uid, from, label: format!("{name} ({})", berlin_date(from)), version: r.get("version") })
+                })
+                .collect())
         })
+    }
+
+    fn delete_entries<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        entries: Vec<(String, i32)>,
+        input: ImportRunInput,
+    ) -> SyncFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let internal = |_| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal");
+            let actor = HistoryActor::from(&input.user);
+            let mut tx = pool.begin().await.map_err(internal)?;
+            let mut deleted = Vec::new();
+            let mut gone = Vec::new();
+            for (uid, version) in entries {
+                // Checked again inside the transaction: an entry edited or taken over in the meantime stays.
+                let row = sqlx::query(
+                    r#"select id, person_id, kind, "from", "to", notes, external_uid, version
+                       from duty_officer.duty_assignment
+                       where external_uid = $1 and version = $2 and "from" >= now() for update"#,
+                )
+                .bind(&uid)
+                .bind(version)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(internal)?;
+                let Some(row) = row else { continue };
+                let id: Uuid = row.get("id");
+                history::record_deleted(&mut tx, &actor, DUTY_ENTITY, id, None).await.map_err(|_| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
+                sqlx::query(r#"delete from duty_officer.duty_assignment where id = $1"#).bind(id).execute(&mut *tx).await.map_err(internal)?;
+                deleted.push(uid);
+                gone.push(row);
+            }
+            tx.commit().await.map_err(internal)?;
+            crate::duty_events::publish_deleted_rows(&input.events, &gone).await;
+            Ok(deleted)
+        })
+    }
 }
 
 fn berlin_date(ts: DateTime<Utc>) -> String {

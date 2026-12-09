@@ -59,12 +59,12 @@ export function InspectionsTab({ item, canInspect }: { item: Item; canInspect: b
           empty={t('inspection.none')}
           columns={[
             { key: 'name', header: t('inspection.type'), render: (d) => <Text size="sm" fw={700}>{localized(d.name)}</Text> },
-            { key: 'trigger', header: t('inspection.trigger'), render: (d) => t(`trigger.${item.inspections.find((x) => x.key === d.key)?.trigger ?? 'periodic'}`) },
+            { key: 'trigger', header: t('inspection.trigger'), render: (d) => d.expiry ? '–' : t(`trigger.${item.inspections.find((x) => x.key === d.key)?.trigger ?? 'periodic'}`) },
             {
               key: 'interval',
               header: t('inspection.interval'),
               render: (d) => {
-                const months = item.inspections.find((x) => x.key === d.key)?.intervalMonths;
+                const months = d.expiry ? undefined : item.inspections.find((x) => x.key === d.key)?.intervalMonths;
                 return months ? `${t('inspection.months', { count: months })}${item.intervalOverrides[d.key] ? ` (${t('inspection.overridden')})` : ''}` : '–';
               },
             },
@@ -75,7 +75,8 @@ export function InspectionsTab({ item, canInspect }: { item: Item; canInspect: b
               header: '',
               align: 'right',
               render: (d) =>
-                canInspect && (
+                canInspect &&
+                !d.expiry && (
                   <Group gap={4} justify="flex-end">
                     {item.inspections.find((x) => x.key === d.key)?.trigger !== 'periodic' && !d.dueOn && (
                       <Button size="compact-xs" variant="default" onClick={() => trigger.mutate(d.key)}>{t('inspection.makeDue')}</Button>

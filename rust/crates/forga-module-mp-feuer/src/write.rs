@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -67,7 +67,7 @@ struct RunState {
 pub fn routes(auth: AuthState, runners: ImportRunners, runs: MpFeuerRuns) -> Router {
     let state = RunState { auth, runners, runs };
     Router::new()
-        .route("/api/mp-feuer/runs", get(list_runs).post(upload))
+        .route("/api/mp-feuer/runs", get(list_runs).post(upload).layer(DefaultBodyLimit::max(MAX_BODY)))
         .route("/api/mp-feuer/runs/remove-messages", post(remove_messages))
         .route("/api/mp-feuer/runs/{id}", get(get_run).put(update_run).delete(remove_run))
         .route("/api/mp-feuer/runs/{id}/report", get(report))
@@ -101,10 +101,12 @@ enum Groups {
     Sessions,
     Incidents,
     InventoryNumber,
+    /// The main row and the further memberships of a person.
+    Person,
 }
 
 const DATASETS: &[Dataset] = &[
-    Dataset { profile: "masterdata.persons", position: 10, permission: "masterdata.persons.write", groups: Groups::None, units: false, hidden_options: &[], date_field: None },
+    Dataset { profile: "masterdata.persons", position: 10, permission: "masterdata.persons.write", groups: Groups::Person, units: false, hidden_options: &[], date_field: None },
     Dataset { profile: "masterdata.career", position: 20, permission: "masterdata.persons.write", groups: Groups::None, units: false, hidden_options: &["createCatalogEntries"], date_field: None },
     Dataset { profile: "respiratory-protection.examinations", position: 30, permission: "respiratory-protection.examinations", groups: Groups::None, units: false, hidden_options: &[], date_field: None },
     Dataset { profile: "respiratory-protection.stress-exercises", position: 40, permission: "respiratory-protection.evidence", groups: Groups::None, units: false, hidden_options: &[], date_field: None },
@@ -597,6 +599,8 @@ async fn list_runs(State(state): State<RunState>, jar: CookieJar, headers: Heade
 
 const MAX_FILES: usize = 40;
 const MAX_SIZE: usize = 200 * 1024 * 1024;
+/// Body limit of the upload (axum defaults to 2 MiB); the per-file limit is `MAX_SIZE`.
+const MAX_BODY: usize = 400 * 1024 * 1024;
 
 /// `POST /api/mp-feuer/runs` – multipart field `files`: transfer archives → prepared run.
 async fn upload(State(state): State<RunState>, jar: CookieJar, headers: HeaderMap, mut multipart: Multipart) -> ApiResult<Json<Value>> {
@@ -1417,6 +1421,11 @@ fn group_keys(groups: Groups, rows: &[NumberedRow]) -> Option<Vec<String>> {
                     .collect(),
             )
         }
+        Groups::Person => Some(
+            rows.iter()
+                .map(|r| [get(r, "lastName"), get(r, "firstName"), get(r, "birthDate")].join("|").to_lowercase())
+                .collect(),
+        ),
         Groups::InventoryNumber => Some(
             rows.iter()
                 .enumerate()

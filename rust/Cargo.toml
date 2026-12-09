@@ -57,7 +57,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
 garde = { version = "0.22", features = ["derive", "serde"] }
 calamine = { version = "0.28", features = ["dates"] }
-rust_xlsxwriter = "0.90"
+rust_xlsxwriter = "0.105"
 cookie = "0.18"
 http = "1"
 hmac = "0.13"
