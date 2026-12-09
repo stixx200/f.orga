@@ -128,6 +128,7 @@ Sonderdienste werden als Dienst erfasst, nicht als Einsatz. Für sie braucht es 
 | Weitere Spaltenüberschriften eines Importfelds | `ImportField.aliases` |
 | Zusatzziel einer Nachschlageliste (z. B. „Keine Funktion – Verdienstausfall“) | `ImportLookupExtras`, `registerLookupExtras` |
 | Ziel für Funktionstexte ohne Funktion (Einsatzpersonal) | `ImportFunctionTarget`, Schlüssel `incidents:during-working-hours` usw. |
+| Gespeicherter Import (Profil, Zuordnung, Optionen, Kalenderadresse, Zeitplan, Löschen entfernter Termine) | `SavedImport`, Tabelle `core.saved_import`, Verfolgung `core.saved_import_entry` |
 | Tabellen-Import | table import, `ImportService.run`/`runRows` mit `mappingList: 'core'` |
 | Quelle eines Imports | `ImportSource` (`ImportContext.source`) |
 | Einsatzpersonal (Importprofil) | `incidents.personnel` |

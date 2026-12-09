@@ -293,12 +293,107 @@ pub fn register_onboarding() {
     });
 }
 
+/// `GET /api/privacy/test-access-sections?personId=…&language=de|en`: every string of the readable access report
+/// (what the PDF shows) per section, and `POST /api/privacy/test-third-party-sections` `{ name, refs }` for the report
+/// about a third party, for integration tests. Only with `FORGA_MAIL_TRANSPORT=memory`, no sign-in.
+fn test_routes(auth: AuthState) -> Router {
+    use forga_core::person_data::{create_describe_context, describe_person, Language};
+    #[derive(Deserialize)]
+    struct SectionsQuery {
+        #[serde(rename = "personId")]
+        person_id: String,
+        language: Option<String>,
+    }
+    if !forga_core::mail::memory_transport() {
+        return Router::new();
+    }
+    async fn sections(State(auth): State<AuthState>, Query(q): Query<SectionsQuery>) -> ApiResult<Json<Value>> {
+        let name: String = sqlx::query_scalar(r#"select first_name || ' ' || last_name from masterdata.person where id::text = $1"#)
+            .bind(&q.person_id)
+            .fetch_optional(&auth.db.pool)
+            .await?
+            .unwrap_or_default();
+        let own: Vec<String> = sqlx::query_scalar(r#"select id::text from core."user" where person_id::text = $1"#)
+            .bind(&q.person_id)
+            .fetch_all(&auth.db.pool)
+            .await?;
+        let language = Language::parse(q.language.as_deref().unwrap_or("de"));
+        let ctx = create_describe_context(auth.db.pool.clone(), language, Utc::now(), q.person_id.clone(), name, own);
+        let internal = |e: &dyn std::fmt::Display| {
+            forga_core::error::ForgaError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal.error")
+                .with_params(json!({ "error": e.to_string() }))
+        };
+        let mut sections = describe_person(&auth.db.pool, &q.person_id, &ctx).await.map_err(|e| internal(&e))?;
+        // The change protocol of the report (what the PDF shows after the sections of the modules).
+        let (protocol, _origins) = access_report::history_protocol(&sections, &ctx, &auth.db.pool).await.map_err(|e| internal(&e))?;
+        sections.extend(protocol);
+        Ok(Json(section_summaries(sections)))
+    }
+    #[derive(Deserialize)]
+    struct ThirdPartyBody {
+        name: String,
+        refs: Vec<ThirdPartyRef>,
+    }
+    #[derive(Deserialize)]
+    struct ThirdPartyRef {
+        source: String,
+        id: String,
+    }
+    async fn third_party_sections(State(auth): State<AuthState>, Json(body): Json<ThirdPartyBody>) -> ApiResult<Json<Value>> {
+        let refs: Vec<(String, String)> = body.refs.into_iter().map(|r| (r.source, r.id)).collect();
+        let ctx = create_describe_context(auth.db.pool.clone(), Language::parse("de"), Utc::now(), String::new(), body.name, vec![]);
+        let sections = forga_core::third_party::describe(&auth.db.pool, &refs, &ctx).await?;
+        Ok(Json(section_summaries(sections)))
+    }
+    Router::new()
+        .route("/api/privacy/test-access-sections", get(sections))
+        .route("/api/privacy/test-third-party-sections", axum::routing::post(third_party_sections))
+        .with_state(auth)
+}
+
+/// Key, title, health flag and every string of the sections (for the integration tests).
+fn section_summaries(sections: Vec<forga_core::person_data::PersonDataSection>) -> Value {
+    use forga_core::person_data::PersonDataBlock;
+    Value::Array(
+        sections
+            .into_iter()
+            .map(|s| {
+                let mut texts = vec![s.title.clone()];
+                texts.extend(s.categories.iter().cloned());
+                for block in &s.blocks {
+                    match block {
+                        PersonDataBlock::Fields { title, rows } => {
+                            texts.push(title.clone().unwrap_or_default());
+                            for (label, value) in rows {
+                                texts.push(label.clone());
+                                texts.push(value.clone());
+                            }
+                        }
+                        PersonDataBlock::Table { title, columns, rows, summary } => {
+                            texts.push(title.clone().unwrap_or_default());
+                            texts.extend(columns.iter().cloned());
+                            texts.extend(rows.iter().flatten().cloned());
+                            texts.extend(summary.iter().cloned());
+                        }
+                        PersonDataBlock::Text { title, text } => {
+                            texts.push(title.clone().unwrap_or_default());
+                            texts.push(text.clone());
+                        }
+                    }
+                }
+                json!({ "key": s.key, "title": s.title, "health": s.health, "texts": texts })
+            })
+            .collect(),
+    )
+}
+
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
         .route("/api/privacy/consents", get(consents_catalog))
         .route("/api/privacy/access-log", get(access_log))
         .route("/api/privacy/access-log/filters", get(access_log_filters))
         .with_state(auth.clone())
+        .merge(test_routes(auth.clone()))
         .merge(write::routes(auth.clone()))
         .merge(person_privacy::routes(auth.clone()))
         .merge(breaches::routes(auth.clone()))

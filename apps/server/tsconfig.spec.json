@@ -5,18 +5,47 @@
     "types": [
       "vitest/globals",
       "node"
-    ],
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true
+    ]
   },
   "include": [
-    "src/**/*.test.ts",
-    "src/**/*.spec.ts",
-    "src/**/*.d.ts"
+    "src/**/*.ts"
   ],
   "references": [
     {
-      "path": "./tsconfig.app.json"
+      "path": "../../libs/core/core-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/respiratory-protection/respiratory-protection-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/promotions/promotions-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/equipment/equipment-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/cost-recovery/cost-recovery-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/duty-officer/duty-officer-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/training/training-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/compensation/compensation-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/privacy/privacy-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/mp-feuer/mp-feuer-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/masterdata/masterdata-contracts/tsconfig.lib.json"
+    },
+    {
+      "path": "../../modules/incidents/incidents-contracts/tsconfig.lib.json"
     }
   ]
 }

@@ -98,9 +98,23 @@ pub fn compute_dues(
                 "dueOn": due_on.map(Value::String).unwrap_or(Value::Null),
                 "overdue": overdue,
                 "notRecorded": not_recorded,
+                "expiry": false,
             }))
         })
         .collect()
+}
+
+/// Synthetic due entry for the item's expiry date (`expires_on`): retire the item once it is reached.
+pub fn expiry_due(expires_on: &str, today: &str) -> Value {
+    json!({
+        "key": "expires",
+        "name": {"de": "Ablauf (aussondern)", "en": "Expiry (retire)"},
+        "lastDate": Value::Null,
+        "dueOn": expires_on,
+        "overdue": expires_on <= today,
+        "notRecorded": false,
+        "expiry": true,
+    })
 }
 
 fn due_from_previous(

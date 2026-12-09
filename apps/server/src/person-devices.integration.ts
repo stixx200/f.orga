@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { EntityManager } from '@mikro-orm/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -13,7 +12,7 @@ const ids: Record<string, string> = {};
 
 const post = (path: string, body: unknown, cookie = admin) => test.http.post(`/api${path}`).set('Cookie', cookie).set(UI).send(body as object);
 const get = (path: string, cookie = admin) => test.http.get(`/api${path}`).set('Cookie', cookie);
-const sql = (statement: string, params: unknown[] = []) => test.app.get(EntityManager).getConnection().execute(statement, params);
+const sql = (statement: string, params: unknown[] = []) => test.sql(statement, params);
 
 type Device = { id: string; kind: string; suffix: string; revokedAt: string | null; revokeReason: string | null; revokedBy: string | null };
 
@@ -40,7 +39,7 @@ beforeAll(async () => {
   leader = await user('gf.geraete', 'GF Geräte', 'group-leader', ids.musterstadt);
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('devices of persons for the info terminal', () => {
   it('registers an NFC sticker after the person was identified; only its last characters are shown', async () => {

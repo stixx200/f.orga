@@ -2,9 +2,10 @@ import { Button, Checkbox, Divider, FileInput, Group, Radio, Select, Stack, Step
 import { IconCalendar, IconUpload } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { ImportMapping, ImportProfileInfo, ImportRememberedUrl, ImportResult, ImportUnmatched, ImportUpload, ImportUrlRequest, ImportValueMappings } from '@forga/core-contracts';
+import type { ImportMapping, ImportProfileInfo, ImportRememberedUrl, ImportResult, SavedImports, ImportUnmatched, ImportUpload, ImportUrlRequest, ImportValueMappings } from '@forga/core-contracts';
 import { api, can, extensionsOf, send, upload, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
 import { EmptyState, mergeUnmatched, Notice, PageHeader, Panel, RememberedMappings, UnmatchedValues, useAction } from '@forga/web-ui';
+import { SAVED_KEY, SaveImportPanel, SavedImportsTab } from './SavedImports';
 import { ResultView } from './ImportResult';
 
 /** Share of the profile's fields the file covers; the best fitting profile is suggested first. */
@@ -43,6 +44,13 @@ export function ImportPage() {
   const [url, setUrl] = useState('');
   const [remember, setRemember] = useState(true);
 
+  // The server lists schedules only for profiles a calendar can fill and the user holds; otherwise 404 (no tab).
+  const { data: saved } = useQuery({ queryKey: SAVED_KEY, queryFn: () => api<SavedImports>('core/imports/saved'), enabled: profiles.length > 0, retry: false });
+  const canSave = Boolean(saved);
+  // Where the calendar of the current upload came from (an address typed now or the remembered one); `null` for a file.
+  const [calendarSource, setCalendarSource] = useState<{ url?: string } | null>(null);
+  const savable = Boolean(calendarSource && saved?.profiles.some((p) => p.profile === profileId));
+
   const chooseProfile = (id: string, source: ImportUpload) => {
     const chosen = profiles.find((p) => p.id === id);
     setProfileId(id);
@@ -59,12 +67,18 @@ export function ImportPage() {
     if (best) chooseProfile(best.id, u);
     setStep(1);
   };
-  const uploadFile = useAction((selected: File) => upload<ImportUpload>('core/imports', selected), { onSuccess: received });
+  const uploadFile = useAction((selected: File) => upload<ImportUpload>('core/imports', selected), {
+    onSuccess: (u) => {
+      setCalendarSource(null);
+      received(u);
+    },
+  });
   // Without `url` the server loads the remembered address.
   const loadUrl = useAction((body: ImportUrlRequest) => send<ImportUpload>('POST', 'core/imports/url', body), {
     invalidate: [rememberedKey],
-    onSuccess: (u) => {
+    onSuccess: (u, body) => {
       setUrl('');
+      setCalendarSource(body.url ? { url: body.url } : {});
       received(u);
     },
   });
@@ -114,6 +128,7 @@ export function ImportPage() {
         <Tabs.List mb="md">
           <Tabs.Tab value="file">{t('imports.tabs.file')}</Tabs.Tab>
           <Tabs.Tab value="mappings">{t('imports.tabs.mappings')}</Tabs.Tab>
+          {canSave && <Tabs.Tab value="saved">{t('imports.tabs.saved')}</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="mappings">
           <Stack gap="md">
@@ -121,6 +136,11 @@ export function ImportPage() {
             <RememberedMappings path="core/imports/mappings" deletable showProfile />
           </Stack>
         </Tabs.Panel>
+        {canSave && (
+          <Tabs.Panel value="saved">
+            {saved && <SavedImportsTab data={saved} profiles={profiles} />}
+          </Tabs.Panel>
+        )}
         <Tabs.Panel value="file">
       <Stepper active={step} onStepClick={(s) => s < step && step < 4 && setStep(s)} size="sm">
         <Stepper.Step label={t('imports.steps.file')}>
@@ -275,6 +295,7 @@ export function ImportPage() {
                   />
                 </Panel>
               )}
+              {savable && saved && <SaveImportPanel profileId={profileId!} mapping={mapping} options={options} source={calendarSource!} canStore={saved.canStore} />}
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => setStep(2)}>{common('actions.back')}</Button>
                 <Button loading={apply.isPending} disabled={stale} onClick={() => apply.mutate(undefined)}>{t('imports.apply', { count: (preview.counts.create ?? 0) + (preview.counts.update ?? 0) })}</Button>
@@ -287,6 +308,7 @@ export function ImportPage() {
             <Stack gap="md">
               <Notice kind="done">{t('imports.done')}</Notice>
               <ResultView result={result} />
+              {savable && saved && <SaveImportPanel profileId={profileId!} mapping={mapping} options={options} source={calendarSource!} canStore={saved.canStore} />}
               <Group justify="flex-end">
                 <Button onClick={restart}>{t('imports.another')}</Button>
               </Group>

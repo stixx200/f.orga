@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MailService } from '@forga/core-api';
-import { AccessLogStore } from '@forga/privacy-api';
 import { addMonthsToDate, PRIVACY_MANIFEST, type ConsentCatalog, type MyConsents, type PersonConsents, type PrivacyRequest } from '@forga/privacy-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -80,7 +78,7 @@ beforeAll(async () => {
   youth = await login('jonas');
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('consents (L9)', () => {
   it('declares privacy.consents per department for commanders', async () => {
@@ -335,8 +333,6 @@ describe('read log (L15)', () => {
     const filters = (await get('/privacy/access-log/filters', auditor).expect(200)).body as { users: { name: string }[]; areas: { key: string }[] };
     expect(filters.users.map((u) => u.name)).toEqual(expect.arrayContaining(['Admin', 'kommandant']));
     expect(filters.areas.map((a) => a.key)).toEqual(expect.arrayContaining(['masterdata.lists', 'respiratory-protection.examinations', 'privacy.access-report']));
-    // The service for other features (e.g. data breaches).
-    expect((await test.app.get(AccessLogStore).query({ personId: ids.sandra, from: today(), to: today() })).length).toBeGreaterThanOrEqual(2);
   });
 
   it('logs reads of medical examinations', async () => {
@@ -361,7 +357,7 @@ describe('read log (L15)', () => {
 
 describe('logins as a user (L15)', () => {
   it('tells the user by e-mail and lists the logins with administrator and reason', async () => {
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const before = mail.sent.length;
     const impersonated = await impersonate(memberUserId, 'Fehlende Dienste prüfen');
     expect(mail.sent.slice(before)).toEqual([expect.objectContaining({ to: 'mia@example.org', subject: 'f.orga: Ein Administrator hat sich als Sie angemeldet' })]);
@@ -378,7 +374,7 @@ describe('logins as a user (L15)', () => {
 
   it('sends no e-mail when switched off and still needs a reason', async () => {
     await put('/core/settings/security', { mfaEnabled: true, mailHealthWithoutNames: true, mailAllWithoutNames: false, notifyImpersonation: false }).expect(200);
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const before = mail.sent.length;
     const impersonated = await impersonate(memberUserId);
     expect(mail.sent.length).toBe(before);

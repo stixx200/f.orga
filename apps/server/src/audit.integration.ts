@@ -1,6 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { EntityManager } from '@mikro-orm/core';
-import { Audit, AuditReferenceRegistry, type AuditReferenceKind } from '@forga/core-api';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AuditEntry } from '@forga/core-contracts';
 import { TRAINING_MANIFEST } from '@forga/training-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
@@ -24,7 +22,7 @@ beforeAll(async () => {
   ids.erika = await person('Erika', 'Beispiel');
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('readable audit log', () => {
   it('shows persons by name with a link and keeps the ID for support', async () => {
@@ -53,34 +51,17 @@ describe('readable audit log', () => {
   });
 
   it('marks anonymised persons and records that no longer exist', async () => {
-    const em = test.app.get(EntityManager).fork();
-    await em.getConnection().execute(`update "masterdata"."person" set "anonymized_at" = now(), "first_name" = 'x', "last_name" = 'x' where "id" = ?`, [ids.erika]);
+    await test.sql(`update "masterdata"."person" set "anonymized_at" = now(), "first_name" = 'x', "last_name" = 'x' where "id" = ?`, [ids.erika]);
     const gone = '0190c0de-0000-7000-8000-000000000000';
-    await test.app.get(Audit).log('data.person-exported', { personId: ids.erika });
-    await test.app.get(Audit).log('data.person-exported', { personId: gone });
+    for (const personId of [ids.erika, gone]) {
+      await test.sql(`insert into core.audit (id, "timestamp", action, details) values (gen_random_uuid(), now(), 'data.person-exported', ?::jsonb)`, [JSON.stringify({ personId })]);
+    }
     // Look up by personId: equal timestamps are not ordered stably.
     const exported = await entries('data.person-exported');
     const anonymized = exported.find((e) => e.details['personId'] === ids.erika)!;
     const deleted = exported.find((e) => e.details['personId'] === gone)!;
     expect(anonymized.references[ids.erika]).toEqual({ kind: 'masterdata.person', label: null, anonymized: true });
     expect(deleted.references[gone]).toEqual({ kind: 'masterdata.person', label: null });
-  });
-
-  // Counts calls of a resolver in the Nest process (spy); against Rust the references of a page are one SQL query per kind by construction.
-  it.skip('resolves the references of a whole page with one query per kind', async () => {
-    const registry = test.app.get(AuditReferenceRegistry) as unknown as { kinds: Map<string, AuditReferenceKind> };
-    const kind = registry.kinds.get('masterdata.person')!;
-    const original = kind.resolve;
-    const resolve = vi.fn(original);
-    registry.kinds.set('masterdata.person', { ...kind, resolve });
-    try {
-      const page = (await get('/core/audit').expect(200)).body as AuditEntry[];
-      expect(page.filter((e) => e.action === 'data.person-exported').length).toBeGreaterThan(2);
-      expect(resolve).toHaveBeenCalledTimes(1);
-      expect([...resolve.mock.calls[0][0]].toSorted()).toEqual(expect.arrayContaining([ids.max, ids.erika].toSorted()));
-    } finally {
-      registry.kinds.set('masterdata.person', kind);
-    }
   });
 
   it('needs the permission to read the audit log', async () => {

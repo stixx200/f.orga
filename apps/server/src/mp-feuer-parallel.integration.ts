@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DomainEvents } from '@forga/core-api';
 import { INCIDENTS_EVENTS, type ReportReleasedEvent, type ReportUnlockedEvent } from '@forga/incidents-contracts';
 import { mpFeuerClient, transferZip } from './testing/mp-feuer';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
@@ -119,12 +118,12 @@ beforeAll(async () => {
   await post('/masterdata/catalog/templates/bw', {}).expect(201);
   ids.musterstadt = (await post('/masterdata/departments', { name: 'Abteilung Musterstadt', shortName: 'Musterstadt', type: 'operational' }).expect(201)).body.id;
   ids.lf = (await post('/masterdata/vehicles', { designation: 'LF 20/16', vehicleType: 'lf-20-16', departmentId: ids.musterstadt }).expect(201)).body.id;
-  const bus = test.app.get(DomainEvents);
+  const bus = test.events;
   bus.subscribe<ReportReleasedEvent>(INCIDENTS_EVENTS.reportReleased, (e) => void released.push(e));
   bus.subscribe<ReportUnlockedEvent>(INCIDENTS_EVENTS.reportUnlocked, (e) => void unlocked.push(e));
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('Parallel operation with MP-Feuer', () => {
   it('remembers the choices of a transfer for the next one', async () => {

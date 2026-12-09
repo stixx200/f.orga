@@ -87,7 +87,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await test?.app.close();
+  await test?.close();
   provider?.close();
 });
 

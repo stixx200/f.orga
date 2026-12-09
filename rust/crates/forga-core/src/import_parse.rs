@@ -3,6 +3,9 @@
 use calamine::{Data, Reader, Xlsx};
 use std::io::Cursor;
 
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::Europe::Berlin;
+
 use crate::import_normalize::ParsedTable;
 
 /// Repeated headings get a counter (`Bezeichnung`, `Bezeichnung (2)`).
@@ -93,7 +96,8 @@ pub fn parse_csv(text: &str) -> ParsedTable {
     trim_table(headers, rows)
 }
 
-const ICS_HEADERS: [&str; 6] = ["UID", "SUMMARY", "DTSTART", "DTEND", "DESCRIPTION", "LOCATION"];
+/// Columns of the table a calendar file becomes.
+pub const ICS_HEADERS: [&str; 6] = ["UID", "SUMMARY", "DTSTART", "DTEND", "DESCRIPTION", "LOCATION"];
 
 fn ics_date(value: &str) -> String {
     let value = value.trim();
@@ -133,6 +137,33 @@ fn ics_text(value: &str) -> String {
         }
     }
     result.trim().to_string()
+}
+
+/// A begin or end of the calendar table as a point in time (dates and times without zone are Europe/Berlin).
+pub fn calendar_time(value: &str) -> Option<DateTime<Utc>> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(value, "%Y-%m-%d") {
+        let local = Berlin
+            .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
+            .single()?;
+        return Some(local.with_timezone(&Utc));
+    }
+    if let Ok(ndt) = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S") {
+        let local = Berlin.from_local_datetime(&ndt).single()?;
+        return Some(local.with_timezone(&Utc));
+    }
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
+        .or_else(|| {
+            // Nest `new Date(value)` fallback
+            DateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%SZ")
+                .ok()
+                .map(|d| d.with_timezone(&Utc))
+        })
 }
 
 /// Reads VEVENT rows from an iCalendar file (Nest `parseIcs`).

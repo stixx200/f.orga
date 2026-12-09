@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { EntityManager } from '@mikro-orm/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -26,7 +25,7 @@ const kiosk = {
 };
 const at = (offsetMinutes: number) => new Date(Date.now() + offsetMinutes * 60_000).toISOString();
 /** SQL against the test database, e.g. to mark a report as imported from MP-Feuer. */
-const sql = (statement: string, params: unknown[]) => test.app.get(EntityManager).getConnection().execute(statement, params);
+const sql = (statement: string, params: unknown[]) => test.sql(statement, params);
 const keyOf = (url: string) => url.slice(url.indexOf('#k=') + 3);
 
 /** Exchanges the key of a link for the device cookie. */
@@ -122,7 +121,7 @@ beforeAll(async () => {
   writer = await test.login({ username: 'gf.terminal', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('info terminal lifecycle', () => {
   it('needs the public address of f.orga and the server key', async () => {
@@ -313,7 +312,7 @@ describe('booking into the department report', () => {
 
   it('refuses bookings into reports the author has finished', async () => {
     // Submitted for review (set directly: the workflow itself is covered by the tests of the incidents module).
-    await test.app.get(EntityManager).getConnection().execute(`update incidents.report set status = 'review' where id = ?`, [ids.endedRecently]);
+    await test.sql(`update incidents.report set status = 'review' where id = ?`, [ids.endedRecently]);
     const overview = (await kiosk.get(`/overview?departmentId=${ids.musterstadt}`, cookies.musterstadt).expect(200)).body as { incidents: { reportId: string; bookable: boolean }[] };
     expect(overview.incidents.find((i) => i.reportId === ids.endedRecently)?.bookable).toBe(false);
     expect((await kiosk.put(`/reports/${ids.endedRecently}/entries/${ids.jonas}`, booking(ids.jonas), cookies.musterstadt).expect(403)).body.code).toBe('incidents.notDraft');

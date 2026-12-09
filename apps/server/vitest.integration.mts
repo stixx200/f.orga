@@ -1,4 +1,3 @@
-import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -6,8 +5,6 @@ import { defineConfig } from 'vitest/config';
  * PostgreSQL (TEST_DATABASE_URL).
  */
 export default defineConfig({
-  // SWC instead of esbuild: the in-process Nest context of the tests needs decorator metadata (until it is replaced).
-  plugins: [swc.vite({ module: { type: 'es6' } })],
   // Load workspace packages from source, not from a possibly stale dist build.
   ssr: { resolve: { conditions: ['@forga/source'], externalConditions: ['@forga/source'] } },
   test: {

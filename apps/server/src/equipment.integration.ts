@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DomainEvents, MailService } from '@forga/core-api';
 import { EQUIPMENT_EVENTS } from '@forga/equipment-contracts';
 import { INCIDENTS_EVENTS, type ReportReleasedEvent } from '@forga/incidents-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
@@ -23,7 +22,7 @@ const subjects = async (cookie: string) => ((await get(`/core/tasks?asOf=${today
 beforeAll(async () => {
   test = await startTestApp();
   admin = await setUp(test);
-  for (const name of Object.values(EQUIPMENT_EVENTS)) test.app.get(DomainEvents).subscribe(name, () => { events.push({ name }); });
+  for (const name of Object.values(EQUIPMENT_EVENTS)) test.events.subscribe(name, () => { events.push({ name }); });
   await post('/masterdata/catalog/templates/bw', {}).expect(201);
   ids.musterstadt = (await post('/masterdata/departments', { name: 'Abteilung Musterstadt', shortName: 'Musterstadt', type: 'operational' }).expect(201)).body.id;
   ids.ahornfeld = (await post('/masterdata/departments', { name: 'Abteilung Ahornfeld', shortName: 'Ahornfeld', type: 'operational' }).expect(201)).body.id;
@@ -46,7 +45,7 @@ beforeAll(async () => {
   agw = await test.login({ username: 'agw', password: 'auch-sehr-geheim' });
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 describe('equipment', () => {
   it('offers the DGUV 305-002 template', async () => {
@@ -323,7 +322,7 @@ describe('equipment', () => {
   });
 
   it('records bulk inspections all or nothing, without e-mails on failure', async () => {
-    const mails = test.app.get(MailService).sent.length;
+    const mails = test.mail.sent.length;
     const before = events.length;
     const count = async (id: string) => ((await get(`/equipment/items/${id}/inspections`, officer)).body as unknown[]).length;
     const counts = async () => [await count(ids.hose2), await count(ids.scba), await count(ids.ladder2)];
@@ -336,7 +335,7 @@ describe('equipment', () => {
     expect((await get('/equipment/inspections/bulk/recent', agw).expect(200)).body).toEqual({ categoryKeys: [] });
     expect(await counts()).toEqual(initial);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(test.app.get(MailService).sent.length).toBe(mails);
+    expect(test.mail.sent.length).toBe(mails);
     expect(events.length).toBe(before);
   });
 
@@ -368,7 +367,7 @@ describe('equipment', () => {
   });
 
   it('sends defects and deadlines of breathing apparatus to the breathing apparatus officer', async () => {
-    const mail = test.app.get(MailService);
+    const mail = test.mail;
     const sent = mail.sent.length;
     await post(`/equipment/items/${ids.scba}/defects`, { description: 'Maske rissig' }, reporter).expect(201);
     await post(`/equipment/items/${ids.ladder}/defects`, { description: 'Sprosse locker' }, reporter).expect(201);
@@ -416,6 +415,32 @@ describe('equipment', () => {
     await post(`/equipment/items/${cylinder.id}/retire`, { date: today, reason: 'Test' }, officer).expect(200);
   });
 
+  it('lists the expiry date as a due entry without blocking and takes it over from the inventory import', async () => {
+    const base = { name: 'Flasche', typeKey: 'air-cylinder', categoryKey: 'breathing', departmentId: ids.musterstadt, initialInspections: [{ inspectionKey: 'cylinder-check', date: today }, { inspectionKey: 'cylinder-pressure', date: today }] };
+    const expired = (await post('/equipment/items', { ...base, inventoryNumber: 'AS-FL-0002', expiresOn: '2020-02-01' }, officer).expect(201)).body;
+    expect(expired.dues.find((d: { key: string }) => d.key === 'expires')).toMatchObject({ expiry: true, lastDate: null, dueOn: '2020-02-01', overdue: true, notRecorded: false });
+    expect(expired).toMatchObject({ nextDue: '2020-02-01', blocked: false });
+    const future = (await post('/equipment/items', { ...base, inventoryNumber: 'AS-FL-0003', expiresOn: '2031-06-30' }, officer).expect(201)).body;
+    expect(future.dues.find((d: { key: string }) => d.key === 'expires')).toMatchObject({ dueOn: '2031-06-30', overdue: false });
+    const due = (await get('/core/lists/equipment.due', officer).expect(200)).body.rows as { number: string; inspection: string; last: string | null }[];
+    expect(due).toContainEqual(expect.objectContaining({ number: 'AS-FL-0002', inspection: 'Ablauf (aussondern)', last: null }));
+    await post(`/equipment/items/${expired.id}/retire`, { date: today, reason: 'Test' }, officer).expect(200);
+    expect((await get(`/equipment/items/${expired.id}`, officer)).body.dues).toEqual([]);
+
+    // The inventory import sets the expiry date (future and past) only where the column is given.
+    const csv = 'Inventar-Nr.;Bezeichnung;Gerätetyp;Abteilung;Ablaufdatum\nAS-FL-0003;Flasche;Atemluftflasche;Musterstadt;01.07.2032\nEX-1;Fluchthaube;Atemluftflasche;Musterstadt;01.06.2031\nEX-2;Fluchthaube;Atemluftflasche;Musterstadt;01.02.2020\n';
+    const upload = await test.http.post('/api/core/imports').set('Cookie', officer).set(UI).attach('file', Buffer.from(csv, 'utf8'), 'ablauf.csv').expect(201);
+    const mapping = upload.body.suggestions['equipment.inventory'];
+    const applied = await post(`/core/imports/${upload.body.id}/apply`, { profile: 'equipment.inventory', mapping }, officer).expect(200);
+    expect(applied.body.counts).toMatchObject({ create: 2, update: 1, error: 0 });
+    const expiry = async (number: string) => ((await get(`/equipment/items?q=${number}`, officer)).body as { expiresOn: string | null }[])[0]?.expiresOn;
+    expect([await expiry('AS-FL-0003'), await expiry('EX-1'), await expiry('EX-2')]).toEqual(['2032-07-01', '2031-06-01', '2020-02-01']);
+    const bad = 'Inventar-Nr.;Bezeichnung;Gerätetyp;Abteilung;Ablaufdatum\nEX-3;Fluchthaube;Atemluftflasche;Musterstadt;kein Datum\n';
+    const badUpload = await test.http.post('/api/core/imports').set('Cookie', officer).set(UI).attach('file', Buffer.from(bad, 'utf8'), 'falsch.csv').expect(201);
+    const preview = await post(`/core/imports/${badUpload.body.id}/preview`, { profile: 'equipment.inventory', mapping: badUpload.body.suggestions['equipment.inventory'] }, officer).expect(200);
+    expect(preview.body.rows[0].messages).toEqual([{ code: 'imports.invalidDate', params: {} }]);
+  });
+
   it('prints labels per item and marks them as printed', async () => {
     const without = (await get('/equipment/items?withoutLabel=true', officer).expect(200)).body as { id: string }[];
     expect(without.map((i) => i.id)).toContain(ids.ladder);
@@ -434,7 +459,7 @@ describe('equipment', () => {
       dispatchNumber: '2026-1', reportNumber: '2026-001', alarmKeyword: 'B2', compensationKind: 'incident', personnel: [], vehicleIds: [ids.lf],
     };
     // The test app has no usage for the made-up report; mark the item via the vehicle and the usage table.
-    await test.app.get(DomainEvents).publish(INCIDENTS_EVENTS.reportReleased, event);
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, event);
     await post(`/equipment/items/${ids.scba}/trigger`, { inspectionKey: 'scba-after-use' }, officer).expect(200);
     const scba = (await get(`/equipment/items/${ids.scba}`, officer)).body;
     expect(scba.dues.find((d: { key: string }) => d.key === 'scba-after-use')).toMatchObject({ dueOn: today, overdue: true });
@@ -475,7 +500,7 @@ describe('equipment', () => {
 
   it('groups the deadlines of items by category and vehicle in the weekly e-mail', async () => {
     await post('/core/tasks/digest', {}).expect(200);
-    const mail = test.app.get(MailService).sent.filter((m) => m.to === 'gw@example.org').at(-1)!;
+    const mail = test.mail.sent.filter((m) => m.to === 'gw@example.org').at(-1)!;
     // A heading per category and vehicle, the deadlines indented below it.
     expect(mail.text).toMatch(/\n[^\n]+ · Florian Musterstadt 1\/44:\n {2}- /);
   });

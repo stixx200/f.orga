@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -28,6 +28,8 @@ use crate::import_url_fetch::{self, display_url, fetch_calendar};
 /// Snapshot of Nest import profile definitions (`ImportRegistry` registrations).
 const PROFILES_JSON: &str = include_str!("import_profiles.json");
 const IMPORT_EXPIRY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Upload limit of table imports (axum defaults to 2 MiB).
+const IMPORT_MAX_BODY: usize = 50 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct ImportState {
@@ -50,7 +52,7 @@ pub fn routes(auth: AuthState, runners: ImportRunners) -> Router {
             "/api/core/imports/url",
             get(remembered_url).post(from_url).delete(forget_url),
         )
-        .route("/api/core/imports", post(upload))
+        .route("/api/core/imports", post(upload).layer(DefaultBodyLimit::max(IMPORT_MAX_BODY)))
         .route("/api/core/imports/{id}/preview", post(preview))
         .route("/api/core/imports/{id}/apply", post(apply))
         .with_state(state)

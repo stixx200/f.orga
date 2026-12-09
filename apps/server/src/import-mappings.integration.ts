@@ -30,7 +30,7 @@ beforeAll(async () => {
   await importCsv('masterdata.persons', ['Vorname;Nachname;Abteilung;Eintritt', 'Anna;Probe;Abteilung Musterstadt;01.01.2010'], true);
 });
 
-afterAll(() => test?.app.close());
+afterAll(() => test?.close());
 
 const career = (name: string, date: string) => ['Name;Art;Bezeichnung;Datum', `Probe Anna;Lehrgang;${name};${date}`];
 
