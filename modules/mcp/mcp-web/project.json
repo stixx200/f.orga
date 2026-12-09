@@ -1,0 +1,17 @@
+{
+  "name": "mcp-web",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "modules/mcp/mcp-web/src",
+  "projectType": "application",
+  "targets": {
+    "serve": {
+      "dependsOn": [
+        "shell:serve"
+      ]
+    }
+  },
+  "tags": [
+    "scope:module-mcp",
+    "type:web"
+  ]
+}

@@ -1324,6 +1324,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "forga-module-mcp"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "axum-extra",
+ "chrono",
+ "forga-core",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "forga-module-mp-feuer"
 version = "0.1.0"
 dependencies = [
@@ -1451,6 +1468,7 @@ dependencies = [
  "forga-module-incidents",
  "forga-module-info-terminal",
  "forga-module-masterdata",
+ "forga-module-mcp",
  "forga-module-mp-feuer",
  "forga-module-personal",
  "forga-module-privacy",

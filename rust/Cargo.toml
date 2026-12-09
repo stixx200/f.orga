@@ -19,6 +19,7 @@ members = [
   "crates/forga-module-mp-feuer",
   "crates/forga-module-personal",
   "crates/forga-module-info-terminal",
+  "crates/forga-module-mcp",
 ]
 default-members = ["apps/forga-server"]
 

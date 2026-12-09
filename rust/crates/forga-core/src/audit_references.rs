@@ -416,6 +416,7 @@ fn module_name(id: &str) -> Option<Value> {
         "info-terminal" => ("Infoterminal", "Info terminal"),
         "mp-feuer" => ("MP-Feuer", "MP-Feuer"),
         "backup" => ("Datensicherung", "Backup"),
+        "mcp" => ("MCP-Server", "MCP server"),
         "privacy" => ("Datenschutz", "Data protection"),
         "personal" => ("Persönlicher Zugang", "Personal access"),
         _ => return None,

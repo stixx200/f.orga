@@ -26,6 +26,7 @@ forga-module-privacy = { path = "../../crates/forga-module-privacy" }
 forga-module-mp-feuer = { path = "../../crates/forga-module-mp-feuer" }
 forga-module-personal = { path = "../../crates/forga-module-personal" }
 forga-module-info-terminal = { path = "../../crates/forga-module-info-terminal" }
+forga-module-mcp = { path = "../../crates/forga-module-mcp" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 serde_json = { workspace = true }
