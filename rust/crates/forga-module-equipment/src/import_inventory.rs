@@ -440,8 +440,11 @@ async fn run_inventory(
 
         let last_inspection = if given("lastInspection") { parse_date(get("lastInspection")) } else { None };
         let next_inspection = if given("nextInspection") { parse_date(get("nextInspection")) } else { None };
+        // The expiry date may lie in the future or the past; a blank cell leaves the stored date unchanged.
+        let expires_on = if given("expiresOn") { parse_date(get("expiresOn")) } else { None };
         if (given("lastInspection") && last_inspection.is_none())
             || (given("nextInspection") && next_inspection.is_none())
+            || (given("expiresOn") && expires_on.is_none())
         {
             results.push(error("imports.invalidDate", json!({})));
             continue;
@@ -548,6 +551,9 @@ async fn run_inventory(
                     if has("quantity") {
                         push("quantity");
                     }
+                    if expires_on.is_some() {
+                        push("expires_on");
+                    }
                     if barcode.is_some() {
                         push("barcode");
                     }
@@ -587,6 +593,9 @@ async fn run_inventory(
                     if has("quantity") {
                         q = q.bind(parse_quantity(get("quantity")));
                     }
+                    if let Some(e) = &expires_on {
+                        q = q.bind(e.clone());
+                    }
                     if let Some(b) = &barcode {
                         q = q.bind(b.clone());
                     }
@@ -610,9 +619,9 @@ async fn run_inventory(
                         r#"insert into equipment.item
                            (id, inventory_number, name, type_key, category_key, serial_number, barcode, rfid,
                             manufacturer, properties, department_id, vehicle_id, station_id, loading_place, location,
-                            quantity, interval_overrides, status, triggered, for_vehicle_id, notes, created_on, version)
+                            quantity, interval_overrides, status, triggered, for_vehicle_id, notes, created_on, version, expires_on)
                            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}'::jsonb, $10, $11, null, $12, $13, $14,
-                                   '{}'::jsonb, 'ready', '{}'::jsonb, null, '', $15, 1)"#,
+                                   '{}'::jsonb, 'ready', '{}'::jsonb, null, '', $15, 1, $16)"#,
                     )
                     .bind(id)
                     .bind(&inventory_number)
@@ -629,6 +638,7 @@ async fn run_inventory(
                     .bind(get("location"))
                     .bind(parse_quantity(get("quantity")))
                     .bind(&today)
+                    .bind(&expires_on)
                     .execute(&mut *tx)
                     .await
                     .map_err(internal)?;

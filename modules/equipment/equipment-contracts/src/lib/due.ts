@@ -57,7 +57,7 @@ export function computeDues(
       dueOn = null;
       notRecorded = Boolean(type.intervalMonths) && !previous;
     }
-    return { key: type.key, name: type.name, lastDate: previous?.date ?? null, dueOn, overdue: dueOn !== null && dueOn <= today, notRecorded };
+    return { key: type.key, name: type.name, lastDate: previous?.date ?? null, dueOn, overdue: dueOn !== null && dueOn <= today, notRecorded, expiry: false };
   });
 }
 
