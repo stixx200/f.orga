@@ -51,6 +51,8 @@ const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 /// An answer to the assistant is cut to this size (it is sent twice: as text and as structured content).
 const MAX_RESULT_BYTES: usize = 200 * 1024;
 const MAX_CONCURRENT: usize = 16;
+/// Requests of one token that run at the same time.
+const MAX_PER_TOKEN: usize = 3;
 const DISPATCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const AUDIT_ACTION: &str = "mcp.tool-called";
@@ -59,11 +61,11 @@ const AUDIT_SESSION: &str = "mcp.session";
 /// Holds the router of the whole server, set once it is built, so tools run through it, and the limit of requests that
 /// run through it at the same time.
 #[derive(Clone)]
-pub struct Dispatcher(Arc<OnceLock<Router>>, Arc<tokio::sync::Semaphore>);
+pub struct Dispatcher(Arc<OnceLock<Router>>, Arc<tokio::sync::Semaphore>, TokenSlots);
 
 impl Default for Dispatcher {
     fn default() -> Self {
-        Self(Arc::new(OnceLock::new()), Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT)))
+        Self(Arc::new(OnceLock::new()), Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT)), TokenSlots::default())
     }
 }
 
@@ -75,6 +77,40 @@ impl Dispatcher {
     /// The finished application (with all layers). Called once at start.
     pub fn set(&self, app: Router) {
         let _ = self.0.set(app);
+    }
+}
+
+/// Running requests per token (by the hash of the token), at most `MAX_PER_TOKEN` each.
+#[derive(Clone, Default)]
+struct TokenSlots(Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>);
+
+struct Slot {
+    slots: TokenSlots,
+    key: String,
+}
+
+impl TokenSlots {
+    fn acquire(&self, key: &str) -> Option<Slot> {
+        let mut running = self.0.lock().ok()?;
+        let count = running.entry(key.to_string()).or_insert(0);
+        if *count >= MAX_PER_TOKEN {
+            return None;
+        }
+        *count += 1;
+        Some(Slot { slots: self.clone(), key: key.to_string() })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.slots.0.lock() {
+            if let Some(count) = running.get_mut(&self.key) {
+                *count -= 1;
+                if *count == 0 {
+                    running.remove(&self.key);
+                }
+            }
+        }
     }
 }
 
@@ -177,7 +213,9 @@ async fn handle(state: &McpState, request: Request) -> ApiResult<Response> {
     let (parts, body) = request.into_parts();
     if let Some(origin) = parts.headers.get(header::ORIGIN) {
         let public_url = forga_core::onboarding::public_url(&state.auth).await;
-        if !origin_allowed(origin.to_str().ok(), &public_url) {
+        // An `Origin` that is not plain text is refused, never treated like a missing one.
+        let allowed = origin.to_str().is_ok_and(|text| origin_allowed(Some(text), &public_url));
+        if !allowed {
             return Ok(ForgaError::new(StatusCode::FORBIDDEN, "mcp.originForbidden").into_response());
         }
     }
@@ -292,25 +330,23 @@ async fn call_tool(
 ) -> ApiResult<Response> {
     // Only the names of the own tools go into the audit log, never text from the client.
     let name = params.get("name").and_then(Value::as_str).and_then(by_name).map(|t| t.name).unwrap_or("unknown");
-    let outcome = prepare(params);
-    // Unknown tools, invalid arguments and rate-limited calls are audited, too.
-    let (tool, target) = match outcome {
+    // Every call counts against the limit of the token, also an unknown tool or invalid arguments (audited, too).
+    let rule = RateLimitRule { limit: CALLS_PER_MINUTE, window_ms: 60_000, block_ms: None };
+    if !rate_limits::hit(&state.auth.db, "mcp.calls", &hash_secret(&caller.token), &rule).await? {
+        audit(state, caller, AUDIT_ACTION, json!({ "tool": name, "ok": false, "reason": "rateLimited" })).await?;
+        return Err(ForgaError::new(StatusCode::TOO_MANY_REQUESTS, "mcp.rateLimited"));
+    }
+    let (tool, target) = match prepare(params) {
         Err(message) => {
             audit(state, caller, AUDIT_ACTION, json!({ "tool": name, "ok": false, "reason": "invalid" })).await?;
             return Ok(rpc_error(id, -32602, &message));
         }
         Ok(ok) => ok,
     };
-    // Per token, counted for every call that reached a known tool.
-    let rule = RateLimitRule { limit: CALLS_PER_MINUTE, window_ms: 60_000, block_ms: None };
-    if !rate_limits::hit(&state.auth.db, "mcp.calls", &hash_secret(&caller.token), &rule).await? {
-        audit(state, caller, AUDIT_ACTION, json!({ "tool": tool.name, "ok": false, "reason": "rateLimited" })).await?;
-        return Err(ForgaError::new(StatusCode::TOO_MANY_REQUESTS, "mcp.rateLimited"));
-    }
     let (result, ok, status) = if !tool.allowed(&caller.user.permissions) {
         (tool_error("auth.forbidden", 403), false, 403)
     } else {
-        match run(state, &target, &caller.token, headers, peer).await {
+        match run(state, &target, &caller, headers, peer).await {
             Ok((status, value)) if status.is_success() => (tool_result(fit(value), false), true, status.as_u16()),
             Ok((status, value)) => {
                 let code = value.get("code").and_then(Value::as_str).unwrap_or("mcp.endpointFailed");
@@ -336,49 +372,120 @@ fn prepare(params: &Value) -> Result<(&'static tools::Tool, String), String> {
     Ok((tool, target))
 }
 
-/// Cuts every list of the answer (the answer itself or a field of it) at 100 entries and says so; an answer that is
-/// still bigger than the limit loses entries from its largest list until it fits (never a hard error).
+/// Cuts every list anywhere in the answer at 100 entries and says so (`truncated` with the path of the list and its
+/// original length); an answer that is still bigger than the limit loses entries from its largest list, again and again,
+/// until it fits. If it cannot be made to fit, only the marker is left (never a hard error, never an oversized answer).
 fn fit(value: Value) -> Value {
     let mut value = match value {
         Value::Array(items) => json!({ "items": items }),
         other => other,
     };
     let mut cut = Map::new();
-    if let Some(map) = value.as_object_mut() {
-        for (key, field) in map.iter_mut() {
-            if let Value::Array(items) = field {
-                if items.len() > MAX_LIST_ITEMS {
-                    cut.insert(key.clone(), json!(items.len()));
-                    items.truncate(MAX_LIST_ITEMS);
-                }
-            }
+    cap_lists(&mut value, "", &mut cut);
+    // The size is computed once; after each step only what was removed is subtracted.
+    let mut size = value.to_string().len();
+    while size > MAX_RESULT_BYTES {
+        let mut best = (0, Vec::new());
+        longest_list(&value, &mut Vec::new(), &mut best);
+        if best.0 <= 1 {
+            break;
         }
+        let path = way_label(&best.1);
+        let Some(list) = list_at(&mut value, &best.1) else { break };
+        let total = list.len();
+        let keep = total / 2;
+        let removed: usize = list.drain(keep..).map(|item| item.to_string().len() + 1).sum();
+        size = size.saturating_sub(removed);
+        cut.entry(path).or_insert_with(|| json!(total));
     }
-    for _ in 0..24 {
-        if value.to_string().len() <= MAX_RESULT_BYTES {
-            break;
-        }
-        let Some(map) = value.as_object_mut() else { break };
-        let Some((key, len)) = map
-            .iter()
-            .filter_map(|(k, v)| v.as_array().map(|a| (k.clone(), a.len())))
-            .max_by_key(|(k, len)| (*len, k.clone()))
-            .filter(|(_, len)| *len > 1)
-        else {
-            break;
-        };
-        if let Some(Value::Array(items)) = map.get_mut(&key) {
-            cut.entry(key.clone()).or_insert_with(|| json!(len));
-            items.truncate(len / 2);
-        }
+    let hint = json!("Lists were cut (at most 100 entries, and the answer is limited in size). Narrow the request with filters.");
+    if size > MAX_RESULT_BYTES {
+        return json!({ "truncated": { "answer": true }, "hint": hint });
     }
     if !cut.is_empty() {
         if let Some(map) = value.as_object_mut() {
             map.insert("truncated".into(), Value::Object(cut));
-            map.insert("hint".into(), json!("Lists were cut (at most 100 entries, and the answer is limited in size). Narrow the request with filters."));
+            map.insert("hint".into(), hint);
         }
     }
     value
+}
+
+fn child_path(path: &str, key: &str) -> String {
+    if path.is_empty() { key.to_string() } else { format!("{path}.{key}") }
+}
+
+fn cap_lists(value: &mut Value, path: &str, cut: &mut Map<String, Value>) {
+    match value {
+        Value::Array(items) => {
+            if items.len() > MAX_LIST_ITEMS {
+                cut.insert(if path.is_empty() { "items".into() } else { path.to_string() }, json!(items.len()));
+                items.truncate(MAX_LIST_ITEMS);
+            }
+            for item in items.iter_mut() {
+                cap_lists(item, &format!("{path}[]"), cut);
+            }
+        }
+        Value::Object(map) => {
+            for (key, field) in map.iter_mut() {
+                cap_lists(field, &child_path(path, key), cut);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Clone)]
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+/// Finds the longest list anywhere in the value; `best` holds its length and the way to it.
+fn longest_list(value: &Value, way: &mut Vec<Step>, best: &mut (usize, Vec<Step>)) {
+    match value {
+        Value::Array(items) => {
+            if items.len() > best.0 {
+                *best = (items.len(), way.clone());
+            }
+            for (index, item) in items.iter().enumerate() {
+                way.push(Step::Index(index));
+                longest_list(item, way, best);
+                way.pop();
+            }
+        }
+        Value::Object(map) => {
+            for (key, field) in map {
+                way.push(Step::Key(key.clone()));
+                longest_list(field, way, best);
+                way.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+fn list_at<'a>(value: &'a mut Value, way: &[Step]) -> Option<&'a mut Vec<Value>> {
+    let mut current = value;
+    for step in way {
+        current = match step {
+            Step::Key(key) => current.get_mut(key.as_str())?,
+            Step::Index(index) => current.get_mut(*index)?,
+        };
+    }
+    current.as_array_mut()
+}
+
+/// The way to a list as text for the marker: `a.rows`, `items`.
+fn way_label(way: &[Step]) -> String {
+    let label: Vec<String> = way
+        .iter()
+        .map(|step| match step {
+            Step::Key(key) => key.clone(),
+            Step::Index(_) => "[]".to_string(),
+        })
+        .collect();
+    if label.is_empty() { "items".to_string() } else { label.join(".").replace(".[]", "[]") }
 }
 
 /// The request through the router of the server with the token of the caller. The client address and the proxy headers
@@ -387,11 +494,14 @@ fn fit(value: Value) -> Value {
 async fn run(
     state: &McpState,
     target: &str,
-    token: &str,
+    caller: &Caller,
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
 ) -> Result<(StatusCode, Value), &'static str> {
+    let token = caller.token.as_str();
     let app = state.dispatcher.0.get().ok_or("mcp.notReady")?.clone();
+    // A token has a few slots of its own, so one token cannot take all of the global ones.
+    let _slot = state.dispatcher.2.acquire(&hash_secret(token)).ok_or("mcp.busy")?;
     let _permit = state.dispatcher.1.try_acquire().map_err(|_| "mcp.busy")?;
     let mut builder = Request::builder()
         .method(Method::GET)
@@ -508,6 +618,16 @@ mod tests {
     }
 
     #[test]
+    fn a_token_has_a_few_slots_of_its_own() {
+        let slots = TokenSlots::default();
+        let held: Vec<_> = (0..MAX_PER_TOKEN).map(|_| slots.acquire("a").expect("slot")).collect();
+        assert!(slots.acquire("a").is_none());
+        assert!(slots.acquire("b").is_some());
+        drop(held);
+        assert!(slots.acquire("a").is_some());
+    }
+
+    #[test]
     fn only_personal_tokens_count() {
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, "Bearer forga_pat_abc".parse().unwrap());
@@ -529,6 +649,15 @@ mod tests {
         assert_eq!(object["entries"].as_array().unwrap().len(), 100);
         assert_eq!(object["truncated"]["entries"], 120);
         assert_eq!(object["small"], json!([1]));
+        // Lists deeper in the answer are cut, too, and a huge nested answer shrinks.
+        let nested = fit(json!({ "a": { "rows": (0..130).collect::<Vec<_>>() } }));
+        assert_eq!(nested["a"]["rows"].as_array().unwrap().len(), 100);
+        assert_eq!(nested["truncated"]["a.rows"], 130);
+        let big_nested = fit(json!({ "a": { "rows": (0..100).map(|i| json!({ "i": i, "text": "x".repeat(10_000) })).collect::<Vec<_>>() } }));
+        assert!(big_nested.to_string().len() <= MAX_RESULT_BYTES);
+        // Nothing to cut but one huge value: only the marker is left.
+        let huge = fit(json!({ "text": "x".repeat(300_000) }));
+        assert_eq!(huge["truncated"]["answer"], true);
         // A huge answer shrinks instead of failing.
         let big: Vec<Value> = (0..100).map(|i| json!({ "i": i, "text": "x".repeat(10_000) })).collect();
         let shrunk = fit(Value::Array(big));
