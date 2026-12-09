@@ -328,6 +328,28 @@ export const FunctionHolder = z.object({
 });
 export type FunctionHolder = z.infer<typeof FunctionHolder>;
 
+/** A function holder in a year: the holding period clipped to the year and the allowance the generation pays. */
+export const FunctionYearRow = z.object({
+  functionKey: z.string(),
+  personId: z.uuid(),
+  personName: z.string(),
+  from: z.string(),
+  to: z.string(),
+  /** Full and started months held in the year. */
+  months: z.number(),
+  amount: z.number(),
+  /** Items for the allowance exist (generated for the year). */
+  generated: z.boolean(),
+  /** Sum of the generated items (null: none yet); differs from `amount` when holders changed since. */
+  generatedAmount: z.number().nullable(),
+  /** An item is part of a closed run. */
+  paid: z.boolean(),
+  source: z.enum(['module', 'masterdata']),
+  /** The holders kept in this module behind the row (several holdings of one person and function are merged). */
+  holderIds: z.array(z.string()),
+});
+export type FunctionYearRow = z.infer<typeof FunctionYearRow>;
+
 /** Annual totals of a person, split by kind, with the tax hint. */
 export const YearTotal = z.object({
   personId: z.uuid(),
