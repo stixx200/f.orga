@@ -37,10 +37,12 @@ export function InspectionsPage() {
   const byCategory = new Map<string, Row[]>();
   for (const row of rows) byCategory.set(row.item.categoryKey, [...(byCategory.get(row.item.categoryKey) ?? []), row]);
   const groups = [...byCategory].map(([key, list]) => ({ key, name: categoryName(key), rows: list })).toSorted((a, b) => a.name.localeCompare(b.name, i18n.language));
+  // An expiry entry is no inspection: it opens the item itself, where the item can be retired.
+  const open = (r: Row) => navigate(`/equipment/items/${r.item.id}${r.due.expiry ? '' : '?tab=inspections'}`);
   const columns = (withCategory: boolean) => [
     { key: 'due', header: t('inspection.due'), render: (r: Row) => <DueDate dueOn={r.due.dueOn} /> },
     { key: 'type', header: t('inspection.type'), render: (r: Row) => localized(r.due.name) },
-    { key: 'item', header: t('fields.name'), render: (r: Row) => <Text size="sm" fw={700} c="brand" style={{ cursor: 'pointer' }} onClick={() => navigate(`/equipment/items/${r.item.id}?tab=inspections`)}>{label(r.item)}</Text> },
+    { key: 'item', header: t('fields.name'), render: (r: Row) => <Text size="sm" fw={700} c="brand" style={{ cursor: 'pointer' }} onClick={() => open(r)}>{label(r.item)}</Text> },
     ...(withCategory ? [{ key: 'category', header: t('fields.category'), render: (r: Row) => categoryName(r.item.categoryKey) }] : []),
     { key: 'place', header: t('fields.place'), render: (r: Row) => place(r.item) },
     { key: 'last', header: t('inspection.last'), render: (r: Row) => formatDate(r.due.lastDate, i18n.language) },
@@ -68,7 +70,7 @@ export function InspectionsPage() {
       {grouped && rows.length > 0 ? (
         groups.map((group) => (
           <Panel key={group.key} title={group.name}>
-            <DataTable<Row> rows={group.rows} rowKey={(r) => `${r.item.id}:${r.due.key}`} onRowClick={(r) => navigate(`/equipment/items/${r.item.id}?tab=inspections`)} columns={columns(false)} />
+            <DataTable<Row> rows={group.rows} rowKey={(r) => `${r.item.id}:${r.due.key}`} onRowClick={open} columns={columns(false)} />
           </Panel>
         ))
       ) : (
@@ -76,7 +78,7 @@ export function InspectionsPage() {
           scroll
           rows={rows}
           rowKey={(r) => `${r.item.id}:${r.due.key}`}
-          onRowClick={(r) => navigate(`/equipment/items/${r.item.id}?tab=inspections`)}
+          onRowClick={open}
           empty={isLoading ? t('loading') : t('duePage.empty')}
           columns={columns(true)}
         />

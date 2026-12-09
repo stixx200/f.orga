@@ -380,6 +380,13 @@ fn today_berlin() -> String {
     Utc::now().with_timezone(&Berlin).format("%Y-%m-%d").to_string()
 }
 
+/// A check row whose short or long designation starts with "Haltbar" (Haltbarkeit) records a shelf life.
+fn is_shelf_life_check(row: &HashMap<String, String>, prefix: &str) -> bool {
+    ["PRUEF_KURZ", "PRUEF_LANG"]
+        .iter()
+        .any(|suffix| cell(row, &format!("{prefix}_{suffix}")).trim().to_lowercase().starts_with("haltbar"))
+}
+
 pub fn read_equipment(archives: &[TransferArchive]) -> Vec<Value> {
     let mut models: HashMap<String, HashSet<String>> = HashMap::new();
     for archive in archives {
@@ -424,11 +431,20 @@ pub fn read_equipment(archives: &[TransferArchive]) -> Vec<Value> {
                     let g = cell(&item, &format!("{prefix}_GRUPPE"));
                     if g.is_empty() { cell(&item, &format!("{prefix}_KATEGORIE_OW")) } else { g }
                 };
+                // "Haltbarkeit" rows are shelf-life dates (escape hoods, combination filters), not inspections: the
+                // latest of them (also in the future) becomes the expiry date of the item.
+                let mut expires_on = String::new();
                 let inspection = {
                     let today = today_berlin();
                     let mut best: Option<(String, String)> = None;
                     for row in checks.get(&cell(&item, &format!("{prefix}_ID"))).into_iter().flatten() {
                         let date: String = cell(row, &format!("{prefix}_PRUEF_DAT")).chars().take(10).collect();
+                        if is_shelf_life_check(row, prefix) {
+                            if date > expires_on {
+                                expires_on = date;
+                            }
+                            continue;
+                        }
                         if date.is_empty() || date > today {
                             continue;
                         }
@@ -466,6 +482,7 @@ pub fn read_equipment(archives: &[TransferArchive]) -> Vec<Value> {
                         ("quantity", quantity),
                         ("lastInspection", inspection.as_ref().map(|(d, _)| d.clone()).unwrap_or_default()),
                         ("nextInspection", inspection.as_ref().map(|(_, u)| u.clone()).unwrap_or_default()),
+                        ("expiresOn", expires_on),
                     ]),
                 ));
             }
@@ -1041,6 +1058,35 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["values"]["name"], "Altair-CO");
         assert_eq!(rows[0]["values"]["type"], "Altair-CO");
+    }
+
+    #[test]
+    fn reads_shelf_life_checks_as_the_latest_expiry_date_and_not_as_inspections() {
+        let check = |index: &str, short: &str, long: &str, date: &str| {
+            HashMap::from([
+                ("GAS_INDEX".to_string(), index.to_string()),
+                ("GAS_PRUEF_KURZ".to_string(), short.to_string()),
+                ("GAS_PRUEF_LANG".to_string(), long.to_string()),
+                ("GAS_PRUEF_DAT".to_string(), date.to_string()),
+            ])
+        };
+        let hood = device(&[("BEZEICHNUNG", "Fluchthaube")]);
+        let index = hood["GAS_ID"].clone();
+        let rows = read_equipment(&[archive(&[
+            ("GAS_STAMM", vec![hood]),
+            (
+                "GAS_PRUEF",
+                vec![
+                    check(&index, "Sicht", "Sichtprüfung", "2025-03-01"),
+                    check(&index, "Haltbarkeit", "", "2028-05-01"),
+                    check(&index, "", " HALTBAR bis", "2031-06-30"),
+                    check(&index, "Haltbarkeit", "", "2026-01-01"),
+                ],
+            ),
+        ])]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["values"]["expiresOn"], "2031-06-30");
+        assert_eq!(rows[0]["values"]["lastInspection"], "2025-03-01");
     }
 
     fn columns(key: &str, rescued: &str, dead: &str, animals: &str, incident_type: &str) -> Map<String, Value> {

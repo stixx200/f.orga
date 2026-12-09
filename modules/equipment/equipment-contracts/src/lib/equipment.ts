@@ -180,6 +180,8 @@ export const Due = z.object({
   overdue: z.boolean(),
   /** Never inspected and no date to measure from (vehicles taken over from the master data): "not recorded yet". */
   notRecorded: z.boolean(),
+  /** Synthetic entry for the item's expiry date (key `expires`): retire the item, no inspection can be recorded for it. */
+  expiry: z.boolean().default(false),
 });
 export type Due = z.infer<typeof Due>;
 

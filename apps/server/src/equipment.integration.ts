@@ -415,6 +415,32 @@ describe('equipment', () => {
     await post(`/equipment/items/${cylinder.id}/retire`, { date: today, reason: 'Test' }, officer).expect(200);
   });
 
+  it('lists the expiry date as a due entry without blocking and takes it over from the inventory import', async () => {
+    const base = { name: 'Flasche', typeKey: 'air-cylinder', categoryKey: 'breathing', departmentId: ids.musterstadt, initialInspections: [{ inspectionKey: 'cylinder-check', date: today }, { inspectionKey: 'cylinder-pressure', date: today }] };
+    const expired = (await post('/equipment/items', { ...base, inventoryNumber: 'AS-FL-0002', expiresOn: '2020-02-01' }, officer).expect(201)).body;
+    expect(expired.dues.find((d: { key: string }) => d.key === 'expires')).toMatchObject({ expiry: true, lastDate: null, dueOn: '2020-02-01', overdue: true, notRecorded: false });
+    expect(expired).toMatchObject({ nextDue: '2020-02-01', blocked: false });
+    const future = (await post('/equipment/items', { ...base, inventoryNumber: 'AS-FL-0003', expiresOn: '2031-06-30' }, officer).expect(201)).body;
+    expect(future.dues.find((d: { key: string }) => d.key === 'expires')).toMatchObject({ dueOn: '2031-06-30', overdue: false });
+    const due = (await get('/core/lists/equipment.due', officer).expect(200)).body.rows as { number: string; inspection: string; last: string | null }[];
+    expect(due).toContainEqual(expect.objectContaining({ number: 'AS-FL-0002', inspection: 'Ablauf (aussondern)', last: null }));
+    await post(`/equipment/items/${expired.id}/retire`, { date: today, reason: 'Test' }, officer).expect(200);
+    expect((await get(`/equipment/items/${expired.id}`, officer)).body.dues).toEqual([]);
+
+    // The inventory import sets the expiry date (future and past) only where the column is given.
+    const csv = 'Inventar-Nr.;Bezeichnung;Gerätetyp;Abteilung;Ablaufdatum\nAS-FL-0003;Flasche;Atemluftflasche;Musterstadt;01.07.2032\nEX-1;Fluchthaube;Atemluftflasche;Musterstadt;01.06.2031\nEX-2;Fluchthaube;Atemluftflasche;Musterstadt;01.02.2020\n';
+    const upload = await test.http.post('/api/core/imports').set('Cookie', officer).set(UI).attach('file', Buffer.from(csv, 'utf8'), 'ablauf.csv').expect(201);
+    const mapping = upload.body.suggestions['equipment.inventory'];
+    const applied = await post(`/core/imports/${upload.body.id}/apply`, { profile: 'equipment.inventory', mapping }, officer).expect(200);
+    expect(applied.body.counts).toMatchObject({ create: 2, update: 1, error: 0 });
+    const expiry = async (number: string) => ((await get(`/equipment/items?q=${number}`, officer)).body as { expiresOn: string | null }[])[0]?.expiresOn;
+    expect([await expiry('AS-FL-0003'), await expiry('EX-1'), await expiry('EX-2')]).toEqual(['2032-07-01', '2031-06-01', '2020-02-01']);
+    const bad = 'Inventar-Nr.;Bezeichnung;Gerätetyp;Abteilung;Ablaufdatum\nEX-3;Fluchthaube;Atemluftflasche;Musterstadt;kein Datum\n';
+    const badUpload = await test.http.post('/api/core/imports').set('Cookie', officer).set(UI).attach('file', Buffer.from(bad, 'utf8'), 'falsch.csv').expect(201);
+    const preview = await post(`/core/imports/${badUpload.body.id}/preview`, { profile: 'equipment.inventory', mapping: badUpload.body.suggestions['equipment.inventory'] }, officer).expect(200);
+    expect(preview.body.rows[0].messages).toEqual([{ code: 'imports.invalidDate', params: {} }]);
+  });
+
   it('prints labels per item and marks them as printed', async () => {
     const without = (await get('/equipment/items?withoutLabel=true', officer).expect(200)).body as { id: string }[];
     expect(without.map((i) => i.id)).toContain(ids.ladder);
