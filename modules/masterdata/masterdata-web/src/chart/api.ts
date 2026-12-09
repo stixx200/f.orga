@@ -11,5 +11,6 @@ export function useOrganizationChart(on?: string) {
   });
 }
 
-export const saveChart = (definition: ChartDefinition) => send<{ definition: ChartDefinition }>('PUT', 'masterdata/organization-chart', { definition });
+/** `version` is the one of the last read: somebody else saved in between -> 409 (`conflict.stale`). */
+export const saveChart = (definition: ChartDefinition, version: number) => send<{ definition: ChartDefinition }>('PUT', 'masterdata/organization-chart', { definition, version });
 export const deleteChart = () => send('DELETE', 'masterdata/organization-chart');

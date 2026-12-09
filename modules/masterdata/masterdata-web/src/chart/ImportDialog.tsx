@@ -1,9 +1,9 @@
 import { Badge, Button, Checkbox, Group, Stack, Table, Text, TextInput } from '@mantine/core';
-import { useState } from 'react';
-import { applySuggestions, type ChartImportResult, type ImportedChart } from '@forga/masterdata-contracts';
-import { send, useTranslation } from '@forga/web-sdk';
-import { notifyError, ResponsiveDialog } from '@forga/web-ui';
 import { useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import { applySuggestions, type ChartImportResult, confirmFreeText, type ImportedChart } from '@forga/masterdata-contracts';
+import { ApiError, send, useTranslation } from '@forga/web-sdk';
+import { Notice, notifyError, ResponsiveDialog } from '@forga/web-ui';
 
 interface Row {
   key: string;
@@ -14,27 +14,45 @@ interface Row {
   nodes: number;
 }
 
-/** Result of the draw.io import: what was recognised and which missing functions get a catalog entry. */
-export function ImportDialog({ result, onClose, onDone }: { result: ChartImportResult; onClose: () => void; onDone: (chart: ImportedChart) => void }) {
+/**
+ * Result of the draw.io import: what was recognised, which missing functions get a catalog entry and which free texts
+ * of the file stay in the chart (they may contain names: nothing is kept without a tick).
+ */
+export function ImportDialog({ result, canCreate, onClose, onDone }: { result: ChartImportResult; canCreate: boolean; onClose: () => void; onDone: (chart: ImportedChart) => void }) {
   const { t } = useTranslation('masterdata');
   const { t: common } = useTranslation('common');
   const queryClient = useQueryClient();
-  const [rows, setRows] = useState<Row[]>(() => result.summary.missing.map((m) => ({ key: m.key, title: m.title, de: m.title, en: m.title, create: true, nodes: m.nodeIds.length })));
+  const [rows, setRows] = useState<Row[]>(() => result.summary.missing.map((m) => ({ key: m.key, title: m.title, de: m.title, en: m.title, create: canCreate, nodes: m.nodeIds.length })));
+  const [keep, setKeep] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
+  // Created in this dialog; survives a retry after a failure in the middle.
+  const created = useRef<Set<string>>(new Set());
+  // Keys this dialog already tried to create (a request may have succeeded although the answer got lost).
+  const attempted = useRef<Set<string>>(new Set());
+  const [createdList, setCreatedList] = useState<string[]>([]);
   const patch = (key: string, p: Partial<Row>) => setRows((r) => r.map((x) => (x.key === key ? { ...x, ...p } : x)));
+  const toggleKeep = (id: string, on: boolean) => setKeep((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
 
   const apply = async () => {
     setBusy(true);
-    const created = new Set<string>();
     try {
-      for (const row of rows.filter((r) => r.create && r.de.trim())) {
-        await send('POST', 'masterdata/catalog', { kind: 'office', key: row.key, name: { de: row.de.trim(), en: row.en.trim() || row.de.trim() }, sortOrder: 1000 });
-        created.add(row.key);
+      for (const row of rows.filter((r) => r.create && r.de.trim() && !created.current.has(r.key))) {
+        const retried = attempted.current.has(row.key);
+        attempted.current.add(row.key);
+        try {
+          await send('POST', 'masterdata/catalog', { kind: 'office', key: row.key, name: { de: row.de.trim(), en: row.en.trim() || row.de.trim() }, sortOrder: 1000 });
+        } catch (error) {
+          // Taken by an earlier attempt of this dialog: fine. Taken by someone else: the key is not ours.
+          if (!(error instanceof ApiError && error.code === 'catalog.keyTaken' && retried)) throw error;
+        }
+        created.current.add(row.key);
+        setCreatedList([...created.current]);
       }
       await queryClient.invalidateQueries({ queryKey: ['masterdata', 'catalog'] });
-      onDone(applySuggestions(result.definition, created));
+      onDone(confirmFreeText(applySuggestions(result.definition, new Set(created.current)), keep));
     } catch (error) {
       notifyError(error);
+      await queryClient.invalidateQueries({ queryKey: ['masterdata', 'catalog'] });
     } finally {
       setBusy(false);
     }
@@ -61,6 +79,8 @@ export function ImportDialog({ result, onClose, onDone }: { result: ChartImportR
           {result.summary.roles > 0 && <Badge variant="light" color="gray">{t('orgChart.import.roles', { count: result.summary.roles })}</Badge>}
         </Group>
         <Text size="sm">{t('orgChart.import.hint')}</Text>
+        {createdList.length > 0 && <Notice kind="warning">{t('orgChart.import.createdSoFar', { list: createdList.join(', ') })}</Notice>}
+        {rows.length > 0 && !canCreate && <Notice kind="info">{t('orgChart.import.noCatalogRight')}</Notice>}
         {rows.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
             <Table withRowBorders>
@@ -75,7 +95,7 @@ export function ImportDialog({ result, onClose, onDone }: { result: ChartImportR
               <Table.Tbody>
                 {rows.map((row) => (
                   <Table.Tr key={row.key}>
-                    <Table.Td><Checkbox aria-label={t('orgChart.import.createFor', { name: row.title })} checked={row.create} onChange={(e) => patch(row.key, { create: e.currentTarget.checked })} /></Table.Td>
+                    <Table.Td><Checkbox disabled={!canCreate || createdList.includes(row.key)} aria-label={t('orgChart.import.createFor', { name: row.title })} checked={row.create} onChange={(e) => patch(row.key, { create: e.currentTarget.checked })} /></Table.Td>
                     <Table.Td><TextInput size="xs" aria-label={t('orgChart.import.nameDe')} value={row.de} onChange={(e) => patch(row.key, { de: e.currentTarget.value })} /></Table.Td>
                     <Table.Td><TextInput size="xs" aria-label={t('orgChart.import.nameEn')} value={row.en} onChange={(e) => patch(row.key, { en: e.currentTarget.value })} /></Table.Td>
                     <Table.Td>{row.nodes}</Table.Td>
@@ -84,6 +104,21 @@ export function ImportDialog({ result, onClose, onDone }: { result: ChartImportR
               </Table.Tbody>
             </Table>
           </div>
+        )}
+        {result.summary.freeText.length > 0 && (
+          <Stack gap={4}>
+            <Text fw={600} size="sm">{t('orgChart.import.freeTextTitle')}</Text>
+            <Text size="sm" c="dimmed">{t('orgChart.import.freeTextHint')}</Text>
+            <Group gap="xs">
+              <Button size="compact-xs" variant="subtle" onClick={() => setKeep(new Set(result.summary.freeText.map((f) => f.id)))}>{t('orgChart.import.keepAll')}</Button>
+              <Button size="compact-xs" variant="subtle" onClick={() => setKeep(new Set())}>{t('orgChart.import.keepNone')}</Button>
+            </Group>
+            <div style={{ maxHeight: 240, overflowY: 'auto' }}>
+              {result.summary.freeText.map((f) => (
+                <Checkbox key={f.id} mb={4} label={f.text} checked={keep.has(f.id)} onChange={(e) => toggleKeep(f.id, e.currentTarget.checked)} />
+              ))}
+            </div>
+          </Stack>
         )}
       </Stack>
     </ResponsiveDialog>

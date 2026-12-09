@@ -24,3 +24,4 @@ base64 = { workspace = true }
 quick-xml = "0.37"
 flate2 = "1"
 percent-encoding = "2"
+tokio = { workspace = true }

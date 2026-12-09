@@ -14,7 +14,16 @@ use quick_xml::Reader;
 use serde_json::{json, Value};
 
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
-const MAX_INFLATED: u64 = 40 * 1024 * 1024;
+/// Inflated size of one compressed diagram, and of all of them together.
+const MAX_INFLATED: u64 = 5 * 1024 * 1024;
+const MAX_INFLATED_TOTAL: u64 = 20 * 1024 * 1024;
+const MAX_PAGES: usize = 10;
+const MAX_ATTRS_PER_ELEMENT: usize = 64;
+const MAX_ATTRS_TOTAL: usize = 400_000;
+/// Text, comments and processing instructions of one XML document.
+const MAX_CONTENT_BYTES: usize = 6 * 1024 * 1024;
+/// Coordinates and sizes of the file are clamped to this range.
+const LIMIT: f64 = 100_000.0;
 const MAX_DEPTH: usize = 64;
 const MAX_ELEMENTS: usize = 400_000;
 const MAX_CELLS: usize = 6000;
@@ -61,6 +70,8 @@ fn parse_dom(xml: &str) -> Result<Element, ImportError> {
     let mut stack: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
     let mut count = 0usize;
+    let mut attrs_total = 0usize;
+    let mut content = 0usize;
     loop {
         let event = reader.read_event().map_err(|_| ImportError::InvalidFile)?;
         let empty = matches!(event, Event::Empty(_));
@@ -75,8 +86,13 @@ fn parse_dom(xml: &str) -> Result<Element, ImportError> {
                     name: String::from_utf8_lossy(e.name().as_ref()).to_string(),
                     ..Default::default()
                 };
-                for attr in e.attributes() {
+                // The default duplicate check of the attribute iterator is quadratic: off, and the count is capped instead.
+                for attr in e.attributes().with_checks(false) {
                     let attr = attr.map_err(|_| ImportError::InvalidFile)?;
+                    attrs_total += 1;
+                    if element.attrs.len() >= MAX_ATTRS_PER_ELEMENT || attrs_total > MAX_ATTRS_TOTAL {
+                        return Err(ImportError::TooManyShapes);
+                    }
                     let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
                     let value = attr.decode_and_unescape_value(reader.decoder()).map_err(|_| ImportError::InvalidFile)?.to_string();
                     element.attrs.insert(key, value);
@@ -99,7 +115,23 @@ fn parse_dom(xml: &str) -> Result<Element, ImportError> {
                     None => return Err(ImportError::InvalidFile),
                 }
             }
+            Event::Comment(c) => {
+                content += c.len();
+                if content > MAX_CONTENT_BYTES {
+                    return Err(ImportError::TooLarge);
+                }
+            }
+            Event::PI(p) => {
+                content += p.len();
+                if content > MAX_CONTENT_BYTES {
+                    return Err(ImportError::TooLarge);
+                }
+            }
             Event::Text(t) => {
+                content += t.len();
+                if content > MAX_CONTENT_BYTES {
+                    return Err(ImportError::TooLarge);
+                }
                 if let Some(top) = stack.last_mut() {
                     let text = t.unescape().map_err(|_| ImportError::InvalidFile)?;
                     if top.text.len() + text.len() <= MAX_BYTES * 2 {
@@ -125,7 +157,7 @@ fn parse_dom(xml: &str) -> Result<Element, ImportError> {
 }
 
 /// `<diagram>` text: base64, raw deflate, URL-encoded XML.
-fn inflate_diagram(text: &str) -> Result<String, ImportError> {
+fn inflate_diagram(text: &str, budget: &mut u64) -> Result<String, ImportError> {
     use base64::Engine;
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     let raw = base64::engine::general_purpose::STANDARD
@@ -136,7 +168,8 @@ fn inflate_diagram(text: &str) -> Result<String, ImportError> {
         .take(MAX_INFLATED + 1)
         .read_to_end(&mut inflated)
         .map_err(|_| ImportError::InvalidFile)?;
-    if inflated.len() as u64 > MAX_INFLATED {
+    *budget += inflated.len() as u64;
+    if inflated.len() as u64 > MAX_INFLATED || *budget > MAX_INFLATED_TOTAL {
         return Err(ImportError::TooLarge);
     }
     let encoded = String::from_utf8(inflated).map_err(|_| ImportError::InvalidFile)?;
@@ -166,8 +199,14 @@ struct Cell {
     target_point: Option<(f64, f64)>,
 }
 
+/// Finite number clamped to the sane range (NaN and infinity become 0).
 fn num(attrs: &HashMap<String, String>, key: &str) -> f64 {
-    attrs.get(key).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0)
+    attrs.get(key).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(-LIMIT, LIMIT)
+}
+
+/// Finite style number or `None`.
+fn style_num(style: &HashMap<String, String>, key: &str) -> Option<f64> {
+    style.get(key).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite())
 }
 
 fn parse_style(style: &str) -> HashMap<String, String> {
@@ -208,8 +247,8 @@ fn collect_cells(model: &Element, out: &mut Vec<Cell>) -> Result<(), ImportError
         if let Some(geo) = cell.children.iter().find(|g| g.name == "mxGeometry") {
             c.x = num(&geo.attrs, "x");
             c.y = num(&geo.attrs, "y");
-            c.w = num(&geo.attrs, "width");
-            c.h = num(&geo.attrs, "height");
+            c.w = num(&geo.attrs, "width").max(0.0);
+            c.h = num(&geo.attrs, "height").max(0.0);
             for p in &geo.children {
                 match (p.name.as_str(), p.attrs.get("as").map(String::as_str)) {
                     ("mxPoint", Some("sourcePoint")) => c.source_point = Some((num(&p.attrs, "x"), num(&p.attrs, "y"))),
@@ -244,14 +283,18 @@ pub fn parse_file(xml: &str) -> Result<Vec<Page>, ImportError> {
     }
     let root = parse_dom(xml)?;
     let mut pages = Vec::new();
+    let mut inflated_total = 0u64;
     match root.name.as_str() {
         "mxfile" => {
+            if root.children.iter().filter(|c| c.name == "diagram").count() > MAX_PAGES {
+                return Err(ImportError::TooManyShapes);
+            }
             for diagram in root.children.iter().filter(|c| c.name == "diagram") {
                 let mut cells = Vec::new();
                 if let Some(model) = diagram.children.iter().find(|c| c.name == "mxGraphModel") {
                     collect_cells(model, &mut cells)?;
                 } else if !diagram.text.trim().is_empty() {
-                    let model = parse_dom(&inflate_diagram(&diagram.text)?)?;
+                    let model = parse_dom(&inflate_diagram(&diagram.text, &mut inflated_total)?)?;
                     if model.name != "mxGraphModel" {
                         return Err(ImportError::NotMxGraph);
                     }
@@ -282,13 +325,22 @@ pub fn plain_text(value: &str) -> String {
     let mut out = String::new();
     let mut chars = value.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '<' {
+        // A tag starts with a letter, `/` or `!`; any other `<` is text.
+        if c == '<' && chars.peek().is_some_and(|n| n.is_ascii_alphabetic() || *n == '/' || *n == '!') {
             let mut tag = String::new();
+            let mut closed = false;
             for t in chars.by_ref() {
                 if t == '>' {
+                    closed = true;
                     break;
                 }
                 tag.push(t);
+            }
+            if !closed {
+                // A stray `<` is text, not a tag.
+                out.push('<');
+                out.push_str(&tag);
+                continue;
             }
             let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("").to_ascii_lowercase();
             if matches!(name.as_str(), "br" | "div" | "p" | "li") && !out.ends_with('\n') && !out.is_empty() {
@@ -397,7 +449,7 @@ fn absolute(cells: &HashMap<&str, &Cell>, cell: &Cell) -> (f64, f64) {
             _ => break,
         }
     }
-    (x, y)
+    (x.clamp(-LIMIT, LIMIT), y.clamp(-LIMIT, LIMIT))
 }
 
 fn overlap_x(a: &SceneNode, b: &SceneNode) -> f64 {
@@ -426,7 +478,7 @@ pub fn build_scene(page: &Page) -> Result<Scene, ImportError> {
         if text.is_empty() && fill == "none" && stroke == "none" {
             continue;
         }
-        let font_size = style.get("fontSize").and_then(|v| v.parse::<f64>().ok()).unwrap_or(11.0).clamp(6.0, 40.0);
+        let font_size = style_num(style, "fontSize").unwrap_or(11.0).clamp(6.0, 40.0);
         nodes.push(SceneNode {
             id: format!("n{}", nodes.len() + 1),
             kind: if text.is_empty() { "band" } else { "title" },
@@ -509,7 +561,7 @@ pub fn build_scene(page: &Page) -> Result<Scene, ImportError> {
                 "points": points.iter().take(40).map(|(x, y)| json!([r1(*x), r1(*y)])).collect::<Vec<_>>(),
                 "color": if stroke == "none" { "#555555".to_string() } else { stroke },
                 "dashed": cell.style.get("dashed").is_some_and(|v| v == "1"),
-                "width": cell.style.get("strokeWidth").and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0).clamp(0.5, 8.0),
+                "width": style_num(&cell.style, "strokeWidth").unwrap_or(1.0).clamp(0.5, 8.0),
             }));
         }
     }
@@ -544,10 +596,10 @@ type Rect = (f64, f64, f64, f64);
 
 fn anchor(rect: Rect, style: &HashMap<String, String>, prefix: &str, toward: (f64, f64)) -> ((f64, f64), bool) {
     let (x, y, w, h) = rect;
-    let fx = style.get(&format!("{prefix}X")).and_then(|v| v.parse::<f64>().ok());
-    let fy = style.get(&format!("{prefix}Y")).and_then(|v| v.parse::<f64>().ok());
-    let dx = style.get(&format!("{prefix}Dx")).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
-    let dy = style.get(&format!("{prefix}Dy")).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let fx = style_num(style, &format!("{prefix}X")).map(|v| v.clamp(-1.0, 2.0));
+    let fy = style_num(style, &format!("{prefix}Y")).map(|v| v.clamp(-1.0, 2.0));
+    let dx = style_num(style, &format!("{prefix}Dx")).unwrap_or(0.0).clamp(-10_000.0, 10_000.0);
+    let dy = style_num(style, &format!("{prefix}Dy")).unwrap_or(0.0).clamp(-10_000.0, 10_000.0);
     if let (Some(fx), Some(fy)) = (fx, fy) {
         // Leaves vertically when the anchor lies on the top or bottom edge.
         let vertical = fy <= 0.0 || fy >= 1.0 || !(fx <= 0.0 || fx >= 1.0);
@@ -623,6 +675,7 @@ fn route_edge(by_id: &HashMap<&str, &Cell>, rects: &HashMap<&str, Rect>, cell: &
         points.push(next);
     }
     points.dedup();
+    let points: Vec<(f64, f64)> = points.into_iter().map(|(x, y)| (x.clamp(-LIMIT, LIMIT), y.clamp(-LIMIT, LIMIT))).collect();
     (points.len() >= 2).then_some(points)
 }
 
@@ -701,7 +754,13 @@ pub fn slug(title: &str) -> String {
             key.push('-');
         }
     }
-    key.trim_end_matches('-').chars().take(60).collect()
+    let key: String = key.trim_end_matches('-').chars().take(60).collect();
+    if key.is_empty() {
+        // No ASCII letters (e.g. a non-Latin title): a stable key from the title.
+        let hash = title.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+        return format!("office-{:08x}", hash as u32);
+    }
+    key
 }
 
 fn normalize_title_keep_prefix(title: &str) -> String {
@@ -713,6 +772,8 @@ pub struct Office {
     pub key: String,
     pub de: String,
     pub en: String,
+    /// Inactive entries are not matched, but their keys are taken.
+    pub active: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -732,14 +793,19 @@ pub struct Missing {
 
 pub struct Bound {
     pub nodes: Vec<Value>,
+    pub free_text: Vec<Value>,
     pub missing: Vec<Missing>,
     pub bound: usize,
     pub unbound: usize,
 }
 
-/// Aliases between common chart wording and the generic catalog keys (the key is only used when the catalog has it, else
-/// it is the proposed key of the new entry).
-const ALIASES: &[(&str, &str)] = &[("kassierer", "treasurer"), ("jugendwart", "youth-warden"), ("geraete und fahrzeugwart", "equipment-officer")];
+/// Wording of the chart that stands for a generic catalog key (names normalised like `normalize_title`, de and en). The
+/// key is only used when the catalog has it, otherwise it is the proposed key of the new entry.
+const ALIASES: &[(&str, &[&str])] = &[
+    ("treasurer", &["kassierer", "kassenwart", "treasurer"]),
+    ("youth-warden", &["jugendwart", "jugendfeuerwehrwart", "youth warden"]),
+    ("equipment-officer", &["geraete und fahrzeugwart", "geratewart", "equipment officer"]),
+];
 
 fn tokens_of(name: &str) -> HashSet<String> {
     normalize_title(name)
@@ -770,12 +836,21 @@ pub fn match_department(header: &str, departments: &[Department]) -> Option<Stri
 /// Binds the function boxes: for every title box that has a holder box, find the catalog office by name, and the
 /// department by the column (header box) the box lies under. Returns the nodes as JSON for the scene.
 pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Department], roles: &[Role]) -> Bound {
-    let by_name: HashMap<String, &Office> = offices
-        .iter()
-        .flat_map(|o| [(normalize_title(&o.de), o), (normalize_title(&o.en), o)])
-        .filter(|(n, _)| !n.is_empty())
-        .collect();
-    let alias: HashMap<String, &str> = ALIASES.iter().map(|(a, k)| (a.to_string(), *k)).collect();
+    // Names that two active offices share stay unbound (ambiguous) instead of depending on the order.
+    let mut names: HashMap<String, Vec<&Office>> = HashMap::new();
+    for o in offices.iter().filter(|o| o.active) {
+        for name in [normalize_title(&o.de), normalize_title(&o.en)] {
+            if !name.is_empty() {
+                let list = names.entry(name).or_default();
+                if !list.iter().any(|x| x.key == o.key) {
+                    list.push(o);
+                }
+            }
+        }
+    }
+    let by_name: HashMap<String, &Office> = names.into_iter().filter(|(_, v)| v.len() == 1).map(|(n, v)| (n, v[0])).collect();
+    let alias: HashMap<String, &str> =
+        ALIASES.iter().flat_map(|(k, names)| names.iter().map(move |n| (normalize_title(n), *k))).collect();
     let role_of: HashMap<String, &Role> = roles.iter().map(|r| (normalize_title(&r.title), r)).collect();
     let role_titles: HashSet<String> = role_of.keys().cloned().collect();
     let taken: HashSet<&str> = offices.iter().map(|o| o.key.as_str()).collect();
@@ -806,14 +881,39 @@ pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Departme
     let mut bound = 0usize;
     let mut unbound = 0usize;
     let mut out: Vec<Value> = Vec::new();
+    // A column reaches from its header down while boxes follow each other (gaps up to 150): boxes far below the
+    // matrix are not part of the column just because they lie in its x range.
+    let extents: Vec<f64> = headers
+        .iter()
+        .map(|h| {
+            let mut inside: Vec<(f64, f64)> = scene
+                .nodes
+                .iter()
+                .filter(|n| n.kind != "band" && n.y >= h.y && n.x + n.w / 2.0 >= h.x && n.x + n.w / 2.0 <= h.x + h.w)
+                .map(|n| (n.y, n.y + n.h))
+                .collect();
+            inside.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut bottom = h.y;
+            for (top, end) in inside {
+                if top - bottom > 150.0 {
+                    break;
+                }
+                bottom = bottom.max(end);
+            }
+            bottom
+        })
+        .collect();
     for node in scene.nodes.iter_mut() {
         if node.kind == "title" {
             node.column = headers
                 .iter()
-                .find(|h| node.y >= h.y && node.x + node.w / 2.0 >= h.x && node.x + node.w / 2.0 <= h.x + h.w)
-                .map(|h| h.title.clone());
+                .zip(&extents)
+                .find(|(h, bottom)| node.y >= h.y && node.y <= **bottom && node.x + node.w / 2.0 >= h.x && node.x + node.w / 2.0 <= h.x + h.w)
+                .map(|(h, _)| h.title.clone());
         }
     }
+    let header_titles: HashSet<String> = headers.iter().map(|h| h.title.clone()).collect();
+    let mut free_text: Vec<Value> = Vec::new();
     let header_departments: HashMap<String, Option<String>> =
         headers.iter().map(|h| (h.title.clone(), match_department(&h.title, departments))).collect();
 
@@ -842,7 +942,7 @@ pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Departme
             if let Some(role) = role_of.get(&key) {
                 value["description"] = json!({ "de": role.description });
             }
-            let found = by_name.get(&key).map(|o| o.key.clone()).or_else(|| alias.get(&key).map(|k| k.to_string()).filter(|k| offices.iter().any(|o| &o.key == k)));
+            let found = by_name.get(&key).map(|o| o.key.clone()).or_else(|| alias.get(&key).map(|k| k.to_string()).filter(|k| offices.iter().any(|o| &o.key == k && o.active)));
             if let Some(office) = found.filter(|_| !column_unmatched) {
                 value["binding"] = json!({ "office": office, "departmentId": department });
                 bound += 1;
@@ -861,6 +961,14 @@ pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Departme
                 unbound += 1;
             }
         }
+        // Free text (neither a function box with holders, nor a column header, an external role or a known function title)
+        // may contain a name: the admin has to keep it explicitly.
+        let key = normalize_title(&node.text);
+        let known = by_name.contains_key(&key) || alias.contains_key(&key) || role_titles.contains(&key);
+        if node.kind == "title" && !node.text.is_empty() && !holder_ids.contains(&node.id) && !node.external && !is_orange(&node.fill) && !header_titles.contains(&node.text) && !known {
+            value["review"] = json!(true);
+            free_text.push(json!({ "id": node.id, "text": node.text }));
+        }
         out.push(value);
     }
     // Functions of the roles page that no box uses and the catalog lacks.
@@ -874,7 +982,7 @@ pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Departme
             missing.push(Missing { key: proposed, title: role.title.clone(), node_ids: vec![] });
         }
     }
-    Bound { nodes: out, missing, bound, unbound }
+    Bound { nodes: out, free_text, missing, bound, unbound }
 }
 
 /// Whole import: picks the chart page (the one with the most boxes), the other pages provide the function descriptions.
@@ -911,6 +1019,7 @@ pub fn import(xml: &str, offices: &[Office], departments: &[Department], source:
         "bound": bound.bound,
         "unbound": bound.unbound,
         "roles": roles.len(),
+        "freeText": bound.free_text,
         "missing": bound.missing.iter().map(|m| json!({ "key": m.key, "title": m.title, "nodeIds": m.node_ids })).collect::<Vec<_>>(),
     });
     Ok((definition, summary))
@@ -952,8 +1061,8 @@ mod tests {
     fn catalog() -> (Vec<Office>, Vec<Department>) {
         (
             vec![
-                Office { key: "department-commander".into(), de: "Abteilungskommandant".into(), en: "Department commander".into() },
-                Office { key: "secretary".into(), de: "Schriftführer".into(), en: "Secretary".into() },
+                Office { key: "department-commander".into(), de: "Abteilungskommandant".into(), en: "Department commander".into(), active: true },
+                Office { key: "secretary".into(), de: "Schriftführer".into(), en: "Secretary".into(), active: true },
             ],
             vec![Department { id: "11111111-1111-1111-1111-111111111111".into(), name: "Abteilung Alpha".into(), dept_type: "operational".into() }],
         )
@@ -1050,6 +1159,124 @@ mod tests {
         assert_eq!(match_department("Abteilung Gamma", &departments), None);
     }
 
+    #[test]
+    fn rejects_attribute_floods_fast() {
+        // 80k attributes on one element: refused by the per-element cap, not after a quadratic duplicate check.
+        let attrs: String = (0..80_000).map(|i| format!(" a{i}=\"1\"")).collect();
+        let started = std::time::Instant::now();
+        let result = parse_file(&format!("<mxfile{attrs}><diagram/></mxfile>"));
+        assert_eq!(result.err(), Some(ImportError::TooManyShapes));
+        assert!(started.elapsed().as_millis() < 1000, "took {:?}", started.elapsed());
+        // Many elements with a few attributes each: the total is capped too.
+        let many: String = (0..30_000).map(|i| format!("<c a=\"{i}\" b=\"1\" d=\"2\"/>")).collect();
+        let started = std::time::Instant::now();
+        let _ = parse_file(&format!("<mxfile><diagram>{many}</diagram></mxfile>"));
+        assert!(started.elapsed().as_millis() < 2000);
+    }
+
+    #[test]
+    fn limits_pages_and_the_total_inflated_size() {
+        use base64::Engine;
+        use flate2::write::DeflateEncoder;
+        use std::io::Write;
+        let pages: String = (0..11).map(|_| "<diagram/>").collect();
+        assert_eq!(parse_file(&format!("<mxfile>{pages}</mxfile>")).err(), Some(ImportError::TooManyShapes));
+        // Five diagrams of 4.5 MB each stay under the single limit but exceed the total budget.
+        let mut encoder = DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+        encoder.write_all(b"<mxGraphModel><root/><!--").unwrap();
+        encoder.write_all(&vec![b'a'; 4_500_000]).unwrap();
+        encoder.write_all(b"--></mxGraphModel>").unwrap();
+        let one = base64::engine::general_purpose::STANDARD.encode(encoder.finish().unwrap());
+        let file = format!("<mxfile>{}</mxfile>", (0..5).map(|_| format!("<diagram>{one}</diagram>")).collect::<String>());
+        assert_eq!(parse_file(&file).err(), Some(ImportError::TooLarge));
+        // Comments and text count towards the content budget.
+        let comments = format!("<mxfile>{}</mxfile>", "<!--xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-->".repeat(100_000));
+        assert_eq!(parse_file(&comments).err(), Some(ImportError::TooLarge));
+    }
+
+    #[test]
+    fn clamps_numbers_and_ignores_non_finite_values() {
+        let cell = |id: &str, style: &str, x: &str, w: &str| {
+            format!(r#"<mxCell id="{id}" parent="1" value="Box" style="fillColor=#ffffff;{style}" vertex="1"><mxGeometry x="{x}" y="1e300" width="{w}" height="20" as="geometry"/></mxCell>"#)
+        };
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}<mxCell id="e" parent="1" source="a" target="b" edge="1" style="strokeWidth=inf;exitX=NaN;exitY=99;entryX=-50;entryY=1;exitDx=1e30"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>"#,
+            cell("a", "fontSize=NaN", "inf", "50"),
+            cell("b", "fontSize=9999", "1e12", "1e12")
+        );
+        let (definition, _) = import(&xml, &[], &[], "n.drawio").unwrap();
+        let nodes = definition["scene"]["nodes"].as_array().unwrap();
+        for n in nodes {
+            for key in ["x", "y", "w", "h"] {
+                assert!(n[key].as_f64().unwrap().abs() <= 1_000_000.0, "{key} out of range");
+            }
+            assert!((6.0..=40.0).contains(&n["fontSize"].as_f64().unwrap()));
+        }
+        for e in definition["scene"]["edges"].as_array().unwrap() {
+            assert!((0.5..=8.0).contains(&e["width"].as_f64().unwrap()));
+            for p in e["points"].as_array().unwrap() {
+                assert!(p[0].as_f64().unwrap().abs() <= 1_000_000.0 && p[1].as_f64().unwrap().abs() <= 1_000_000.0);
+            }
+        }
+    }
+
+    #[test]
+    fn free_text_is_listed_for_review_and_ids_are_stable() {
+        let (offices, departments) = catalog();
+        let xml = fixture().replace(
+            "</root></mxGraphModel></diagram>\n        <diagram name=\"Roles\">",
+            r#"<mxCell id="free" parent="1" value="Frau Zufall" style="fillColor=#1ba1e2;fontColor=#ffffff" vertex="1"><mxGeometry x="600" y="300" width="100" height="20" as="geometry"/></mxCell></root></mxGraphModel></diagram>
+        <diagram name="Roles">"#,
+        );
+        let (definition, summary) = import(&xml, &offices, &departments, "f.drawio").unwrap();
+        let free: Vec<&str> = summary["freeText"].as_array().unwrap().iter().map(|f| f["text"].as_str().unwrap()).collect();
+        // The unknown free text must be confirmed; headers, external roles and known functions are not listed.
+        assert_eq!(free, vec!["Frau Zufall"]);
+        let node = definition["scene"]["nodes"].as_array().unwrap().iter().find(|n| n["text"]["de"] == "Frau Zufall").unwrap();
+        assert_eq!(node["review"], true);
+    }
+
+    #[test]
+    fn ambiguous_names_stay_unbound_and_inactive_keys_are_taken() {
+        let mut offices = vec![
+            Office { key: "a-secretary".into(), de: "Schriftführer".into(), en: "Secretary".into(), active: true },
+            Office { key: "b-secretary".into(), de: "Schriftführer".into(), en: "Clerk".into(), active: true },
+            Office { key: "fb-logistik".into(), de: "alt".into(), en: "old".into(), active: false },
+        ];
+        let departments = vec![Department { id: "d1".into(), name: "Abteilung Alpha".into(), dept_type: "operational".into() }];
+        let (definition, summary) = import(&fixture(), &offices, &departments, "x").unwrap();
+        let nodes = definition["scene"]["nodes"].as_array().unwrap();
+        let secretary = nodes.iter().find(|n| n["text"]["de"] == "Schriftführer").unwrap();
+        assert!(secretary.get("binding").is_none());
+        // The inactive entry holds the key `fb-logistik`: the proposal moves on.
+        let logistics = summary["missing"].as_array().unwrap().iter().find(|m| m["title"] == "FB Logistik").unwrap();
+        assert_eq!(logistics["key"], "fb-logistik-2");
+        offices.clear();
+        assert_eq!(slug("日本語"), slug("日本語"));
+        assert!(slug("日本語").starts_with("office-"));
+    }
+
+    #[test]
+    fn far_below_boxes_do_not_join_a_column() {
+        let (offices, departments) = catalog();
+        let xml = fixture().replace(
+            "</root></mxGraphModel></diagram>\n        <diagram name=\"Roles\">",
+            r#"<mxCell id="far1" parent="1" value="Schriftführer" style="fillColor=#1ba1e2" vertex="1"><mxGeometry x="110" y="2000" width="180" height="20" as="geometry"/></mxCell><mxCell id="far2" parent="1" value="" style="fillColor=#f5f5f5" vertex="1"><mxGeometry x="110" y="2020" width="180" height="20" as="geometry"/></mxCell></root></mxGraphModel></diagram>
+        <diagram name="Roles">"#,
+        );
+        let (definition, _) = import(&xml, &offices, &departments, "f").unwrap();
+        let nodes = definition["scene"]["nodes"].as_array().unwrap();
+        let far = nodes.iter().filter(|n| n["text"]["de"] == "Schriftführer").max_by(|a, b| a["y"].as_f64().partial_cmp(&b["y"].as_f64()).unwrap()).unwrap();
+        // Far below the column: brigade-wide (no department), not the column's department.
+        assert_eq!(far["binding"], json!({ "office": "secretary", "departmentId": null }));
+    }
+
+    #[test]
+    fn a_stray_angle_bracket_is_text() {
+        assert_eq!(plain_text("a < b and <b>bold</b>"), "a < b and bold");
+        assert_eq!(plain_text("x <"), "x <");
+    }
+
     /// Local check against a real file (not part of the normal run): `ORGCHART_REAL_FILE=<file> ORGCHART_OUT=<json>
     /// cargo test real_file -- --ignored --nocapture`. Prints counts only, never names.
     #[test]
@@ -1061,7 +1288,7 @@ mod tests {
         let offices: Vec<Office> = template
             .iter()
             .filter(|e| e["kind"] == "office")
-            .map(|e| Office { key: e["key"].as_str().unwrap().into(), de: e["name"]["de"].as_str().unwrap().into(), en: e["name"]["en"].as_str().unwrap().into() })
+            .map(|e| Office { key: e["key"].as_str().unwrap().into(), de: e["name"]["de"].as_str().unwrap().into(), en: e["name"]["en"].as_str().unwrap().into(), active: true })
             .collect();
         let departments: Vec<Department> = ["Erbach", "Dellmensingen", "Ringingen", "Bach", "Donaurieden", "Ersingen"]
             .iter()

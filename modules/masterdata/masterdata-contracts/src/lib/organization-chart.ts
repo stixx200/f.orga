@@ -53,17 +53,21 @@ export const ChartBox = z.object({
 });
 export type ChartBox = z.infer<typeof ChartBox>;
 
+/** Colour of a scene element: `#rrggbb` or `none` (the server checks the same format). */
+const SceneColor = z.string().regex(/^(#[0-9a-fA-F]{6}|none)$/);
+const COORD = 1_000_000;
+
 export const ChartNode = z.object({
   id: z.string().min(1).max(64),
   kind: z.enum(['band', 'title', 'holder', 'label']),
-  x: z.number(),
-  y: z.number(),
-  w: z.number(),
-  h: z.number(),
+  x: z.number().min(-COORD).max(COORD),
+  y: z.number().min(-COORD).max(COORD),
+  w: z.number().min(0).max(COORD),
+  h: z.number().min(0).max(COORD),
   text: ChartText.optional(),
-  fill: z.string(),
-  stroke: z.string(),
-  color: z.string(),
+  fill: SceneColor,
+  stroke: SceneColor,
+  color: SceneColor,
   fontSize: z.number().min(6).max(40).default(11),
   bold: z.boolean().default(false),
   binding: ChartBinding.nullable().optional(),
@@ -73,26 +77,28 @@ export const ChartNode = z.object({
   holderOf: z.string().optional(),
   description: ChartText.optional(),
   /** Imported charts: department column or group the box was found in (for the binding table). */
-  column: z.string().optional(),
+  column: z.string().max(300).optional(),
+  /** Import: free text of the file that the admin has to keep explicitly (it may contain a name). */
+  review: z.boolean().optional(),
 });
 export type ChartNode = z.infer<typeof ChartNode>;
 
 export const ChartEdge = z.object({
   id: z.string().min(1).max(64),
-  points: z.array(z.tuple([z.number(), z.number()])).min(2).max(40),
-  color: z.string(),
+  points: z.array(z.tuple([z.number().min(-COORD).max(COORD), z.number().min(-COORD).max(COORD)])).min(2).max(40),
+  color: SceneColor,
   dashed: z.boolean().default(false),
   width: z.number().min(0.5).max(8).default(2),
 });
 export type ChartEdge = z.infer<typeof ChartEdge>;
 
 export const ChartScene = z.object({
-  width: z.number(),
-  height: z.number(),
-  nodes: z.array(ChartNode),
-  edges: z.array(ChartEdge),
+  width: z.number().min(0).max(COORD),
+  height: z.number().min(0).max(COORD),
+  nodes: z.array(ChartNode).max(3000),
+  edges: z.array(ChartEdge).max(3000),
   /** Legend entries: colour with name. */
-  legend: z.array(z.object({ color: z.string(), title: ChartText })).default([]),
+  legend: z.array(z.object({ color: z.string().regex(/^#[0-9a-fA-F]{6}$/), title: ChartText })).max(50).default([]),
 });
 export type ChartScene = z.infer<typeof ChartScene>;
 
@@ -131,7 +137,10 @@ export type ChartAssignment = z.infer<typeof ChartAssignment>;
 
 /** Answer of `GET /api/masterdata/organization-chart`. */
 export const OrganizationChartResponse = z.object({
-  definition: ChartDefinition.nullable(),
+  /** Parsed with `ChartDefinition.safeParse` by the page, so one bad document never blocks the page. */
+  definition: z.unknown().nullable(),
+  /** Version of the stored setting, sent back with `PUT` (409 when somebody saved in between). */
+  version: z.number(),
   assignments: z.array(ChartAssignment),
   namesVisible: z.boolean(),
   canManage: z.boolean(),
@@ -602,9 +611,174 @@ export function chartPersonName(person: { firstName: string; lastName: string })
   return `${person.firstName} ${person.lastName}`;
 }
 
-/** Definition → JSON for sharing and backup between installations (office keys and department ids are re-bound on import). */
-export function exportDefinition(definition: ChartDefinition): string {
-  return JSON.stringify(definition, null, 2);
+/** Keeps (`keep`) or removes the text of the free-text boxes of an import that the admin had to confirm. */
+export function confirmFreeText(chart: ImportedChart, keep: ReadonlySet<string>): ImportedChart {
+  return {
+    ...chart,
+    scene: {
+      ...chart.scene,
+      nodes: chart.scene.nodes.map((node) => {
+        if (!node.review) return node;
+        const { review: _review, text, ...rest } = node;
+        return keep.has(node.id) && text ? { ...rest, text } : rest;
+      }),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Sharing between installations
+// ---------------------------------------------------------------------------------------------------------------
+
+const NamedOffice = z.object({ de: z.string().max(300), en: z.string().max(300) });
+
+/** File format of "export definition": the chart plus the names of the offices and departments it refers to. */
+export const ChartExport = z.object({
+  format: z.literal('forga-orgchart'),
+  version: z.literal(1),
+  definition: ChartDefinition,
+  offices: z.record(z.string(), NamedOffice).default({}),
+  departments: z.record(z.string(), z.string().max(300)).default({}),
+});
+export type ChartExport = z.infer<typeof ChartExport>;
+
+export interface TargetOffice {
+  key: string;
+  name: { de: string; en: string };
+  active?: boolean;
+}
+
+export interface TargetDepartment {
+  id: string;
+  name: string;
+}
+
+/** Definition → JSON for sharing and backup; the names let another installation re-bind offices and departments. */
+export function exportDefinition(definition: ChartDefinition, offices: readonly TargetOffice[], departments: readonly TargetDepartment[]): string {
+  const used = new Set<string>();
+  const usedDepartments = new Set<string>();
+  const collect = (binding: { office: string; departmentId: string | null } | null | undefined) => {
+    if (!binding) return;
+    used.add(binding.office);
+    if (binding.departmentId) usedDepartments.add(binding.departmentId);
+  };
+  if (definition.kind === 'structured') {
+    for (const row of definition.rows) used.add(row.office);
+    for (const box of definition.boxes) collect(box.binding);
+    for (const column of definition.columns) if (column.departmentId) usedDepartments.add(column.departmentId);
+  } else {
+    for (const node of definition.scene.nodes) collect(node.binding);
+  }
+  const payload: ChartExport = {
+    format: 'forga-orgchart',
+    version: 1,
+    definition,
+    offices: Object.fromEntries(offices.filter((o) => used.has(o.key)).map((o) => [o.key, o.name])),
+    departments: Object.fromEntries(departments.filter((d) => usedDepartments.has(d.id)).map((d) => [d.id, d.name])),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export interface RebindReport {
+  officesRebound: number;
+  /** Offices (keys) that do not exist here and were not found by name: their rows and bindings are removed. */
+  officesCleared: string[];
+  departmentsRebound: number;
+  departmentsCleared: string[];
+  rowsRemoved: number;
+}
+
+const norm = (text: string) => text.trim().toLowerCase().replaceAll(/\s+/g, ' ');
+
+/**
+ * Re-binds a definition from another installation: offices are matched by key, then by name (German or English, unique
+ * match only); departments by id, then by name. Everything unmatched is cleared and reported, never guessed.
+ */
+export function rebindDefinition(
+  source: { definition: ChartDefinition; offices?: Record<string, { de: string; en: string }>; departments?: Record<string, string> },
+  target: { offices: readonly TargetOffice[]; departments: readonly TargetDepartment[] },
+): { definition: ChartDefinition; report: RebindReport } {
+  const report: RebindReport = { officesRebound: 0, officesCleared: [], departmentsRebound: 0, departmentsCleared: [], rowsRemoved: 0 };
+  const officeKeys = new Set(target.offices.map((o) => o.key));
+  const departmentIds = new Set(target.departments.map((d) => d.id));
+  const officeCache = new Map<string, string | null>();
+  const departmentCache = new Map<string, string | null>();
+  const office = (key: string): string | null => {
+    const cached = officeCache.get(key);
+    if (cached !== undefined) return cached;
+    let found: string | null = null;
+    if (officeKeys.has(key)) found = key;
+    else {
+      const names = source.offices?.[key];
+      const wanted = names ? [norm(names.de), norm(names.en)].filter(Boolean) : [];
+      const matches = target.offices.filter((o) => o.active !== false && wanted.some((w) => w === norm(o.name.de) || w === norm(o.name.en)));
+      if (matches.length === 1 && matches[0]) {
+        found = matches[0].key;
+        report.officesRebound++;
+      } else report.officesCleared.push(key);
+    }
+    officeCache.set(key, found);
+    return found;
+  };
+  const department = (id: string): string | null => {
+    const cached = departmentCache.get(id);
+    if (cached !== undefined) return cached;
+    let found: string | null = null;
+    if (departmentIds.has(id)) found = id;
+    else {
+      const name = source.departments?.[id];
+      const matches = name ? target.departments.filter((d) => norm(d.name) === norm(name)) : [];
+      if (matches.length === 1 && matches[0]) {
+        found = matches[0].id;
+        report.departmentsRebound++;
+      } else report.departmentsCleared.push(id);
+    }
+    departmentCache.set(id, found);
+    return found;
+  };
+  const binding = (b: ChartBinding | null | undefined): ChartBinding | null => {
+    if (!b) return null;
+    const key = office(b.office);
+    if (!key) return null;
+    if (b.departmentId === null) return { office: key, departmentId: null };
+    const dep = department(b.departmentId);
+    // A department-bound box never becomes brigade-wide by accident.
+    return dep ? { office: key, departmentId: dep } : null;
+  };
+  const def = source.definition;
+  if (def.kind === 'structured') {
+    const rows = def.rows.flatMap((row) => {
+      const key = office(row.office);
+      if (!key) {
+        report.rowsRemoved++;
+        return [];
+      }
+      return [{ ...row, office: key }];
+    });
+    return {
+      definition: {
+        ...def,
+        rows,
+        boxes: def.boxes.map((box) => ({ ...box, binding: binding(box.binding) })),
+        columns: def.columns.map((column) => ({ ...column, departmentId: column.departmentId ? department(column.departmentId) : null })),
+      },
+      report,
+    };
+  }
+  return {
+    definition: {
+      ...def,
+      scene: {
+        ...def.scene,
+        nodes: def.scene.nodes.map((node) => {
+          const { suggested, ...rest } = node;
+          void suggested;
+          return { ...rest, binding: binding(node.binding) };
+        }),
+      },
+    },
+    report,
+  };
 }
 
 /** Answer of the draw.io import: the draft and what the admin has to decide. */
@@ -615,6 +789,8 @@ export const ChartImportResult = z.object({
     bound: z.number(),
     unbound: z.number(),
     roles: z.number(),
+    /** Free texts of the file that are kept only when the admin confirms them (they may contain names). */
+    freeText: z.array(z.object({ id: z.string(), text: z.string() })).default([]),
     missing: z.array(z.object({ key: z.string(), title: z.string(), nodeIds: z.array(z.string()) })),
   }),
 });

@@ -115,7 +115,7 @@ describe('texts and colours', () => {
   });
 });
 
-import { applySuggestions, setNodeBinding, type ImportedChart } from './organization-chart.js';
+import { applySuggestions, ChartExport, confirmFreeText, exportDefinition, rebindDefinition, setNodeBinding, type ImportedChart } from './organization-chart.js';
 
 const node = (id: string, extra: object = {}) => ({ id, kind: 'title' as const, x: 0, y: 0, w: 10, h: 10, fill: '#fff', stroke: 'none', color: '#000', fontSize: 11, bold: false, ...extra });
 
@@ -136,5 +136,55 @@ describe('imported charts', () => {
     const set = setNodeBinding(chart, 'c', { office: 'x', departmentId: null });
     expect(set.scene.nodes[2]?.binding?.office).toBe('x');
     expect(setNodeBinding(set, 'c', null).scene.nodes[2]?.binding).toBeNull();
+  });
+});
+
+describe('free text confirmation', () => {
+  it('drops unticked free text and keeps ticked text', () => {
+    const chart: ImportedChart = {
+      version: 1,
+      kind: 'imported',
+      scene: { width: 1, height: 1, edges: [], legend: [], nodes: [node('a', { review: true, text: { de: 'Frau X' } }), node('b', { review: true, text: { de: 'Projekte' } }), node('c', { text: { de: 'Stays' } })] },
+    };
+    const confirmed = confirmFreeText(chart, new Set(['b']));
+    expect(confirmed.scene.nodes.map((n) => n.text?.de)).toEqual([undefined, 'Projekte', 'Stays']);
+    expect(confirmed.scene.nodes.some((n) => n.review)).toBe(false);
+  });
+});
+
+describe('re-binding of a definition from another installation', () => {
+  const source = starterChart(
+    [
+      { key: 'commander', name: { de: 'Kommandant', en: 'Commander' } },
+      { key: 'department-commander', name: { de: 'Abteilungskommandant', en: 'Department commander' } },
+      { key: 'special', name: { de: 'Sonderfunktion', en: 'Special' } },
+    ],
+    [{ id: 'old-1', name: 'Abteilung Alpha', type: 'operational', parentId: null }],
+  );
+  const withSpecial = { ...source, rows: [...source.rows, { id: 'r9', office: 'special', group: 'leadership', scope: 'department' as const }] };
+  const target = {
+    offices: [
+      { key: 'kdt', name: { de: 'Kommandant', en: 'Chief' } },
+      { key: 'department-commander', name: { de: 'Abteilungskommandant', en: 'Dept. commander' } },
+    ],
+    departments: [{ id: 'new-1', name: 'abteilung alpha ' }],
+  };
+
+  it('matches offices by key then by name, departments by name, and clears the rest', () => {
+    const json = exportDefinition(withSpecial, [{ key: 'commander', name: { de: 'Kommandant', en: 'Commander' } }, { key: 'special', name: { de: 'Sonderfunktion', en: 'Special' } }, { key: 'department-commander', name: { de: 'Abteilungskommandant', en: 'Department commander' } }], [{ id: 'old-1', name: 'Abteilung Alpha' }]);
+    const parsed = ChartExport.parse(JSON.parse(json));
+    const { definition, report } = rebindDefinition(parsed, target);
+    expect(definition.kind === 'structured' && definition.boxes[0]?.binding?.office).toBe('kdt');
+    expect(definition.kind === 'structured' && definition.columns[0]?.departmentId).toBe('new-1');
+    expect(definition.kind === 'structured' && definition.rows.map((r) => r.office)).toEqual(['department-commander']);
+    expect(report).toMatchObject({ officesRebound: 1, officesCleared: ['special'], departmentsRebound: 1, rowsRemoved: 1 });
+  });
+
+  it('never turns a department-bound box into a brigade-wide one', () => {
+    const chart: ImportedChart = { version: 1, kind: 'imported', scene: { width: 1, height: 1, edges: [], legend: [], nodes: [node('a', { binding: { office: 'commander', departmentId: 'unknown' }, suggested: { office: 'x', departmentId: null } })] } };
+    const { definition, report } = rebindDefinition({ definition: chart, offices: {}, departments: {} }, { offices: [{ key: 'commander', name: { de: 'K', en: 'C' } }], departments: [] });
+    expect(definition.kind === 'imported' && definition.scene.nodes[0]).toMatchObject({ binding: null });
+    expect(definition.kind === 'imported' && definition.scene.nodes[0]).not.toHaveProperty('suggested');
+    expect(report.departmentsCleared).toEqual(['unknown']);
   });
 });

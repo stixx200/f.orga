@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applySuggestions, ChartImportResult, layoutChart, starterChart, type ChartDefinition } from '@forga/masterdata-contracts';
+import { applySuggestions, ChartImportResult, confirmFreeText, layoutChart, starterChart, type ChartDefinition } from '@forga/masterdata-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -36,6 +36,7 @@ beforeAll(async () => {
 afterAll(() => test?.close());
 
 const put = (definition: unknown) => md('put', 'organization-chart', admin, { definition });
+const scene = (node: object) => ({ version: 1, kind: 'imported', scene: { width: 10, height: 10, nodes: [node], edges: [], legend: [] } });
 const offices = [{ key: 'commander', name: { de: 'Kommandant', en: 'Commander' } }, { key: 'department-commander', name: { de: 'Abteilungskommandant', en: 'Department commander' } }];
 
 describe('organization chart', () => {
@@ -62,7 +63,25 @@ describe('organization chart', () => {
     await put({ ...base, boxes: [{ id: 'b1', title: { de: 'X' }, group: '', parent: null, binding: { office: 'commander', departmentId: '00000000-0000-0000-0000-000000000000' } }] }).expect(400);
     expect((await put({ version: 1, kind: 'imported', scene: { width: 1, height: 1, nodes: [{ id: 'n', kind: 'band', x: 0, y: 0, w: 1, h: 1, fill: 'url(x)', stroke: 'none', color: '#000' }], edges: [] } }).expect(400)).body.code).toBe('orgchart.invalidColor');
     await put({ version: 2, kind: 'structured' }).expect(400);
+    // Shape and limits of the zod schema are enforced on the server too.
+    await put({ version: 1, kind: 'structured' }).expect(400);
+    await put({ ...base, rows: [{ id: 'r1', office: 'commander', group: 'x', scope: 'everywhere' }] }).expect(400);
+    await put({ ...base, groups: [{ id: 'g', title: { de: 'x' }, color: 'crimson' }] }).expect(400);
+    const ok = { id: 'n', kind: 'title', x: 0, y: 0, w: 10, h: 10, fill: '#ffffff', stroke: 'none', color: '#000000' };
+    await put(scene(ok)).expect(200);
+    await put(scene({ ...ok, w: -1 })).expect(400);
+    await put(scene({ ...ok, fontSize: 999 })).expect(400);
+    await put(scene({ ...ok, kind: 'script' })).expect(400);
+    await put({ version: 1, kind: 'imported' }).expect(400);
     await put('nope').expect(400);
+  });
+
+  it('refuses a save based on an outdated version', async () => {
+    const read = (await md('get', 'organization-chart').expect(200)).body as { version: number };
+    const chart = starterChart(offices, []);
+    await md('put', 'organization-chart', admin, { definition: chart, version: read.version + 5 }).expect(409);
+    await md('put', 'organization-chart', admin, { definition: chart, version: read.version }).expect(200);
+    expect(((await md('get', 'organization-chart').expect(200)).body as { version: number }).version).toBeGreaterThan(read.version);
   });
 
   it('resolves the current holders: period, department scope, brigade-wide and several holders', async () => {
@@ -108,7 +127,9 @@ describe('organization chart', () => {
     await md('delete', 'organization-chart').expect(200);
     expect((await md('get', 'organization-chart').expect(200)).body.definition).toBeNull();
     const audit = await test.sql<{ action: string }>(`select action from core.audit where action like 'masterdata.organization-chart-%' order by "timestamp"`);
-    expect(audit.map((r) => r.action)).toEqual(['masterdata.organization-chart-saved', 'masterdata.organization-chart-deleted']);
+    const actions = audit.map((r) => r.action);
+    expect(actions).toContain('masterdata.organization-chart-saved');
+    expect(actions.at(-1)).toBe('masterdata.organization-chart-deleted');
   });
 });
 
@@ -125,6 +146,7 @@ function drawio(): string {
     cell('h3', '1', 'Placeholder Name', grey, 100, 140, 200, 20),
     cell('f1', '1', 'Abt. FB Logistik', blue, 110, 200, 180, 20),
     cell('f2', '1', '', grey, 110, 220, 180, 20),
+    cell('x1', '1', 'Frau Zufall', blue, 600, 100, 120, 20),
   ].join('');
   const roles = cell('r1', '1', 'FB Logistik', 'fillColor=#60a917', 0, 0, 250, 20) + cell('r2', '1', 'Transport&lt;div&gt;Lager&lt;/div&gt;', grey, 0, 20, 250, 40);
   return `<mxfile><diagram name="Chart"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>${body}</root></mxGraphModel></diagram><diagram name="Roles"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>${roles}</root></mxGraphModel></diagram></mxfile>`;
@@ -142,15 +164,20 @@ describe('draw.io import', () => {
   it('binds by name and column, proposes missing functions, creates them and stores the chart', async () => {
     const result = ChartImportResult.parse((await md('post', 'organization-chart/import', admin, { xml: drawio(), fileName: 'synthetic.drawio' }).expect(200)).body);
     expect(result.summary).toMatchObject({ bound: 1, unbound: 1, roles: 1 });
+    // Free text must be confirmed by the admin; it is flagged on the box.
+    expect(result.summary.freeText.map((f) => f.text)).toEqual(['Frau Zufall']);
+    expect(JSON.stringify(result.definition)).toContain('"review":true');
     expect(result.summary.missing).toEqual([{ key: 'fb-logistik', title: 'FB Logistik', nodeIds: expect.any(Array) }]);
     expect(JSON.stringify(result)).not.toContain('Placeholder Name');
     await md('post', 'catalog', admin, { kind: 'office', key: 'fb-logistik', name: { de: 'FB Logistik', en: 'Logistics' } }).expect(201);
-    const definition = applySuggestions(result.definition, new Set(['fb-logistik']));
+    // The admin did not keep the free text: it is gone from the stored chart.
+    const definition = confirmFreeText(applySuggestions(result.definition, new Set(['fb-logistik'])), new Set());
     await md('put', 'organization-chart', admin, { definition }).expect(200);
 
     const stored = (await md('get', 'organization-chart').expect(200)).body.definition as ChartDefinition;
     expect(stored.kind).toBe('imported');
     const bindings = stored.kind === 'imported' ? stored.scene.nodes.filter((n) => n.binding).map((n) => n.binding) : [];
+    expect(JSON.stringify(stored)).not.toContain('Frau Zufall');
     expect(bindings).toEqual(expect.arrayContaining([{ office: 'department-commander', departmentId: ids.a }, { office: 'fb-logistik', departmentId: ids.a }]));
   });
 });
