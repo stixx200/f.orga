@@ -424,6 +424,24 @@ describe('address, token in history and audit, lifecycle', () => {
     await from('not-an-address').expect(401);
   });
 
+  it('treats an unreadable X-Forwarded-For line as an unknown address, in trusted-proxy and in hop-count mode', async () => {
+    await clean();
+    const cookie = await login('leser');
+    // The proxy itself (the loopback address of the test client) is inside the allowed network: a header the server cannot
+    // read must not fall back to it.
+    const bound = await createToken(cookie, ['masterdata.persons.read'], { allowedAddresses: ['127.0.0.0/8'] });
+    // One header line per entry (superagent sends an array as several lines).
+    const from = (lines: string[]) => test.http.get('/api/core/session').set('Authorization', `Bearer ${bound.token}`).set({ 'X-Forwarded-For': lines } as unknown as Record<string, string>);
+    for (const mode of ['loopback', '1']) {
+      process.env.FORGA_TRUST_PROXY = mode;
+      await from(['127.0.0.1']).expect(200);
+      await from(['203.0.113.9\u00ff']).expect(401);
+      await from(['127.0.0.1', '\u00ff']).expect(401);
+      await from(['\u00ff, 127.0.0.1']).expect(401);
+    }
+    process.env.FORGA_TRUST_PROXY = 'loopback';
+  });
+
   it('marks changes made with a token in history and audit', async () => {
     await clean();
     const cookie = await login('schreiber');

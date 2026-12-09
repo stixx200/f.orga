@@ -175,13 +175,13 @@ impl EventBus {
 
 /// Audit entry `events.handler-failed` (no user: the publisher's request is already answered).
 async fn record_failure(pool: &PgPool, event: &str, handler: &str, error: &str, payload: &Value) {
-    let result = sqlx::query(
-        r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-           values ($1, now(), null, null, 'events.handler-failed', $2)"#,
+    let result = crate::auth::audit_raw(
+        pool,
+        None,
+        None,
+        "events.handler-failed",
+        json!({ "event": event, "handler": handler, "error": error, "payload": payload }),
     )
-    .bind(Uuid::now_v7())
-    .bind(json!({ "event": event, "handler": handler, "error": error, "payload": payload }))
-    .execute(pool)
     .await;
     if let Err(error) = result {
         tracing::error!(%error, "could not record the failed event handler in the audit log");

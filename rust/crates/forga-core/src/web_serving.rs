@@ -204,9 +204,24 @@ pub async fn client_ip_middleware(
 ) -> axum::response::Response {
     request.headers_mut().remove(CLIENT_IP_HEADER);
     // Every header line counts, in order: a client could send a second line to hide the first.
-    let lines: Vec<&str> = request.headers().get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).collect();
+    // A line that cannot be read (bytes outside plain text) makes the address unknown, never the address of the proxy.
+    let mut readable = true;
+    let lines: Vec<&str> = request
+        .headers()
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| {
+            let text = v.to_str().ok();
+            readable &= text.is_some();
+            text
+        })
+        .collect();
     let forwarded_for = (!lines.is_empty()).then(|| lines.join(", "));
-    let ip = client_address(auth.config.trust_proxy.as_deref(), peer.ip(), forwarded_for.as_deref());
+    let ip = if auth.config.trust_proxy.is_some() && !readable {
+        "unknown".to_string()
+    } else {
+        client_address(auth.config.trust_proxy.as_deref(), peer.ip(), forwarded_for.as_deref())
+    };
     if let Ok(value) = axum::http::HeaderValue::from_str(&ip) {
         request.headers_mut().insert(CLIENT_IP_HEADER, value);
     }
