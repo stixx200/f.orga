@@ -120,7 +120,7 @@ describe('respiratory protection', () => {
       vehicleIds: [],
     };
     await test.events.publish(INCIDENTS_EVENTS.reportReleased, event);
-    await test.events.publish(INCIDENTS_EVENTS.reportReleased, { ...event, level: 'billing' });
+    await test.events.publish(INCIDENTS_EVENTS.reportReleased, { ...event, level: 'compensation' });
     view = (await get(`/respiratory-protection/persons/${ids.jonas}`, officer)).body;
     expect(view.evidence.filter((e: { kind: string }) => e.kind === 'incident')).toHaveLength(1);
     // In a chemical protective suit the incident also counts as chemical suit evidence.

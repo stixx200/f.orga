@@ -75,7 +75,7 @@ describe('compensation', () => {
       { personId: ids.jonas, amount: 45 },
       { personId: ids.max, amount: 45, lossOfEarnings: true },
       { personId: ids.lena, amount: 0, duringWorkingHours: true },
-    ]), level: 'billing' });
+    ]), level: 'compensation' });
 
     const session = (await post('/training/sessions', { type: 'exercise', title: 'Übungsabend', startsAt: '2026-03-12T18:00:00Z', endsAt: '2026-03-12T20:10:00Z', departmentIds: [ids.musterstadt] }).expect(201)).body.id;
     await put(`/training/sessions/${session}/attendance`, [{ personId: ids.jonas, status: 'present' }]).expect(200);

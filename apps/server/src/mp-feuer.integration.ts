@@ -212,7 +212,7 @@ describe('MP-Feuer: a run from upload to apply', () => {
     // Incidents: report text, status from "Zusatzfeld 2", statistics from the key, managed by MP-Feuer.
     const incidents = (await get('/incidents/incidents?from=2025-06-01&to=2025-06-02')).body as { dispatchNumber: string; alarmKeyword: string; reports: { id: string; primary: boolean; status: string }[] }[];
     const fire = incidents.find((i) => i.dispatchNumber === '1250000001')!;
-    expect(fire.reports).toMatchObject([{ primary: true, status: 'released-billing' }]);
+    expect(fire.reports).toMatchObject([{ primary: true, status: 'released-compensation' }]);
     const report = (await get(`/incidents/reports/${fire.reports[0].id}`)).body;
     expect(report).toMatchObject({
       managedBy: 'mp-feuer',

@@ -144,7 +144,7 @@ describe('Parallel operation with MP-Feuer', () => {
     expect(result.counts).toMatchObject({ error: 0 });
 
     const fire = await reportOf('1260000001');
-    expect(fire).toMatchObject({ status: 'released-billing', locked: true, lockedBy: 'MP-Feuer', managedBy: 'mp-feuer' });
+    expect(fire).toMatchObject({ status: 'released-compensation', locked: true, lockedBy: 'MP-Feuer', managedBy: 'mp-feuer' });
     // Released in MP-Feuer: compensation items as after a release in f.orga, but none for last year's incident.
     expect(released.map((e) => e.reportId)).toEqual([fire.id]);
     expect(await itemsOf(fire.id)).toHaveLength(1);
@@ -229,11 +229,11 @@ describe('Parallel operation with MP-Feuer', () => {
       .filter((f) => f.level === 'warning')
       .map((f) => ({ rule: f.rule, subject: f.subject, reason: 'Test' }));
     await post(`/incidents/reports/${fire.id}/submit`, { acknowledgements }).expect(200);
-    await post(`/incidents/reports/${fire.id}/release`, { level: 'billing' }).expect(200);
+    await post(`/incidents/reports/${fire.id}/release`, {}).expect(200);
     expect((await reportOf('1260000001')).managedBy).toBeNull();
 
     // MP-Feuer still says "not yet": the release of f.orga stays.
     await importIncidents(fourth);
-    expect(await reportOf('1260000001')).toMatchObject({ status: 'released-billing', managedBy: null });
+    expect(await reportOf('1260000001')).toMatchObject({ status: 'released-compensation', managedBy: null });
   });
 });

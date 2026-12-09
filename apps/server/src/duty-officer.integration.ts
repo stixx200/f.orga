@@ -36,10 +36,10 @@ async function submit(reportId: string, cookie = admin): Promise<void> {
   const acknowledgements = report.findings.filter((f) => f.level === 'warning' && !f.acknowledged).map((f) => ({ rule: f.rule, subject: f.subject, reason: 'Test' }));
   await post(`/incidents/reports/${reportId}/submit`, { acknowledgements }, cookie).expect(200);
 }
-/** Submits a report and releases it for billing. */
+/** Submits a report and releases it (compensation). */
 async function releaseForBilling(reportId: string): Promise<void> {
   await submit(reportId);
-  await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(200);
+  await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
 }
 
 const ics = [
@@ -281,6 +281,9 @@ describe('EvD reports', () => {
     await releaseForBilling(department);
     expect((await post(`/cost-recovery/notices/${notice.id}/issue`, {}).expect(409)).body.code).toBe('cost-recovery.notReleased');
     await releaseForBilling(evd);
+    // All reports are released, but the incident itself is not: no notice yet.
+    expect((await post(`/cost-recovery/notices/${notice.id}/issue`, {}).expect(409)).body.code).toBe('cost-recovery.notReleased');
+    await post(`/incidents/incidents/${created.id}/billing-release`, {}).expect(200);
     await post(`/cost-recovery/notices/${notice.id}/issue`, {}).expect(200);
   });
 

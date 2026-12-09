@@ -11,12 +11,17 @@ const post = (path: string, body: unknown, cookie = admin) => test.http.post(`/a
 const put = (path: string, body: unknown, cookie = admin) => test.http.put(`/api${path}`).set('Cookie', cookie).set(UI).send(body as object);
 const get = (path: string, cookie = admin) => test.http.get(`/api${path}`).set('Cookie', cookie);
 
-/** Submits a report (acknowledging its warnings) and releases it for billing, as the workflow requires. */
+/**
+ * Submits a report (acknowledging its warnings), releases it (compensation) and then the incident for billing, as the
+ * workflow requires. All reports of the incident must be released by then.
+ */
 async function releaseForBilling(reportId: string): Promise<void> {
   const report = (await get(`/incidents/reports/${reportId}`).expect(200)).body as { findings: { rule: string; level: string; subject: string | null; acknowledged: boolean }[] };
   const acknowledgements = report.findings.filter((f) => f.level === 'warning' && !f.acknowledged).map((f) => ({ rule: f.rule, subject: f.subject, reason: 'Test' }));
   await post(`/incidents/reports/${reportId}/submit`, { acknowledgements }).expect(200);
-  await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(200);
+  await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
+  const { incidentId } = (await get(`/incidents/reports/${reportId}`).expect(200)).body as { incidentId: string };
+  await post(`/incidents/incidents/${incidentId}/billing-release`, {}).expect(200);
 }
 const T = (time: string) => `2026-10-21T${time}:00+02:00`;
 /** False alarm of a fire alarm system: the statistics of the incident (not of a report). */
