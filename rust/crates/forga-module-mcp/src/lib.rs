@@ -508,8 +508,10 @@ async fn run(
         .uri(target)
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .header(header::ACCEPT, "application/json");
+    // Every line of the forwarding headers, so the inner request sees the same chain as the outer one (also a line the
+    // server cannot read: the inner request then makes the address unknown, too).
     for name in ["x-forwarded-for", "x-forwarded-proto", "host"] {
-        if let Some(value) = headers.get(name) {
+        for value in headers.get_all(name) {
             builder = builder.header(name, value);
         }
     }
