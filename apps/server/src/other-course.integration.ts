@@ -130,4 +130,30 @@ describe('career import of courses', () => {
     expect(await qualifications()).toContainEqual(expect.objectContaining({ qualification: 'chainsaw-operator', courseAttendanceId: attendance?.id }));
     expect((await importCsv('masterdata.career', career(['Motorsägen-Grundlehrgang', '01.02.2022']), true)).counts).toMatchObject({ unchanged: 1 });
   });
+
+  it('takes courses as targets of honors and offices too, but not of ranks', async () => {
+    for (const kind of ['honor', 'office']) {
+      const entries = (await get(`/core/imports/lookups/${kind}`).expect(200)).body as { key: string }[];
+      expect(entries).toContainEqual(expect.objectContaining({ key: 'course:other-course' }));
+    }
+    const ranks = (await get('/core/imports/lookups/rank').expect(200)).body as { key: string }[];
+    expect(ranks.some((e) => e.key.startsWith('course:'))).toBe(false);
+
+    await post('/masterdata/courses', { key: 'badge-bronze', name: { de: 'Leistungsabzeichen Bronze', en: 'Performance badge bronze' }, level: 'municipal', grantsQualifications: [] }).expect(201);
+    const before = (await attendances()).length;
+    // Without a mapping the unknown honor stays an error.
+    const unmapped = await importCsv('masterdata.career', honorRows('Leistungsabzeichen BW in Bronze', '01.05.2021'), true);
+    expect(unmapped.counts).toMatchObject({ error: 1 });
+    expect(unmapped.rows[0].messages).toEqual([expect.objectContaining({ code: 'masterdata.import.unknownCatalogEntry' })]);
+    expect(await attendances()).toHaveLength(before);
+    // Mapped to the course it becomes a passed attendance, unchanged when repeated.
+    const mappings = { honor: { 'Leistungsabzeichen BW in Bronze': 'course:badge-bronze' } };
+    expect((await importCsv('masterdata.career', honorRows('Leistungsabzeichen BW in Bronze', '01.05.2021'), true, mappings)).counts).toMatchObject({ create: 1 });
+    expect(await attendances()).toContainEqual(expect.objectContaining({ course: 'badge-bronze', startsOn: '2021-05-01', result: 'passed' }));
+    expect((await importCsv('masterdata.career', honorRows('Leistungsabzeichen BW in Bronze', '01.05.2021'), true)).counts).toMatchObject({ unchanged: 1 });
+  });
 });
+
+function honorRows(name: string, date: string): string[] {
+  return ['Name;Art;Bezeichnung;Datum', `Keller Jonas;Ehrung;${name};${date}`];
+}

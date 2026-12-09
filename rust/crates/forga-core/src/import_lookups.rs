@@ -88,7 +88,7 @@ async fn active_targets(pool: &PgPool, kind: &str) -> ApiResult<Option<HashMap<S
     Ok(Some(match kind {
         "qualification" | "rank" | "honor" | "office" | "exit-reason" | "function" => {
             let mut map = catalog_targets(pool, kind, true).await?;
-            if kind == "qualification" {
+            if matches!(kind, "qualification" | "honor" | "office") {
                 for (key, name) in course_targets(pool, true).await? {
                     map.insert(key, name);
                 }
@@ -146,7 +146,7 @@ async fn all_targets(pool: &PgPool, kind: &str) -> ApiResult<Option<HashMap<Stri
     Ok(Some(match kind {
         "qualification" | "rank" | "honor" | "office" | "exit-reason" | "function" => {
             let mut map = catalog_targets(pool, kind, false).await?;
-            if kind == "qualification" {
+            if matches!(kind, "qualification" | "honor" | "office") {
                 for (key, name) in course_targets(pool, false).await? {
                     map.insert(key, name);
                 }
@@ -587,7 +587,7 @@ pub async fn list_entries(pool: &PgPool, kind: &str) -> ApiResult<Option<Vec<Val
     Ok(Some(match kind {
         "qualification" | "rank" | "honor" | "office" | "exit-reason" | "function" => {
             let mut entries = catalog_entry_list(pool, kind, true).await?;
-            if kind == "qualification" {
+            if matches!(kind, "qualification" | "honor" | "office") {
                 for (key, name) in course_targets(pool, true).await? {
                     entries.push(json!({ "key": key, "name": name }));
                 }
