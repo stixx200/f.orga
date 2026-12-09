@@ -61,6 +61,15 @@ async fn describe_person(pool: PgPool, person_id: String, ctx: DescribeContext) 
         })
         .collect();
 
+    let by_partner: bool = sqlx::query_scalar(
+        r#"select coalesce(bank->>'businessPartner', '') <> '' or coalesce(bank->>'contractAccount', '') <> ''
+           from masterdata.person where id::text = $1"#,
+    )
+    .bind(&person_id)
+    .fetch_optional(&pool)
+    .await?
+    .unwrap_or(false);
+
     let kinds = |k: &str| match k {
         "compensation" => ctx.t("Entschädigung nach Stunden", "Hourly compensation"),
         "loss-of-earnings" => ctx.t("Verdienstausfall", "Loss of earnings"),
@@ -136,6 +145,8 @@ async fn describe_person(pool: PgPool, person_id: String, ctx: DescribeContext) 
                 &format!("ohne Bankverbindung, auf anderem Weg{paid_de}"),
                 &format!("without bank account, another way{paid_en}"),
             )
+        } else if by_partner {
+            ctx.t("Geschäftspartnerkonto", "business partner account")
         } else {
             ctx.t("Überweisung", "bank transfer")
         };

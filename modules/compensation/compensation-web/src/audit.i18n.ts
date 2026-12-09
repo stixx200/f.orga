@@ -7,11 +7,16 @@ export const audit = {
       'compensation.run-handed-over': 'Auszahlungslauf an die Kasse übergeben',
       'compensation.run-paid': 'Auszahlungslauf ausgezahlt',
       'compensation.manual-payout-marked': 'Barauszahlung vermerkt',
+      'compensation.run-exported': 'Auszahlungsexport erstellt',
     },
     keys: {
       runId: 'Auszahlungslauf',
       withoutIban: 'Ohne IBAN',
       payee: 'Empfänger',
+      profile: 'Exportprofil',
+      rows: 'Zeilen',
+      persons: 'Personen',
+      leftOut: 'Nicht enthalten',
     },
   },
   en: {
@@ -21,11 +26,16 @@ export const audit = {
       'compensation.run-handed-over': 'Payout run handed over',
       'compensation.run-paid': 'Payout run paid',
       'compensation.manual-payout-marked': 'Manual payout recorded',
+      'compensation.run-exported': 'Payout export created',
     },
     keys: {
       runId: 'Payout run',
       withoutIban: 'Without IBAN',
       payee: 'Payee',
+      profile: 'Export profile',
+      rows: 'Rows',
+      persons: 'Persons',
+      leftOut: 'Left out',
     },
   },
 };

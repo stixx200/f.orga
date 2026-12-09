@@ -11,6 +11,7 @@
 //! Intentional divergence: `security.mfaEnabled` defaults to **false** (Nest Zod default is `true`).
 
 use serde_json::{json, Map, Value};
+use crate::export_profiles::{self, data, template, SourceDef};
 
 const COST_REMINDER_TEXT: &str = "Mit dem Kostenbescheid {number} vom {issuedOn} wurden Kosten von {total} festgesetzt, fällig am {dueOn}. Bis heute ist ein Betrag von {open} offen. Bitte überweisen Sie den offenen Betrag bis zum {newDueOn}. Sollten Sie inzwischen gezahlt haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.";
 const DEFAULT_AUTHORITY: &str = "Der Landesbeauftragte für den Datenschutz und die Informationsfreiheit Baden-Württemberg";
@@ -1830,7 +1831,90 @@ fn validate_equipment(raw: &Value, issues: &mut Vec<Value>) {
     }
 }
 
+/// Export sources of the payout export profiles of the compensation module (`compensation.general.exportProfiles`).
+/// Data sources come from the payout row, template sources are the `value` of the column.
+pub const PAYOUT_EXPORT_SOURCES: &[SourceDef] = &[
+    data("firstName"),
+    data("lastName"),
+    data("fullName"),
+    data("personnelNumber"),
+    data("contractAccount"),
+    data("businessPartner"),
+    data("iban"),
+    data("amount"),
+    data("amountCents"),
+    data("dueDate"),
+    data("period"),
+    data("runNumber"),
+    data("kind"),
+    data("department"),
+    template("description"),
+    template("positionText"),
+    template("taxCode"),
+    template("taxAmount"),
+    template("costCenter"),
+    template("glAccount"),
+    template("order"),
+];
+
+/// Keys of the rows a lookup table of a payout column may use.
+pub const PAYOUT_LOOKUP_KEYS: &[&str] = &["kind", "department"];
+
+/// Built-in payout export profile for business partner accounts (SAP style posting upload): tab separated, decimal comma.
+/// The organisation-specific columns (general ledger account, cost center, order) are empty until configured.
+pub fn default_payout_export_profiles() -> Value {
+    let col = |header: &str, source: &str, value: &str| json!({ "header": header, "source": source, "value": value, "lookup": null });
+    json!([{
+        "key": "business-partner",
+        "name": "SAP Geschäftspartner",
+        "format": {
+            "kind": "csv", "delimiter": "tab", "decimalSeparator": ",", "dateFormat": "DD.MM.YYYY",
+            "encoding": "utf-8", "bom": false, "header": true, "lineEnding": "crlf"
+        },
+        "options": { "grouping": "per-person-and-kind", "accountKind": "business-partner", "dueDays": null, "language": "de" },
+        "columns": [
+            col("Vorname", "firstName", ""),
+            col("Name", "lastName", ""),
+            col("Vertrag", "contractAccount", ""),
+            col("Geschäftspartner", "businessPartner", ""),
+            col("Beschreibung", "description", ""),
+            col("Betrag", "amount", ""),
+            col("Nettofälligkeit", "dueDate", ""),
+            col("HV", "empty", ""),
+            col("TV", "empty", ""),
+            col("Positionstext", "positionText", "Aufwandsentsch. {kind} {period}"),
+            col("Z", "empty", ""),
+            col("Steuer", "taxCode", ""),
+            col("Steuerbetrag", "taxAmount", ""),
+            col("SK-BK", "empty", ""),
+            col("Sachkonto", "glAccount", ""),
+            col("Kostenstelle", "costCenter", ""),
+            col("Auftrag", "order", ""),
+        ]
+    }])
+}
+
+fn validate_payout_export_profiles(raw: &Value, issues: &mut Vec<Value>) {
+    let Some(list) = raw.get("exportProfiles") else { return };
+    let before = issues.len();
+    export_profiles::validate_profiles(list, PAYOUT_EXPORT_SOURCES, PAYOUT_LOOKUP_KEYS, "exportProfiles", issues);
+    if issues.len() > before {
+        return;
+    }
+    for (i, profile) in list.as_array().into_iter().flatten().enumerate() {
+        let Some(options) = profile.get("options").and_then(Value::as_object) else { continue };
+        let wrap = Value::Object(options.clone());
+        let start = issues.len();
+        expect_enum(&wrap, "grouping", &["per-person", "per-person-and-kind", "per-item"], issues);
+        expect_enum(&wrap, "accountKind", &["business-partner", "bank", "any"], issues);
+        expect_null_or_i64(&wrap, "dueDays", 0, 365, issues);
+        expect_enum(&wrap, "language", &["de", "en"], issues);
+        prefix_issue_paths(&mut issues[start..], &format!("exportProfiles.{i}.options"));
+    }
+}
+
 fn validate_compensation(raw: &Value, issues: &mut Vec<Value>) {
+    validate_payout_export_profiles(raw, issues);
     each_array_object(raw, "trainingRates", issues, validate_training_rate);
     expect_enum(
         raw,
@@ -2358,6 +2442,7 @@ fn compensation(raw: &Value) -> Value {
         "taxFreePerYear": f64_or(raw, "taxFreePerYear", 3000.0),
         "taxFreePerMonth": f64_or(raw, "taxFreePerMonth", 250.0),
         "transferPurpose": transfer_purpose,
+        "exportProfiles": arr_or(raw, "exportProfiles", default_payout_export_profiles()),
         "payer": {
             "name": str_or(&payer, "name", ""),
             "iban": str_or(&payer, "iban", ""),

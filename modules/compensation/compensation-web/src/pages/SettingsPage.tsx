@@ -7,6 +7,7 @@ import { CompensationSettings, type CourseAllowance, PaidStatus, type FunctionAl
 import { api, send, useLocalized, useTranslation } from '@forga/web-sdk';
 import { ConfirmDialog, Notice, PageHeader, Panel, useAction } from '@forga/web-ui';
 import { keys, useCompensationSettings, useCourses, useDepartments, useOffices } from '../api';
+import { ExportProfilesPanel } from './ExportProfilesPanel';
 import { PreviewPanel } from './PreviewPanel';
 
 /** Empty number input: no value. */
@@ -172,6 +173,7 @@ function Form({ value }: { value: CompensationSettings }) {
         </SimpleGrid>
         <Switch mt="md" label={t('settings.factualApproval')} description={t('settings.factualApprovalHint')} checked={form.factualApproval} onChange={(e) => set('factualApproval', e.currentTarget.checked)} />
       </Panel>
+      <ExportProfilesPanel profiles={form.exportProfiles} onChange={(v) => set('exportProfiles', v)} />
       <Group justify="flex-end"><Button loading={save.isPending} onClick={() => save.mutate(form)}>{common('actions.save')}</Button></Group>
     </Stack>
   );

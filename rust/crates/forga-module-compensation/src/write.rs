@@ -252,6 +252,8 @@ pub(crate) struct Config {
     pub max_per_service: Option<f64>,
     pub duty_officer_report_paid: bool,
     pub payer: Payer,
+    /// Payout export profiles (`exportProfiles`); the built-in profile while nothing is saved.
+    pub export_profiles: Vec<forga_core::export_profiles::Profile>,
 }
 
 impl Default for Config {
@@ -272,6 +274,8 @@ impl Default for Config {
             max_per_service: None,
             duty_officer_report_paid: true,
             payer: Payer::default(),
+            export_profiles: serde_json::from_value(forga_core::settings_defaults::default_payout_export_profiles())
+                .unwrap_or_default(),
         }
     }
 }
