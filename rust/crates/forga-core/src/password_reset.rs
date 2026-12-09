@@ -462,6 +462,8 @@ pub async fn confirm_reset(pool: &PgPool, token: &str, password: &str) -> ApiRes
         .execute(&mut *tx)
         .await?;
     invalidate_links(&mut tx, user_id).await?;
+    // The password reset by e-mail ends the personal access tokens, like every change of the credentials.
+    crate::personal_tokens::revoke_all_in(&mut tx, user_id).await?;
     tx.commit().await?;
     sqlx::query(
         r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
@@ -519,6 +521,8 @@ pub async fn confirm_email(pool: &PgPool, config: &Config, token: &str) -> ApiRe
         .execute(&mut *tx)
         .await?;
     invalidate_links(&mut tx, user_id).await?;
+    // A new address is a new way to reset the password: personal access tokens end.
+    crate::personal_tokens::revoke_all_in(&mut tx, user_id).await?;
     tx.commit().await?;
     sqlx::query(
         r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)

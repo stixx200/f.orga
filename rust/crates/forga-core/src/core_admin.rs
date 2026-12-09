@@ -739,9 +739,12 @@ async fn update_user(
         // No old local password that would work again after a later switch back; open links to set one are void.
         sqlx::query(r#"update core."user" set password_hash = null where id = $1"#).bind(id).execute(&mut *tx).await?;
         invalidate_links(&mut tx, id).await?;
+        crate::personal_tokens::revoke_all_in(&mut tx, id).await?;
     }
     if email_changed || password.is_some() || !active {
         invalidate_links(&mut tx, id).await?;
+        // Address, password and lock are credentials of the account: personal access tokens end with a change.
+        crate::personal_tokens::revoke_all_in(&mut tx, id).await?;
     }
     let remaining: i64 = sqlx::query_scalar(
         r#"select count(*)::bigint from core.role_assignment a
@@ -2020,6 +2023,7 @@ async fn update_profile(
                 .execute(&mut *tx)
                 .await?;
             invalidate_links(&mut tx, actor.id).await?;
+            crate::personal_tokens::revoke_all_in(&mut tx, actor.id).await?;
             history::record_updated_skipping(
                 &mut *tx,
                 &history_actor,

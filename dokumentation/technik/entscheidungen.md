@@ -21,6 +21,7 @@ Getroffene Architektur- und Produktentscheidungen. Offene Entscheidungen werden 
 | [E15](#e15-automatisch-speichern-nachvollziehbar-und-rückgängig) | Automatisch speichern, nachvollziehbar und rückgängig | entschieden |
 | [E16](#e16-freigabe-zweistufig-prüfung-vor-auszahlung) | Freigabe zweistufig, Prüfung vor Auszahlung | entschieden |
 | [E17](#e17-primärfarbe-und-formen) | Primärfarbe und Formen | entschieden |
+| [E18](#e18-persönliche-zugriffstoken-für-alle-mitglieder) | Persönliche Zugriffstoken für alle Mitglieder | entschieden |
 
 ## E1 Datenbank
 
@@ -170,4 +171,11 @@ Getroffene Architektur- und Produktentscheidungen. Offene Entscheidungen werden 
 - **Frage**: Darf Rot auch für „Anlegen“ und die Navigation stehen, und wie rund sind die Formen?
 - **Entscheidung**: Ja, die Dienstfarbe ist Primärfarbe für die Hauptaktion (Speichern, Anlegen, Freigeben) und die aktive Navigation; je Ansicht eine rote Hauptaktion. Die Gestaltung ist eckig und Material-nah: Eckenradius 4 px, flache Schatten nach Höhenstufen, Reiter mit roter Unterstreichung.
 - **Konsequenz**: `Stil.md` (Abschnitt „Hauptaktion und Formen“), Theme in `libs/web/web-ui` und das Theme in `libs/web/web-ui` folgen dem.
+- **Status**: entschieden
+
+## E18 Persönliche Zugriffstoken für alle Mitglieder
+
+- **Frage**: Wer darf persönliche Zugriffstoken anlegen, und wer darf mit einem KI-Assistenten über MCP arbeiten?
+- **Entscheidung**: Das Recht `core.tokens.personal` steht in den Rollenvorlagen der menschlichen Rollen, jedes Mitglied darf also ein persönliches Zugriffstoken für sich anlegen. Ein Token hat nie mehr Rechte als der Benutzer und nie Verwaltung, Sicherheit, Datensicherung, Datenschutz-Verwaltung, Zugangslinks, Dokumente oder Sammelexporte. Der MCP-Server (Modul `mcp`) bleibt standardmäßig ausgeschaltet; ein Administrator aktiviert ihn, und jeder Benutzer braucht zusätzlich `mcp.use`, das in keiner Rollenvorlage steht. Ein zweiter Faktor beim Anlegen ist eine Einstellung (`security.personalTokensRequireStepUp`, Standard aus).
+- **Konsequenz**: Wer persönliche Zugriffstoken nicht vergeben will, entzieht `core.tokens.personal` den Rollen. Die Datenweitergabe an einen KI-Dienst regelt die Feuerwehr in ihrem Verzeichnis der Verarbeitungstätigkeiten ([Datenschutz](datenschutz.md#persönliche-zugriffstoken-und-ki-assistenten)).
 - **Status**: entschieden

@@ -454,3 +454,46 @@ describe('address, token in history and audit, lifecycle', () => {
     expect(exported.apiTokens.some((t) => t.kind === 'personal')).toBe(true);
   });
 });
+
+describe('every change of the credentials ends the personal access tokens', () => {
+  it('ends them at the password reset by e-mail and when a new e-mail address is confirmed', async () => {
+    await clean();
+    await put('/core/settings/brigade', { name: 'Feuerwehr Musterstadt', publicUrl: 'https://forga.example.org' }).expect(200);
+    const target = (await get(`/core/users/${ids.reader}`).expect(200)).body;
+    await put(`/core/users/${ids.reader}`, { ...target, email: 'leser@example.org' }).expect(200);
+    const cookie = await login('leser');
+    const token = await createToken(cookie, ['masterdata.persons.read']);
+    await asToken('get', '/core/session', token.token).expect(200);
+    await test.http.post('/api/core/password-reset').set(UI).send({ login: 'leser' }).expect(200);
+    const link = /reset-password\?token=([\w-]+)/.exec(test.mail.sent.at(-1)!.text)![1];
+    await test.http.post('/api/core/password-reset/confirm').set(UI).send({ token: link, password: 'leser-passwort-1' }).expect(200);
+    await asToken('get', '/core/session', token.token).expect(401);
+    // The administrator changing the address ends them as well.
+    const again = await createToken(await login('leser'), ['masterdata.persons.read']);
+    await put(`/core/users/${ids.reader}`, { ...target, email: 'leser2@example.org' }).expect(200);
+    await asToken('get', '/core/session', again.token).expect(401);
+  });
+});
+
+describe('documents and bulk exports', () => {
+  it('stay closed to a token in every open module', async () => {
+    await clean();
+    const { token } = await createToken(await login('leser'), ['masterdata.persons.read']);
+    for (const path of [
+      '/compensation/runs/1/export.xlsx',
+      '/compensation/runs/1/statements.pdf',
+      '/cost-recovery/export',
+      '/incidents/incidents/1/export',
+      '/incidents/reports/1/pdf',
+      '/masterdata/persons/honors/certificates.pdf',
+      '/promotions/lists/1/certificates.pdf',
+      '/equipment/items/labels/printed',
+    ]) {
+      expect((await asToken('get', path, token).expect(403)).body.code, path).toBe('auth.tokenForbidden');
+    }
+    const roleScopes = (await get('/core/me/tokens/scopes', await login('leser')).expect(200)).body as { id: string }[];
+    expect(roleScopes.map((p) => p.id)).not.toContain('compensation.runs.read');
+    expect((await post('/core/me/tokens', { name: 'X', scopes: ['compensation.runs.read'] }, await login('zugang')).expect(400)).body.code).toBe('tokens.forbiddenScopes');
+  });
+});
+

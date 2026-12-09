@@ -235,6 +235,11 @@ fn name_json(m: &Manifest) -> Value {
 /// Modules that are switched off until an administrator activates them.
 const DEFAULT_INACTIVE: &[&str] = &["mcp"];
 
+/// The state a module without a row in `core.module` starts with.
+pub fn default_active(id: &str) -> bool {
+    !DEFAULT_INACTIVE.contains(&id)
+}
+
 pub async fn inactive_ids(pool: &sqlx::PgPool) -> ApiResult<HashSet<String>> {
     let rows: Vec<(String, bool)> = sqlx::query_as("select id, active from core.module").fetch_all(pool).await?;
     let mut inactive: HashSet<String> = rows.iter().filter(|(_, active)| !active).map(|(id, _)| id.clone()).collect();
@@ -404,10 +409,11 @@ async fn set_active(
     // Ensure rows exist for installed modules that still have no state (Nest upsert).
     for m in MANIFESTS {
         let _ = sqlx::query(
-            r#"insert into core.module (id, active, updated_at) values ($1, true, now())
+            r#"insert into core.module (id, active, updated_at) values ($1, $2, now())
                on conflict (id) do nothing"#,
         )
         .bind(m.id)
+        .bind(default_active(m.id))
         .execute(&auth.db.pool)
         .await;
     }

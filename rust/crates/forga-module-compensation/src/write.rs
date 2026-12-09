@@ -412,18 +412,7 @@ pub(crate) async fn visible_person_ids(pool: &PgPool, user: &AuthedUser) -> ApiR
 
 /// Nest `Audit.log`: written immediately, independent of the change's transaction.
 pub(crate) async fn audit(pool: &PgPool, user: &AuthedUser, action: &str, details: Value) -> ApiResult<()> {
-    sqlx::query(
-        r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-           values ($1, now(), $2, $5, $3, $4)"#,
-    )
-    .bind(Uuid::now_v7())
-    .bind(user.id.to_string())
-    .bind(action)
-    .bind(details)
-    .bind(user.impersonator_id())
-    .execute(pool)
-    .await?;
-    Ok(())
+    forga_core::auth::audit_for(pool, user, action, details).await
 }
 
 // ----- items -----

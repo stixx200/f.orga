@@ -94,18 +94,7 @@ async fn audit(
     user_id: Option<Uuid>,
     impersonator_id: Option<Uuid>,
 ) -> ApiResult<()> {
-    sqlx::query(
-        r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-           values ($1, now(), $2, $3, $4, $5)"#,
-    )
-    .bind(Uuid::now_v7())
-    .bind(user_id.map(|u| u.to_string()))
-    .bind(impersonator_id.map(|u| u.to_string()))
-    .bind(action)
-    .bind(details)
-    .execute(pool)
-    .await?;
-    Ok(())
+    forga_core::auth::audit_raw(pool, user_id.map(|u| u.to_string()).as_deref(), impersonator_id.map(|u| u.to_string()).as_deref(), action, details).await
 }
 
 /// Active module with the setting "EvD-Bericht für jeden Einsatz anlegen".

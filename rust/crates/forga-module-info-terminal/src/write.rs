@@ -131,18 +131,7 @@ async fn authorize(auth: &AuthState, jar: &CookieJar, headers: &HeaderMap) -> Ap
 }
 
 async fn audit(pool: &PgPool, user: &AuthedUser, action: &str, details: Value) -> ApiResult<()> {
-    sqlx::query(
-        r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-           values ($1, now(), $2, $3, $4, $5)"#,
-    )
-    .bind(Uuid::now_v7())
-    .bind(user.id.to_string())
-    .bind(user.impersonator_id())
-    .bind(action)
-    .bind(details)
-    .execute(pool)
-    .await?;
-    Ok(())
+    forga_core::auth::audit_for(pool, user, action, details).await
 }
 
 /// A new device key: 32 random bytes with the prefix `fit_`.

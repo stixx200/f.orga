@@ -1920,13 +1920,42 @@ pub fn iso_ms(t: chrono::DateTime<Utc>) -> String {
 }
 
 /// Writes an audit entry on a connection, so it can be part of a transaction (nothing without its entry). While a request
-/// authenticated with an API token, the entry carries it as `viaTokenId`.
+/// authenticated with an API token, the entry carries it as `viaTokenId`. This is the one place that writes `core.audit`
+/// for a request: modules call `audit_for` or `audit_raw`, not their own `insert`.
 pub async fn audit_in(
     conn: &mut sqlx::PgConnection,
     action: &str,
-    mut details: Value,
+    details: Value,
     user_id: Option<Uuid>,
     impersonator_id: Option<Uuid>,
+) -> ApiResult<()> {
+    write_audit(conn, action, details, user_id.map(|u| u.to_string()), impersonator_id.map(|u| u.to_string())).await
+}
+
+/// Audit entry of the user of the request (with the impersonator, if an administrator acts as the user).
+pub async fn audit_for(pool: &PgPool, user: &AuthedUser, action: &str, details: Value) -> ApiResult<()> {
+    let mut conn = pool.acquire().await?;
+    audit_in(&mut conn, action, details, Some(user.id), user.impersonator.as_ref().map(|i| i.id)).await
+}
+
+/// Audit entry with the ids as text (modules that only have the ids).
+pub async fn audit_raw(
+    pool: &PgPool,
+    user_id: Option<&str>,
+    impersonator_id: Option<&str>,
+    action: &str,
+    details: Value,
+) -> ApiResult<()> {
+    let mut conn = pool.acquire().await?;
+    write_audit(&mut conn, action, details, user_id.map(str::to_string), impersonator_id.map(str::to_string)).await
+}
+
+async fn write_audit(
+    conn: &mut sqlx::PgConnection,
+    action: &str,
+    mut details: Value,
+    user_id: Option<String>,
+    impersonator_id: Option<String>,
 ) -> ApiResult<()> {
     if let (Some(token), Some(map)) = (crate::personal_tokens::current_token(), details.as_object_mut()) {
         map.insert("viaTokenId".into(), json!(token.to_string()));
@@ -1936,8 +1965,8 @@ pub async fn audit_in(
            values ($1, now(), $2, $3, $4, $5)"#,
     )
     .bind(Uuid::now_v7())
-    .bind(user_id.map(|u| u.to_string()))
-    .bind(impersonator_id.map(|u| u.to_string()))
+    .bind(user_id)
+    .bind(impersonator_id)
     .bind(action)
     .bind(details)
     .execute(conn)

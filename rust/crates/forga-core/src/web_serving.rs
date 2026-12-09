@@ -161,36 +161,37 @@ fn trusted_proxy(setting: &str, ip: std::net::IpAddr) -> bool {
 /// shorter). With addresses or names the peer must be a trusted proxy; then the entries are read from the right and the
 /// first one that is not a trusted proxy is the client. An entry a client wrote itself at the left never decides.
 pub fn client_address(setting: Option<&str>, peer: std::net::IpAddr, forwarded_for: Option<&str>) -> String {
+    /// What an address nobody can read becomes: it matches no allow-list entry (fail closed).
+    const UNKNOWN: &str = "unknown";
     let Some(setting) = setting.map(str::trim).filter(|s| !s.is_empty()) else {
         return normalize_ip(peer);
     };
-    let chain: Vec<std::net::IpAddr> = forwarded_for
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-        .map(|e| e.parse::<std::net::IpAddr>().ok())
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default();
-    if chain.is_empty() {
+    let entries: Vec<&str> = forwarded_for.unwrap_or("").split(',').map(str::trim).filter(|e| !e.is_empty()).collect();
+    if entries.is_empty() {
         return normalize_ip(peer);
     }
+    // Entries are read from the right, the side the proxies of the operator write; one that cannot be read ends the
+    // search with an unknown address, never with a fall back to the proxy.
+    let read = |entry: &str| entry.parse::<std::net::IpAddr>().ok();
     if let Ok(hops) = setting.parse::<usize>() {
         if hops == 0 {
             return normalize_ip(peer);
         }
-        let index = chain.len().saturating_sub(hops);
-        return normalize_ip(chain[index]);
+        let entry = entries[entries.len().saturating_sub(hops)];
+        return read(entry).map(normalize_ip).unwrap_or_else(|| UNKNOWN.to_string());
     }
     if !trusted_proxy(setting, peer) {
         return normalize_ip(peer);
     }
-    for entry in chain.iter().rev() {
-        if !trusted_proxy(setting, *entry) {
-            return normalize_ip(*entry);
+    for entry in entries.iter().rev() {
+        let Some(ip) = read(entry) else {
+            return UNKNOWN.to_string();
+        };
+        if !trusted_proxy(setting, ip) {
+            return normalize_ip(ip);
         }
     }
-    normalize_ip(chain[0])
+    read(entries[0]).map(normalize_ip).unwrap_or_else(|| UNKNOWN.to_string())
 }
 
 /// Express `req.ip`: see `client_address`. Without a trusted proxy a forwarded header from the client must never count
@@ -202,7 +203,9 @@ pub async fn client_ip_middleware(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     request.headers_mut().remove(CLIENT_IP_HEADER);
-    let forwarded_for = request.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(str::to_string);
+    // Every header line counts, in order: a client could send a second line to hide the first.
+    let lines: Vec<&str> = request.headers().get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).collect();
+    let forwarded_for = (!lines.is_empty()).then(|| lines.join(", "));
     let ip = client_address(auth.config.trust_proxy.as_deref(), peer.ip(), forwarded_for.as_deref());
     if let Ok(value) = axum::http::HeaderValue::from_str(&ip) {
         request.headers_mut().insert(CLIENT_IP_HEADER, value);
@@ -346,6 +349,13 @@ mod client_address_tests {
         assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("::ffff:203.0.113.9")), "203.0.113.9");
         assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("::ffff:cb00:7109")), "203.0.113.9");
         assert_eq!(client_address(None, ip("::ffff:127.0.0.1"), None), "127.0.0.1");
-        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("not-an-address")), "127.0.0.1");
+        // An entry that cannot be read is an unknown address, never the proxy.
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("not-an-address")), "unknown");
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("garbage")), "unknown");
+        assert_eq!(client_address(Some("loopback"), ip("127.0.0.1"), Some("198.51.100.4, garbage")), "unknown");
+        // Garbage to the left of the client address does not matter.
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("garbage, 203.0.113.9")), "203.0.113.9");
+        // Two header lines count as one chain (joined in order).
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("10.0.0.5, 203.0.113.9")), "203.0.113.9");
     }
 }

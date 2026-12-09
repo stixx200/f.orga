@@ -54,6 +54,7 @@ const CREDENTIAL_AND_EXPORT_PERMISSIONS: &[&str] = &[
     "masterdata.lists.contact",
     "incidents.compensation.export",
     "compensation.runs",
+    "compensation.runs.read",
     "cost-recovery.issue",
 ];
 
@@ -131,7 +132,15 @@ const OPEN_MODULES: &[&str] = &[
 
 /// Path segments of endpoints that return, register, rotate or send logins, keys, links and codes for other people or
 /// devices (device and licence tokens, calendar feeds, check-in codes, kiosk, links). Closed in every module.
-const CLOSED_SEGMENTS: &[&str] = &["tokens", "device-tokens", "feed-links", "feed", "check-in", "kiosk", "link", "links", "rotate", "invitation", "invitations"];
+const CLOSED_SEGMENTS: &[&str] = &[
+    "tokens", "device-tokens", "feed-links", "feed", "check-in", "kiosk", "link", "links", "rotate", "invitation", "invitations",
+    // Documents and bulk exports: a token (and an assistant) reads data as JSON, it downloads no files.
+    "export", "exports", "download", "statements", "certificates", "pdf", "print", "printed", "labels", "archive", "backup",
+];
+
+/// File endings of documents and bulk exports (`export.xlsx`, `statements.pdf`, `transfer.csv`, `transfer.xml`, calendar
+/// feeds). Closed in every module.
+const CLOSED_ENDINGS: &[&str] = &[".xlsx", ".csv", ".pdf", ".xml", ".zip", ".ics", ".json-export"];
 
 /// Whether a request with a personal access token may go to this path: an allow-list. Not an API path: nothing a token
 /// reaches is protected there.
@@ -145,7 +154,10 @@ pub fn path_allowed(method: &Method, path: &str) -> bool {
     if module == "core" {
         return matches!(*method, Method::GET | Method::HEAD) && CORE_READ_PATHS.contains(&path.as_str());
     }
-    OPEN_MODULES.contains(&module) && !segments.any(|segment| CLOSED_SEGMENTS.contains(&segment))
+    let segments: Vec<&str> = segments.collect();
+    OPEN_MODULES.contains(&module)
+        && !segments.iter().any(|segment| CLOSED_SEGMENTS.contains(segment))
+        && !segments.last().is_some_and(|last| CLOSED_ENDINGS.iter().any(|ending| last.ends_with(ending)))
 }
 
 /// Middleware in front of the whole router: a request with a personal access token only reaches the paths of
@@ -195,6 +207,17 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/core/me/tokens/scopes", get(available_scopes))
         .route("/api/core/me/tokens/{id}", delete(revoke))
         .with_state(auth)
+}
+
+/// Revokes every personal access token of a user inside a transaction (a change of the credentials of the account).
+pub async fn revoke_all_in(conn: &mut sqlx::PgConnection, user_id: Uuid) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        r#"update core.api_token set revoked_at = now() where user_id = $1 and kind = 'personal' and revoked_at is null"#,
+    )
+    .bind(user_id)
+    .execute(conn)
+    .await?
+    .rows_affected())
 }
 
 /// Revokes every personal access token of a user (password change, reset of the second factor, ending all sessions).
@@ -496,6 +519,7 @@ mod tests {
             "incidents.compensation.export",
             "masterdata.lists.contact",
             "compensation.runs",
+            "compensation.runs.read",
             "cost-recovery.issue",
             "training.settings.manage",
             "equipment.settings.manage",
@@ -561,6 +585,9 @@ mod tests {
             "/api/equipment/items",
             "/api/masterdata/persons",
             "/api/training/me",
+            "/api/incidents/incidents/0190c0de-0000-7000-8000-000000000001",
+            "/api/incidents/statistics/2026",
+            "/api/equipment/items",
         ] {
             assert!(path_allowed(&get, path), "{path}");
         }
@@ -603,6 +630,22 @@ mod tests {
             "/api/masterdata/persons/1/device-tokens",
             "/api/masterdata/persons/1/driver-license/tokens",
             "/api/somenewmodule/data",
+            // Documents and bulk exports of the open modules.
+            "/api/compensation/runs/1/export.xlsx",
+            "/api/compensation/runs/1/statements.pdf",
+            "/api/compensation/runs/1/transfer.csv",
+            "/api/compensation/runs/1/transfer.xml",
+            "/api/cost-recovery/export",
+            "/api/cost-recovery/export/hand-over",
+            "/api/cost-recovery/notices/1/pdf",
+            "/api/incidents/incidents/1/export",
+            "/api/incidents/reports/1/pdf",
+            "/api/incidents/statistics/2026/export",
+            "/api/masterdata/persons/honors/certificates.pdf",
+            "/api/promotions/lists/1/certificates.pdf",
+            "/api/equipment/items/labels/printed",
+            "/api/training/feed/token.ics",
+            "/api/masterdata/persons/1/report.PDF",
             "/api/core/Users",
             "/api/core/users/",
             "/api/core/session/../users",
