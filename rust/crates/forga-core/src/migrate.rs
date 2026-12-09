@@ -39,6 +39,9 @@ pub const PERSONAL_ACCESS_TOKEN_SQL: &str = include_str!("../migrations/0006_per
 /// `released-compensation`.
 pub const INCIDENT_BILLING_RELEASE_SQL: &str = include_str!("../migrations/0005_incident_billing_release.sql");
 
+/// Module `mcp`: registered as inactive.
+pub const MCP_SQL: &str = include_str!("../migrations/0007_mcp.sql");
+
 /// A numbered migration file.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -55,6 +58,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 4, name: "incident_statistics_excluded", sql: INCIDENT_STATISTICS_EXCLUDED_SQL },
     Migration { version: 5, name: "incident_billing_release", sql: INCIDENT_BILLING_RELEASE_SQL },
     Migration { version: 6, name: "personal_access_token", sql: PERSONAL_ACCESS_TOKEN_SQL },
+    Migration { version: 7, name: "mcp", sql: MCP_SQL },
 ];
 
 /// The schemas of core and modules (schema name = module ID with `_`).

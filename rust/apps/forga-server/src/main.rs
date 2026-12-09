@@ -11,6 +11,7 @@ use forga_module_equipment::routes as equipment_routes;
 use forga_module_incidents::routes as incidents_routes;
 use forga_module_info_terminal::routes as info_terminal_routes;
 use forga_module_masterdata::routes as masterdata_routes;
+use forga_module_mcp::{routes as mcp_routes, Dispatcher as McpDispatcher};
 use forga_module_mp_feuer::routes as mp_feuer_routes;
 use forga_module_personal::routes as personal_routes;
 use forga_module_privacy::routes as privacy_routes;
@@ -249,6 +250,7 @@ async fn main() -> anyhow::Result<()> {
     let jobs = forga_core::jobs::spawn_all(db.clone(), std::sync::Arc::new(config.clone()));
     tracing::info!("background jobs enabled: {:?}", jobs.enabled_ids());
     let auth_for_ip = auth.clone();
+    let mcp_dispatcher = McpDispatcher::new();
     let app = router(db.clone(), config)
         .merge(forga_core::jobs::health_routes(db, jobs.clone()))
         .merge(forga_core::mail::test_outbox_routes())
@@ -286,6 +288,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(mp_feuer_routes(auth.clone(), runners))
         .merge(personal_routes(auth.clone()))
         .merge(info_terminal_routes(auth.clone()))
+        .merge(mcp_routes(auth.clone(), mcp_dispatcher.clone()))
         // Nest `ModuleGateMiddleware`: 404 `{ code: "modules.inactive", module }` for inactive modules.
         // Non-module first segments (`core`, `docs`, `health`, …) pass through (never in inactiveIds).
         .layer(axum::middleware::from_fn_with_state(
@@ -305,6 +308,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn_with_state(auth_for_ip.clone(), forga_core::web_serving::express_cookie_order))
         .layer(axum::middleware::from_fn(forga_core::web_serving::security_headers));
 
+    // The MCP tools run through the finished application (all layers), so they see what the interface sees.
+    mcp_dispatcher.set(app.clone());
     tracing::info!("f.orga (Rust) listening on http://{listen}");
     let listener = TcpListener::bind(&listen).await?;
 // The module segment is normalised before routing (a layer on the router would run after the route matched).

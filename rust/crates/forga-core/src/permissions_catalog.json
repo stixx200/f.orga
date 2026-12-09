@@ -767,5 +767,21 @@
       "en": "Create a personal access link, show it, send it by e-mail, revoke it"
     },
     "scope": "department"
+  },
+  {
+    "id": "mcp.use",
+    "name": {
+      "de": "Mit einem KI-Assistenten über MCP arbeiten (nur mit persönlichem Zugriffstoken)",
+      "en": "Work with an AI assistant through MCP (personal access token only)"
+    },
+    "scope": "brigade"
+  },
+  {
+    "id": "mcp.settings",
+    "name": {
+      "de": "MCP-Server einsehen (Adresse, Werkzeuge, Nutzung)",
+      "en": "View the MCP server (address, tools, usage)"
+    },
+    "scope": "brigade"
   }
 ]

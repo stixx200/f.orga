@@ -146,6 +146,12 @@ export function PersonalTokensPage({ session }: { session: Session }) {
               <TextInput label={t('personalTokens.name')} placeholder={t('personalTokens.namePlaceholder')} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.currentTarget.value })} required maxLength={100} />
               <DateInput label={t('personalTokens.validUntil')} description={t('personalTokens.validUntilHint', { default: PERSONAL_TOKEN_DEFAULT_DAYS, max: PERSONAL_TOKEN_MAX_DAYS })} value={draft.expiresOn} onChange={(value) => setDraft({ ...draft, expiresOn: value })} valueFormat="DD.MM.YYYY" required minDate={limits.min} maxDate={limits.max} />
               <Textarea label={t('personalTokens.addresses')} description={t('personalTokens.addressesHint')} value={draft.addresses} onChange={(e) => setDraft({ ...draft, addresses: e.currentTarget.value })} autosize minRows={1} placeholder="192.0.2.10, 10.0.0.0/8" />
+              {available.some((p) => p.id === 'mcp.use') && (
+                <Group justify="space-between" align="center">
+                  <Text size="xs" c="dimmed" style={{ flex: 1 }}>{t('personalTokens.mcpHint')}</Text>
+                  <Button size="xs" variant="default" onClick={() => setDraft({ ...draft, scopes: available.filter((p) => p.id === 'mcp.use' || isReadOnlyScope(p.id)).map((p) => p.id) })}>{t('personalTokens.mcpPreset')}</Button>
+                </Group>
+              )}
               <Checkbox.Group label={t('personalTokens.scopes')} description={t('personalTokens.scopesHint')} value={scopes} onChange={(next) => setDraft({ ...draft, scopes: next })}>
                 <Stack gap={6} mt={6}>
                   {available.length === 0 && <Text size="sm" c="dimmed">{t('personalTokens.scopesNone')}</Text>}

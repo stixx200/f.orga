@@ -494,6 +494,16 @@ Modul `privacy` ([Datenschutz](datenschutz.md#aufteilung-modul-datenschutz-und-s
 | `POST` | `/compensation/functions/generate` | `compensation.runs` | Posten des Jahres erzeugen (`{ year }`); Antwort `{ items, exceeded }` |
 | `POST`, `PUT`, `DELETE` | `/compensation/functions`, `/compensation/functions/:id` | `compensation.runs` | Inhaber des Moduls pflegen (`compensation.functionFromOffices` bei Funktionen mit Amt) |
 
+## MCP-Server
+
+Modul `mcp` (standardmäßig aus; im Detail: [Architektur](architektur.md#modul-mcp-server-mcp)).
+
+| Methode | Pfad | Recht | Beschreibung |
+| --- | --- | --- | --- |
+| `POST` | `/mcp` | persönliches Zugriffstoken (`Bearer forga_pat_…`) mit `mcp.use` | JSON-RPC 2.0: `initialize`, `ping`, `tools/list`, `tools/call`. Notifications `202`. Fehler: `401` `auth.required`, `403` `auth.forbidden` und `mcp.originForbidden`, `429` `mcp.rateLimited` |
+| `GET`, `DELETE` | `/mcp` | – | `405` |
+| `GET` | `/mcp/info` | `mcp.settings` (Sitzung, kein Token) | Adresse, Werkzeuge, bereitgestellte Bereiche, Nutzung (`McpInfo`) |
+
 ## Inaktive Module
 
 Anfragen an `/api/<modul-id>/…` eines deaktivierten Moduls ergeben `404` mit `{ "code": "modules.inactive", "module": "<id>" }`.

@@ -544,5 +544,17 @@
       "icon": "settings",
       "section": "settings"
     }
+  ],
+  "mcp": [
+    {
+      "label": {
+        "de": "MCP-Server",
+        "en": "MCP server"
+      },
+      "path": "",
+      "permission": "mcp.settings",
+      "icon": "settings",
+      "section": "administration"
+    }
   ]
 }

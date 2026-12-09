@@ -43,6 +43,7 @@
     "@forga/incidents-contracts": "workspace:*",
     "@forga/info-terminal-contracts": "workspace:*",
     "@forga/masterdata-contracts": "workspace:*",
+    "@forga/mcp-contracts": "workspace:*",
     "@forga/mp-feuer-contracts": "workspace:*",
     "@forga/personal-contracts": "workspace:*",
     "@forga/privacy-contracts": "workspace:*",

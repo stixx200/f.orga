@@ -916,6 +916,8 @@ export const de = {
     addressesHint: 'Optional: IP-Adressen oder Netze (z. B. 10.0.0.0/8), getrennt durch Komma oder Zeilenumbruch. Leer: von überall.',
     scopes: 'Bereiche',
     scopesHint: 'Nur lesende Bereiche sind vorausgewählt. Schreibende Bereiche wählen Sie bewusst: Das Programm darf dann in Ihrem Namen Daten ändern.',
+    mcpPreset: 'Für MCP vorbereiten',
+    mcpHint: 'Für KI-Assistenten über MCP: wählt „mcp.use“ und alle lesenden Bereiche. Die Adresse und die Konfiguration stehen in der Verwaltung beim MCP-Server.',
     scopesNone: 'Ihre Rollen enthalten keine Rechte, die ein Token haben darf.',
     readOnly: 'lesend',
     writing: 'schreibend',

@@ -344,6 +344,7 @@ pub fn area_name(module: &str, language: Language) -> String {
         "info-terminal" => ("Infoterminal", "Info terminal"),
         "mp-feuer" => ("MP-Feuer", "MP-Feuer"),
         "backup" => ("Datensicherung", "Backup"),
+        "mcp" => ("MCP-Server", "MCP server"),
         "privacy" => ("Datenschutz", "Data protection"),
         "personal" => ("Persönlicher Zugang", "Personal access"),
         other => return other.to_string(),
