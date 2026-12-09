@@ -101,10 +101,12 @@ enum Groups {
     Sessions,
     Incidents,
     InventoryNumber,
+    /// The main row and the further memberships of a person.
+    Person,
 }
 
 const DATASETS: &[Dataset] = &[
-    Dataset { profile: "masterdata.persons", position: 10, permission: "masterdata.persons.write", groups: Groups::None, units: false, hidden_options: &[], date_field: None },
+    Dataset { profile: "masterdata.persons", position: 10, permission: "masterdata.persons.write", groups: Groups::Person, units: false, hidden_options: &[], date_field: None },
     Dataset { profile: "masterdata.career", position: 20, permission: "masterdata.persons.write", groups: Groups::None, units: false, hidden_options: &["createCatalogEntries"], date_field: None },
     Dataset { profile: "respiratory-protection.examinations", position: 30, permission: "respiratory-protection.examinations", groups: Groups::None, units: false, hidden_options: &[], date_field: None },
     Dataset { profile: "respiratory-protection.stress-exercises", position: 40, permission: "respiratory-protection.evidence", groups: Groups::None, units: false, hidden_options: &[], date_field: None },
@@ -1419,6 +1421,11 @@ fn group_keys(groups: Groups, rows: &[NumberedRow]) -> Option<Vec<String>> {
                     .collect(),
             )
         }
+        Groups::Person => Some(
+            rows.iter()
+                .map(|r| [get(r, "lastName"), get(r, "firstName"), get(r, "birthDate")].join("|").to_lowercase())
+                .collect(),
+        ),
         Groups::InventoryNumber => Some(
             rows.iter()
                 .enumerate()

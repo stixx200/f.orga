@@ -8,7 +8,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::archive::{
-    group_rows, transfer_flag, transfer_person_name, transfer_persons, TransferArchive, TransferPerson,
+    group_rows, transfer_flag, transfer_person_list, transfer_person_name, transfer_persons, TransferArchive, TransferPerson,
 };
 
 fn cell(row: &HashMap<String, String>, column: &str) -> String {
@@ -27,62 +27,103 @@ fn person_rank(p: &TransferPerson) -> i32 {
     (if p.left { 2 } else { 0 }) + (if p.youth { 1 } else { 0 })
 }
 
+/// Entry and exit date of a person row of an archive (`YYYY-MM-DD` or empty).
+fn membership_dates(person: &TransferPerson) -> (String, String) {
+    let prefix = if person.youth { "JUG" } else { "PER" };
+    let v = |column: &str| person.row.get(&format!("{prefix}_{column}")).cloned().unwrap_or_default();
+    let day = |raw: String| raw.chars().take(10).collect::<String>();
+    let left_on = if person.left {
+        let raw = v("AKTIV_BD");
+        day(if raw.is_empty() { v("ARCHIV_DAT") } else { raw })
+    } else {
+        String::new()
+    };
+    (day(v("AKTIV_VD")), left_on)
+}
+
+/// One main row per person (the appearance in the archive that is current, not youth, preferred) and one row per
+/// further appearance in another archive or table with `additionalMembership`: its department with the entry and exit
+/// date the archive gives. A youth membership that is still open ends with the start of a later non-youth one.
 pub fn read_persons(archives: &[TransferArchive]) -> Vec<Value> {
     let labels: HashMap<&str, &str> = archives.iter().map(|a| (a.key.as_str(), a.label.as_str())).collect();
-    let mut chosen: HashMap<String, TransferPerson> = HashMap::new();
-    for person in transfer_persons(archives).into_values() {
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, Vec<TransferPerson>> = HashMap::new();
+    for (_, person) in transfer_person_list(archives) {
         let key = format!("{}|{}|{}", person.last_name, person.first_name, person.birth_date).to_lowercase();
-        match chosen.get(&key) {
-            Some(current) if person_rank(current) <= person_rank(&person) => {}
-            _ => {
-                chosen.insert(key, person);
+        if !groups.contains_key(&key) {
+            order.push(key.clone());
+        }
+        groups.entry(key).or_default().push(person);
+    }
+    let mut rows = Vec::new();
+    for key in order {
+        let appearances = groups.remove(&key).unwrap_or_default();
+        // The first of the lowest rank is the main row.
+        let main = (0..appearances.len()).min_by_key(|&i| (person_rank(&appearances[i]), i)).unwrap_or(0);
+        let person = &appearances[main];
+        let prefix = if person.youth { "JUG" } else { "PER" };
+        let v = |column: &str| person.row.get(&format!("{prefix}_{column}")).cloned().unwrap_or_default();
+        let (joined_on, left_on) = membership_dates(person);
+        let mobile = {
+            let m = v("MOB_PRIV");
+            if m.is_empty() { v("MOB_GES") } else { m }
+        };
+        let email = {
+            let e = v("MAIL_PRIV");
+            if e.is_empty() { v("MAIL_GES") } else { e }
+        };
+        rows.push(row_json(
+            &person.archive,
+            values_map(&[
+                ("salutation", v("ANREDE")),
+                ("firstName", person.first_name.clone()),
+                ("lastName", person.last_name.clone()),
+                ("street", v("STRASSE")),
+                ("postalCode", v("PLZ")),
+                ("city", v("ORT")),
+                ("phonePrivate", v("TEL_PRIV")),
+                ("phoneMobile", mobile),
+                ("phoneWork", v("TEL_GES")),
+                ("email", email),
+                ("birthDate", person.birth_date.clone()),
+                ("gender", v("GESCHLECHT_OW")),
+                ("joinedOn", joined_on),
+                ("leftOn", left_on),
+                ("exitReason", if person.left { v("AKTIV_GRUND") } else { String::new() }),
+                ("status", if person.youth && !person.left { "jugend".into() } else { String::new() }),
+                ("department", labels.get(person.archive.as_str()).unwrap_or(&"").to_string()),
+            ]),
+        ));
+
+        let dates: Vec<(String, String)> = appearances.iter().map(membership_dates).collect();
+        for (i, other) in appearances.iter().enumerate() {
+            if i == main {
+                continue;
             }
+            let (joined_on, mut left_on) = dates[i].clone();
+            if left_on.is_empty() && other.youth && !joined_on.is_empty() {
+                // Open youth membership: it ends where a later operational one starts.
+                left_on = (0..appearances.len())
+                    .filter(|&j| !appearances[j].youth && !dates[j].0.is_empty() && dates[j].0 > joined_on)
+                    .map(|j| dates[j].0.clone())
+                    .min()
+                    .unwrap_or_default();
+            }
+            rows.push(row_json(
+                &other.archive,
+                values_map(&[
+                    ("firstName", other.first_name.clone()),
+                    ("lastName", other.last_name.clone()),
+                    ("birthDate", other.birth_date.clone()),
+                    ("joinedOn", joined_on),
+                    ("leftOn", left_on),
+                    ("department", labels.get(other.archive.as_str()).unwrap_or(&"").to_string()),
+                    ("additionalMembership", "ja".into()),
+                ]),
+            ));
         }
     }
-    chosen
-        .into_values()
-        .map(|person| {
-            let prefix = if person.youth { "JUG" } else { "PER" };
-            let v = |column: &str| person.row.get(&format!("{prefix}_{column}")).cloned().unwrap_or_default();
-            let left_on = if person.left {
-                let raw = v("AKTIV_BD");
-                let raw = if raw.is_empty() { v("ARCHIV_DAT") } else { raw };
-                raw.chars().take(10).collect::<String>()
-            } else {
-                String::new()
-            };
-            let mobile = {
-                let m = v("MOB_PRIV");
-                if m.is_empty() { v("MOB_GES") } else { m }
-            };
-            let email = {
-                let e = v("MAIL_PRIV");
-                if e.is_empty() { v("MAIL_GES") } else { e }
-            };
-            row_json(
-                &person.archive,
-                values_map(&[
-                    ("salutation", v("ANREDE")),
-                    ("firstName", person.first_name.clone()),
-                    ("lastName", person.last_name.clone()),
-                    ("street", v("STRASSE")),
-                    ("postalCode", v("PLZ")),
-                    ("city", v("ORT")),
-                    ("phonePrivate", v("TEL_PRIV")),
-                    ("phoneMobile", mobile),
-                    ("phoneWork", v("TEL_GES")),
-                    ("email", email),
-                    ("birthDate", person.birth_date.clone()),
-                    ("gender", v("GESCHLECHT_OW")),
-                    ("joinedOn", v("AKTIV_VD").chars().take(10).collect()),
-                    ("leftOn", left_on),
-                    ("exitReason", if person.left { v("AKTIV_GRUND") } else { String::new() }),
-                    ("status", if person.youth && !person.left { "jugend".into() } else { String::new() }),
-                    ("department", labels.get(person.archive.as_str()).unwrap_or(&"").to_string()),
-                ]),
-            )
-        })
-        .collect()
+    rows
 }
 
 fn is_evd(name: &str) -> bool {
@@ -1066,5 +1107,76 @@ mod tests {
         // `Number.isInteger(n) && n > 0`.
         let c = columns("#L Mittelbrände", "1.0", "-2", "x", "");
         assert_eq!((of(&c, "rescued"), of(&c, "dead"), of(&c, "animalsRescued")), ("1".to_string(), "0".to_string(), "0".to_string()));
+    }
+
+    fn person_row(prefix: &str, id: &str, first: &str, last: &str, extra: &[(&str, &str)]) -> HashMap<String, String> {
+        let mut row: HashMap<String, String> = [("ID", id), ("VORNAME", first), ("NACHNAME", last), ("GEB_DAT", "2000-02-02")]
+            .into_iter()
+            .map(|(k, v)| (format!("{prefix}_{k}"), v.to_string()))
+            .collect();
+        for (key, value) in extra {
+            row.insert(format!("{prefix}_{key}"), value.to_string());
+        }
+        row
+    }
+
+    fn values(row: &Value) -> HashMap<String, String> {
+        row["values"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect()
+    }
+
+    #[test]
+    fn a_person_in_several_archives_gets_the_main_row_and_one_membership_per_further_archive() {
+        let youth = TransferArchive::from_tables(
+            "02",
+            "Gesamt-Jugendfeuerwehr",
+            &[("JUG_STAMM", vec![person_row("JUG", "J1", "Eva", "Neu", &[("AKTIV_VD", "2010-05-01")])])],
+        );
+        let operational = TransferArchive::from_tables(
+            "01",
+            "Abt. Erbach",
+            &[("PER_STAMM", vec![person_row("PER", "P1", "Eva", "Neu", &[("AKTIV_VD", "2018-06-01")])])],
+        );
+        let rows = read_persons(&[youth, operational]);
+        assert_eq!(rows.len(), 2);
+        // Main row: the operational archive; no sum of both.
+        assert_eq!(rows[0]["archive"], "01");
+        let main = values(&rows[0]);
+        assert_eq!((main["department"].as_str(), main["joinedOn"].as_str(), main["leftOn"].as_str()), ("Abt. Erbach", "2018-06-01", ""));
+        assert!(!main.contains_key("additionalMembership"));
+        // The open youth membership ends where the operational one starts.
+        assert_eq!(rows[1]["archive"], "02");
+        let extra = values(&rows[1]);
+        assert_eq!(extra["additionalMembership"], "ja");
+        assert_eq!((extra["department"].as_str(), extra["joinedOn"].as_str(), extra["leftOn"].as_str()), ("Gesamt-Jugendfeuerwehr", "2010-05-01", "2018-06-01"));
+    }
+
+    #[test]
+    fn a_further_membership_keeps_the_exit_date_of_its_archive_and_makes_up_no_dates() {
+        let old = TransferArchive::from_tables(
+            "01",
+            "Abt. Alt",
+            &[("PER_STAMM", vec![person_row("PER", "P1", "Karl", "Alt", &[("AKTIV_VD", "1975-01-01"), ("AKTIV_BD", "2010-12-31"), ("ARCHIV_DAT", "2011-01-01 00:00:00")])])],
+        );
+        let veterans = TransferArchive::from_tables(
+            "11",
+            "Altersabt. Alt",
+            &[("PER_STAMM", vec![person_row("PER", "P2", "Karl", "Alt", &[("AKTIV_VD", "2011-01-01")])])],
+        );
+        let none = TransferArchive::from_tables("03", "Führungsgruppe", &[("PER_STAMM", vec![person_row("PER", "P3", "Karl", "Alt", &[])])]);
+        let rows = read_persons(&[old, veterans, none]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["archive"], "11");
+        let old = values(&rows[1]);
+        assert_eq!((old["joinedOn"].as_str(), old["leftOn"].as_str()), ("1975-01-01", "2010-12-31"));
+        let unknown = values(&rows[2]);
+        assert_eq!((unknown["joinedOn"].as_str(), unknown["leftOn"].as_str()), ("", ""));
+    }
+
+    #[test]
+    fn a_person_of_one_archive_stays_one_row() {
+        let a = TransferArchive::from_tables("01", "Abt. A", &[("PER_STAMM", vec![person_row("PER", "P1", "Ada", "Solo", &[])])]);
+        let rows = read_persons(&[a]);
+        assert_eq!(rows.len(), 1);
+        assert!(!values(&rows[0]).contains_key("additionalMembership"));
     }
 }
