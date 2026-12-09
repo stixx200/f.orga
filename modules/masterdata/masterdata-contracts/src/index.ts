@@ -15,3 +15,4 @@ export * from './lib/person-device-token.js';
 export * from './lib/templates/bw-courses.js';
 export * from './lib/iban.js';
 export * from './lib/group.js';
+export * from './lib/organization-chart.js';

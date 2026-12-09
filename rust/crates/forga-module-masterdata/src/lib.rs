@@ -13,6 +13,8 @@ pub mod import_career;
 pub mod import_persons;
 mod lists;
 pub mod organization;
+pub mod organization_chart;
+mod organization_chart_import;
 mod person_data;
 mod person_devices;
 mod person_fields;
@@ -324,6 +326,16 @@ pub fn routes(auth: AuthState) -> Router {
         .route(
             "/api/masterdata/vehicles/{id}",
             put(organization::update_vehicle).delete(organization::delete_vehicle),
+        )
+        .route(
+            "/api/masterdata/organization-chart",
+            get(organization_chart::get_chart)
+                .put(organization_chart::put_chart)
+                .delete(organization_chart::delete_chart),
+        )
+        .route(
+            "/api/masterdata/organization-chart/import",
+            post(organization_chart::import_chart).layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)),
         )
         .route("/api/masterdata/stations", get(stations).post(organization::create_station))
         .route(

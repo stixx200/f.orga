@@ -7,6 +7,7 @@ import { CoursePlanningPage } from './courses/CoursePlanningPage';
 import { DriverLicensesPage } from './driver-licenses/DriverLicensesPage';
 import { LicensePage } from './driver-licenses/LicensePage';
 import { LicenseSettingsPage } from './driver-licenses/LicenseSettingsPage';
+import { OrganizationChartPage } from './chart/OrganizationChartPage';
 import { OrganizationPage } from './organization/OrganizationPage';
 import { VehiclePage } from './organization/VehiclePage';
 import { VehiclesPage } from './organization/VehiclesPage';
@@ -28,6 +29,7 @@ export default defineWebModule({
   routes: [
     { index: true, element: <Navigate to="organization" replace /> },
     { path: 'organization', element: <OrganizationPage /> },
+    { path: 'organization-chart', element: <OrganizationChartPage /> },
     { path: 'persons', element: <PersonsPage /> },
     { path: 'persons/new', element: <PersonCreatePage /> },
     { path: 'persons/:id', element: <PersonPage /> },
