@@ -46,7 +46,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 scrypt = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-sha2 = "0.10"
+sha2 = "0.11"
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "uuid", "chrono", "json"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
@@ -60,7 +60,7 @@ calamine = { version = "0.28", features = ["dates"] }
 rust_xlsxwriter = "0.105"
 cookie = "0.18"
 http = "1"
-hmac = "0.12"
+hmac = "0.13"
 subtle = "2"
 zip = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }

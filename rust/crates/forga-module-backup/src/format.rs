@@ -126,7 +126,7 @@ fn derive_key(passphrase: &str, salt: &[u8], params: ScryptParams) -> Result<[u8
 }
 
 fn key_check(key: &[u8; 32]) -> String {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(KEY_CHECK_MSG);
     B64.encode(&mac.finalize().into_bytes()[..16])
 }
@@ -134,7 +134,7 @@ fn key_check(key: &[u8; 32]) -> String {
 /// Fingerprint of a passphrase (e.g. `3F9AC21B`).
 pub fn passphrase_id(passphrase: &str, params: ScryptParams) -> Result<String, BackupError> {
     let hash = derive_key(passphrase, PASSPHRASE_ID_SALT, params)?;
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&hash).expect("HMAC accepts any key length");
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&hash).expect("HMAC accepts any key length");
     mac.update(b"id");
     Ok(hex::encode(mac.finalize().into_bytes())[..8].to_uppercase())
 }

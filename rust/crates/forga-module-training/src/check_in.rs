@@ -20,7 +20,7 @@ use forga_core::history::{self, HistoryActor, HistoryParent};
 use forga_core::validate::parse_body;
 
 use crate::lists::{member_periods, participation_rows, AttendanceIn, CountedSession};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -703,4 +703,16 @@ async fn feed(
         [(header::CONTENT_TYPE, "text/calendar; charset=utf-8")],
         body,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Known answers computed independently (Python hmac/hashlib): issued codes and feed tokens must stay valid.
+    #[test]
+    fn hmac_signatures_keep_their_known_values() {
+        assert_eq!(check_in_signature("test-secret", "session-1", 123), "MW3KvXA1Kb7_pOx7j101OS");
+        assert_eq!(department_feed_token("test-secret", "d1"), "NO6lV7E0Eb3IMntZn79z3IcZt0Qw5kfB");
+    }
 }

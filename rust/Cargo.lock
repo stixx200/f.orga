@@ -1112,7 +1112,7 @@ dependencies = [
  "forga-contracts",
  "futures",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "http",
  "ldap3",
  "ldap3_proto",
@@ -1127,8 +1127,8 @@ dependencies = [
  "scrypt",
  "serde",
  "serde_json",
- "sha1",
- "sha2 0.10.9",
+ "sha1 0.11.0",
+ "sha2 0.11.1",
  "sqlx",
  "subtle",
  "thiserror 2.0.21",
@@ -1156,13 +1156,13 @@ dependencies = [
  "forga-core",
  "futures-util",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "libc",
  "rand 0.8.8",
  "scrypt",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sqlx",
  "subtle",
  "tempfile",
@@ -1253,7 +1253,7 @@ dependencies = [
  "forga-core",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sqlx",
  "tracing",
  "uuid",
@@ -1291,11 +1291,11 @@ dependencies = [
  "forga-core",
  "forga-module-incidents",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "regex",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sqlx",
  "tokio",
  "tracing",
@@ -1314,10 +1314,10 @@ dependencies = [
  "forga-contracts",
  "forga-core",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sqlx",
  "tracing",
  "uuid",
@@ -1424,11 +1424,11 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "forga-core",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "rand 0.8.8",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sqlx",
  "tracing",
  "uuid",
@@ -3661,6 +3661,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3919,7 +3930,7 @@ dependencies = [
  "rand 0.8.8",
  "rsa",
  "serde",
- "sha1",
+ "sha1 0.10.7",
  "sha2 0.10.9",
  "smallvec",
  "sqlx-core",
@@ -5025,7 +5036,7 @@ dependencies = [
  "lzma-rs",
  "memchr",
  "pbkdf2 0.12.2",
- "sha1",
+ "sha1 0.10.7",
  "time",
  "xz2",
  "zeroize",

@@ -13,7 +13,7 @@ use forga_core::history::{
     HistoryParent,
 };
 use forga_core::validate::berlin_today;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{json, Map, Value};
 use sha2::Sha256;
 use sqlx::{PgConnection, PgPool, Row};
