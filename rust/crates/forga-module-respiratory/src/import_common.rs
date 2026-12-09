@@ -5,6 +5,7 @@ use chrono::Utc;
 use chrono_tz::Europe::Berlin;
 use forga_core::access::can_for_departments;
 use forga_core::auth::AuthedUser;
+use forga_core::import_normalize::{name_key, unique_by_name};
 use forga_core::import_run::ImportRunError;
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool, Row};
@@ -22,32 +23,24 @@ pub fn berlin_today() -> String {
         .to_string()
 }
 
-/// Words of a name, lowercase and sorted, so "Mustermann Max" equals "Max, Mustermann".
-fn name_key(text: &str) -> String {
-    let lower = text.to_lowercase();
-    let mut words: Vec<&str> = lower
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|w| !w.is_empty())
-        .collect();
-    words.sort_unstable();
-    words.join(" ")
-}
-
-/// A member of the brigade today (not restricted, Art. 18) for matching by name.
+/// A member of the brigade (not restricted, Art. 18) for matching by name.
 pub struct Member {
     id: String,
     key: String,
+    /// Has a membership today.
+    current: bool,
 }
 
-/// `directory.membersOn(berlinDate())`: persons with a membership today, without restricted ones while privacy is active.
+/// Persons with a membership (flagged if it is current today), without restricted ones while privacy is active.
 pub async fn members_today(pool: &PgPool, today: &str) -> Result<Vec<Member>, ImportRunError> {
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
     Ok(sqlx::query(&format!(
-        r#"select distinct p.id::text as id, p.first_name, p.last_name
+        r#"select p.id::text as id, p.first_name, p.last_name,
+                  bool_or(m."from"::text <= $1 and (m."to" is null or m."to"::text >= $1)) as current
            from masterdata.person p
            join masterdata.membership m on m.person_id = p.id
            where true {not_restricted}
-             and m."from"::text <= $1 and (m."to" is null or m."to"::text >= $1)
+           group by p.id, p.first_name, p.last_name
            order by 1"#,
     ))
     .bind(today)
@@ -61,6 +54,7 @@ pub async fn members_today(pool: &PgPool, today: &str) -> Result<Vec<Member>, Im
         Member {
             id: r.get("id"),
             key: name_key(&format!("{last} {first}")),
+            current: r.get("current"),
         }
     })
     .collect())
@@ -106,7 +100,12 @@ pub async fn match_person(
         .map_err(internal);
     }
     let wanted = name_key(person_name);
-    Ok(members.iter().find(|m| m.key == wanted).map(|m| m.id.clone()))
+    // Nobody today: a name that is unique among all persons with a membership still counts.
+    Ok(members
+        .iter()
+        .find(|m| m.current && m.key == wanted)
+        .map(|m| m.id.clone())
+        .or_else(|| unique_by_name(&wanted, members.iter().map(|m| (m.key.clone(), m.id.clone())))))
 }
 
 /// A row result with one error message.
