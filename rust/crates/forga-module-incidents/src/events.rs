@@ -125,6 +125,28 @@ pub async fn publish_deleted(auth: &AuthState, incident_id: Uuid, dispatch_numbe
     events::publish(&EventContext::from(auth), names::INCIDENTS_INCIDENT_DELETED, payload).await;
 }
 
+/// `INCIDENTS_EVENTS.incidentBillingReleased`: the incident is released for billing (cost recovery may issue notices).
+pub async fn publish_billing_released(auth: &AuthState, incident_id: Uuid, dispatch_number: &str) {
+    publish_billing_released_ctx(&EventContext::from(auth), incident_id, dispatch_number).await;
+}
+
+/// Like [`publish_billing_released`], for callers that already hold an [`EventContext`] (import runners).
+pub async fn publish_billing_released_ctx(ctx: &EventContext, incident_id: Uuid, dispatch_number: &str) {
+    let payload = json!({ "incidentId": incident_id.to_string(), "dispatchNumber": dispatch_number });
+    events::publish(ctx, names::INCIDENTS_INCIDENT_BILLING_RELEASED, payload).await;
+}
+
+/// `INCIDENTS_EVENTS.incidentBillingUnreleased`: the release for billing was taken back.
+pub async fn publish_billing_unreleased(auth: &AuthState, incident_id: Uuid, dispatch_number: &str, reason: &str) {
+    publish_billing_unreleased_ctx(&EventContext::from(auth), incident_id, dispatch_number, reason).await;
+}
+
+/// Like [`publish_billing_unreleased`], for callers that already hold an [`EventContext`].
+pub async fn publish_billing_unreleased_ctx(ctx: &EventContext, incident_id: Uuid, dispatch_number: &str, reason: &str) {
+    let payload = json!({ "incidentId": incident_id.to_string(), "dispatchNumber": dispatch_number, "reason": reason });
+    events::publish(ctx, names::INCIDENTS_INCIDENT_BILLING_UNRELEASED, payload).await;
+}
+
 /// `ReportReleasedEvent` from the stored report: the personnel with the computed compensation (the same numbers the
 /// report editor shows), the vehicles and the compensation kind of the keyword.
 async fn released_payload(ctx: &EventContext, report_id: Uuid, level: &str) -> ApiResult<Value> {

@@ -67,7 +67,7 @@ async fn nest_record(db: &Scratch, names: &[&str]) {
 async fn empty_database_gets_the_baseline_and_runs_again_without_change() {
     let Some(db) = Scratch::new().await else { return };
     let first = run(&db.url()).await.expect("first run");
-    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 3, vec![1, 2, 3]));
+    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 4, vec![1, 2, 3, 4]));
     for schema in APPLICATION_SCHEMAS {
         assert_eq!(db.count(&format!("select count(*) from pg_namespace where nspname = '{schema}'")).await, 1, "{schema}");
     }
@@ -85,7 +85,7 @@ async fn empty_database_gets_the_baseline_and_runs_again_without_change() {
     assert_eq!(db.count("select count(*) from core.saved_import").await, 0);
     let second = run(&db.url()).await.expect("second run");
     assert_eq!((second.kind, second.applied.len()), ("current", 0));
-    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 3);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 4);
     db.drop_database().await;
 }
 
@@ -100,7 +100,7 @@ async fn existing_schedules_become_saved_imports_with_the_former_fixed_mapping()
     )
     .await;
     let report = run(&db.url()).await.expect("upgrade");
-    assert_eq!((report.kind, report.version, report.applied.clone()), ("upgraded", 3, vec![3]));
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("upgraded", 4, vec![3, 4]));
     let row: (String, String, bool, bool, String, i16, i16, String, bool) = sqlx::query_as(
         "select name, profile, schedule_enabled, delete_missing, rhythm, weekday, hour, url, mapping->>'title' = 'SUMMARY' from core.saved_import",
     )
@@ -116,6 +116,58 @@ async fn existing_schedules_become_saved_imports_with_the_former_fixed_mapping()
     db.drop_database().await;
 }
 
+/// One incident with reports of the given statuses (the columns the schema requires, nothing else).
+async fn insert_incident(db: &Scratch, number: &str, statuses: &[&str], locked_at: Option<&str>) {
+    let incident = uuid::Uuid::now_v7();
+    db.exec(&format!(
+        "insert into incidents.incident (id, dispatch_number, alarm_keyword, alarmed_at, location)
+         values ('{incident}', '{number}', 'F1', '2026-06-01T10:00:00Z', '{{}}')"
+    ))
+    .await;
+    for (i, status) in statuses.iter().enumerate() {
+        let locked = locked_at.map_or("null".to_string(), |at| format!("'{at}'"));
+        db.exec(&format!(
+            "insert into incidents.report (id, incident_id, department_id, number, status, locked, locked_at, alarmed_at, returned_at, weather, acknowledgements)
+             values ('{}', '{incident}', 'dept-{i}', '{number}-{i}', '{status}', {}, {locked}, '2026-06-01T10:00:00Z', '2026-06-01T11:00:00Z', '{{}}', '{{}}')",
+            uuid::Uuid::now_v7(),
+            locked_at.is_some()
+        ))
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn reports_released_for_billing_become_compensation_releases_and_complete_incidents_are_released() {
+    let Some(db) = Scratch::new().await else { return };
+    run_with(&db.url(), &MIGRATIONS[..3], LEGACY_MIGRATIONS, APPLICATION_SCHEMAS).await.expect("state before the change");
+    // All reports released for billing: the incident is released as well, at the latest lock of its reports.
+    insert_incident(&db, "A-1", &["released-billing", "released-billing"], Some("2026-06-02T08:00:00Z")).await;
+    // Mixed: the incident is not released, only the billing reports convert.
+    insert_incident(&db, "B-1", &["released-billing", "released-compensation"], Some("2026-06-03T08:00:00Z")).await;
+    insert_incident(&db, "C-1", &["released-billing", "review"], None).await;
+    // Billing release without a lock time: the time of the migration. An incident without reports stays open.
+    insert_incident(&db, "D-1", &["released-billing"], None).await;
+    insert_incident(&db, "E-1", &[], None).await;
+    let report = run(&db.url()).await.expect("upgrade");
+    assert_eq!((report.version, report.applied.clone()), (4, vec![4]));
+    assert_eq!(db.count("select count(*) from incidents.report where status = 'released-billing'").await, 0);
+    assert_eq!(db.count("select count(*) from incidents.report where status = 'released-compensation'").await, 6);
+    assert_eq!(db.count("select count(*) from incidents.report where status = 'review'").await, 1);
+    let released = |number: &str| format!("select count(*) from incidents.incident where dispatch_number = '{number}' and billing_released_at is not null");
+    assert_eq!(db.count(&released("A-1")).await, 1);
+    assert_eq!(
+        db.count("select count(*) from incidents.incident where dispatch_number = 'A-1' and billing_released_at = '2026-06-02T08:00:00Z' and billing_released_by is null").await,
+        1
+    );
+    for number in ["B-1", "C-1", "E-1"] {
+        assert_eq!(db.count(&released(number)).await, 0, "{number}");
+    }
+    assert_eq!(db.count("select count(*) from incidents.incident where dispatch_number = 'D-1' and billing_released_at > now() - interval '1 hour'").await, 1);
+    // The locks stay as they were.
+    assert_eq!(db.count("select count(*) from incidents.report where locked").await, 4);
+    db.drop_database().await;
+}
+
 #[tokio::test]
 async fn database_of_the_nest_server_is_taken_over_without_change() {
     let Some(db) = Scratch::new().await else { return };
@@ -124,7 +176,7 @@ async fn database_of_the_nest_server_is_taken_over_without_change() {
     nest_record(&db, LEGACY_MIGRATIONS).await;
     let tables = db.count("select count(*) from pg_class where relkind = 'r'").await;
     let report = run(&db.url()).await.expect("takeover");
-    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 3, vec![1, 2, 3]));
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 4, vec![1, 2, 3, 4]));
     // The version table and the table of the second migration are new; the Nest record stays.
     assert_eq!(db.count("select count(*) from pg_class where relkind = 'r'").await, tables + 4);
     assert_eq!(db.count("select count(*) from public.forga_migrations").await, 18);
@@ -206,6 +258,6 @@ async fn parallel_starts_migrate_once() {
     let kinds: Vec<&str> = results.iter().map(|r| r.as_ref().expect("run").kind).collect();
     assert_eq!(kinds.iter().filter(|k| **k == "fresh").count(), 1, "{kinds:?}");
     assert_eq!(kinds.iter().filter(|k| **k == "current").count(), 3, "{kinds:?}");
-    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 3);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 4);
     db.drop_database().await;
 }

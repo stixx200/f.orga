@@ -31,7 +31,7 @@ use uuid::Uuid;
 use crate::access::{
     actor, assert_not_led, assert_write, bad, can_review, can_see_injuries, conflict, covers, forbidden_any,
     forbidden_code, incident_owner, incident_reports, incident_visible, load_report, may_mark_retention, needs_step_up,
-    settings, statistics_access, ReportRow, StatisticsAccess, COSTS, DELETE_REPORT, READ, RELEASE, REVIEW, UNLOCK,
+    statistics_access, ReportRow, StatisticsAccess, COSTS, DELETE_REPORT, READ, RELEASE, REVIEW, UNLOCK,
     WRITE,
 };
 use crate::content::{
@@ -45,7 +45,7 @@ use crate::{incident_value, report_value};
 const INCIDENT: &str = "incidents.incident";
 
 /// Nest never sets these on creation (`undefined`), so the first history entry does not list them.
-const INCIDENT_UNSET: &[&str] = &["chargeable", "chargeableReason", "notes", "statistics", "retentionSpecial", "anonymizedAt"];
+const INCIDENT_UNSET: &[&str] = &["chargeable", "chargeableReason", "notes", "statistics", "retentionSpecial", "anonymizedAt", "billingReleasedAt", "billingReleasedBy"];
 const REPORT_UNSET: &[&str] = &[
     "status",
     "locked",
@@ -87,6 +87,8 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/incidents/incidents/{id}/retention", put(update_retention))
         .route("/api/incidents/incidents/{id}/costs", put(update_costs))
         .route("/api/incidents/incidents/{id}/reports", post(add_report))
+        .route("/api/incidents/incidents/{id}/billing-release", post(release_incident_billing))
+        .route("/api/incidents/incidents/{id}/billing-unrelease", post(unrelease_incident_billing))
         .route("/api/incidents/reports/release", post(release_many))
         .route("/api/incidents/reports/republish", post(republish))
         .route("/api/incidents/reports/{id}", put(update_report).delete(delete_report))
@@ -122,6 +124,16 @@ async fn authorize(auth: &AuthState, jar: &CookieJar, headers: &HeaderMap, permi
     let user = require_user(auth, jar, headers).await?;
     require_csrf_for(&user, headers)?;
     require_permission(auth, &user, permission).await?;
+    Ok(user)
+}
+
+/// Like [`authorize`] for several permissions of which one is enough (`auth.forbidden` names all of them).
+async fn authorize_any(auth: &AuthState, jar: &CookieJar, headers: &HeaderMap, permissions: &[&str]) -> ApiResult<AuthedUser> {
+    let user = require_user(auth, jar, headers).await?;
+    require_csrf_for(&user, headers)?;
+    if !permissions.iter().any(|p| AuthState::can(&user, p)) {
+        return Err(forbidden_any(permissions));
+    }
     Ok(user)
 }
 
@@ -187,6 +199,7 @@ pub(crate) async fn incident_response(auth: &AuthState, user: &AuthedUser, id: U
         .map(|r| (r.department_id.clone(), r.unit.clone(), r.status.clone(), r.locked))
         .collect();
     let editable = dto["statisticsEditable"].as_bool().unwrap_or(false)
+        && dto["billingReleasedAt"].is_null()
         && statistics_access(user, &tuples) == StatisticsAccess::Write;
     dto["statisticsEditable"] = json!(editable);
     dto["retentionSpecialEditable"] = json!(may_mark_retention(user, &reports));
@@ -824,12 +837,13 @@ struct IncidentRow {
     alarmed_at: DateTime<Utc>,
     version: i32,
     anonymized_at: Option<DateTime<Utc>>,
+    billing_released_at: Option<DateTime<Utc>>,
 }
 
 /// The incident for a reader (no readable report: 404), locked for update.
 async fn load_incident(conn: &mut PgConnection, user: &AuthedUser, id: &str) -> ApiResult<(IncidentRow, Vec<ReportRow>)> {
     let id = parse_id(id)?;
-    let row = sqlx::query("select id, dispatch_number, alarmed_at, version, anonymized_at from incidents.incident where id = $1 for update")
+    let row = sqlx::query("select id, dispatch_number, alarmed_at, version, anonymized_at, billing_released_at from incidents.incident where id = $1 for update")
         .bind(id)
         .fetch_optional(&mut *conn)
         .await?
@@ -845,6 +859,7 @@ async fn load_incident(conn: &mut PgConnection, user: &AuthedUser, id: &str) -> 
             alarmed_at: row.get("alarmed_at"),
             version: row.get("version"),
             anonymized_at: row.get("anonymized_at"),
+            billing_released_at: row.get("billing_released_at"),
         },
         reports,
     ))
@@ -856,6 +871,20 @@ async fn touch_incident(conn: &mut PgConnection, actor: &HistoryActor, id: Uuid,
         return Ok(true);
     }
     Ok(false)
+}
+
+/// While the incident is released for billing, nothing that feeds the cost recovery changes (costs, statistics,
+/// reports, unlocking a report): the release is taken back first.
+async fn assert_billing_open(conn: &mut PgConnection, incident_id: Uuid) -> ApiResult<()> {
+    let released: Option<DateTime<Utc>> = sqlx::query_scalar("select billing_released_at from incidents.incident where id = $1")
+        .bind(incident_id)
+        .fetch_optional(conn)
+        .await?
+        .flatten();
+    if released.is_some() {
+        return Err(conflict("incidents.incidentBillingReleased", json!({})));
+    }
+    Ok(())
 }
 
 /// Moves the alarm time of the reports that still start with the old alarm time of the incident, and with it the
@@ -1107,6 +1136,9 @@ async fn update_statistics(
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
     let (incident, reports) = load_incident(&mut tx, &user, &id).await?;
+    if incident.billing_released_at.is_some() {
+        return Err(conflict("incidents.incidentBillingReleased", json!({})));
+    }
     let tuples: Vec<_> = reports
         .iter()
         .map(|r| (r.department_id.clone(), r.unit.clone(), r.status.clone(), r.locked))
@@ -1208,7 +1240,8 @@ async fn update_retention(
     ok(incident_response(&auth, &user, incident.id).await?)
 }
 
-/// Costs and notes apply to the whole incident, not to one report; also after the reports are released.
+/// Costs and notes apply to the whole incident, not to one report; also after the reports are released, but not
+/// while the incident is released for billing.
 async fn update_costs(
     State(auth): State<AuthState>,
     jar: CookieJar,
@@ -1234,6 +1267,7 @@ async fn update_costs(
         .await?;
     let Some(current) = current else { return Err(not_found()) };
     assert_version(current, version)?;
+    assert_billing_open(&mut tx, incident_id).await?;
     let before = history::load_fields(&mut tx, INCIDENT, incident_id, &[], &[]).await?.unwrap_or_default();
     sqlx::query("update incidents.incident set chargeable = $2, chargeable_reason = $3, notes = $4 where id = $1")
         .bind(incident_id)
@@ -1274,6 +1308,7 @@ async fn add_report(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(not_found)?;
+    assert_billing_open(&mut tx, incident_id).await?;
     let exists: bool = sqlx::query_scalar("select exists(select 1 from incidents.report where incident_id = $1 and department_id = $2)")
         .bind(incident_id)
         .bind(&department)
@@ -1972,21 +2007,17 @@ async fn tell_author_inner(
     Ok(())
 }
 
-/// Releases for compensation or for billing (which includes compensation). Errors block; releasing acknowledges the
-/// remaining warnings. The report gets locked.
-async fn release_report(auth: &AuthState, user: &AuthedUser, id: &str, level: &str) -> ApiResult<Uuid> {
-    let target = if level == "billing" { "released-billing" } else { "released-compensation" };
+/// Releases a report for compensation (the payout is based on the report). Errors block; releasing acknowledges the
+/// remaining warnings. The report gets locked. The release for billing is a separate act on the incident
+/// ([`release_incident_billing`]).
+async fn release_report(auth: &AuthState, user: &AuthedUser, id: &str) -> ApiResult<Uuid> {
+    let level = "compensation";
+    let target = "released-compensation";
     let actor = actor(user);
     let mut tx = auth.db.pool.begin().await?;
     let report = load_report(&mut tx, user, id).await?;
-    let config = settings(&auth.db.pool).await?;
-    if level == "compensation" && config.get("compensationRelease").and_then(Value::as_bool) == Some(false) {
-        return Err(bad("incidents.compensationReleaseDisabled", json!({})));
-    }
-    // Only submitted reports are released (drafts are submitted first, with their warnings explained); billing also
-    // follows the release for compensation.
-    let allowed: &[&str] = if level == "billing" { &["review", "released-compensation"] } else { &["review"] };
-    if !allowed.contains(&report.status.as_str()) {
+    // Only submitted reports are released (drafts are submitted first, with their warnings explained).
+    if report.status != "review" {
         return Err(conflict("incidents.invalidTransition", from_status(&report)));
     }
     assert_not_led(&auth.db.pool, &report).await?;
@@ -2035,11 +2066,11 @@ async fn release_report(auth: &AuthState, user: &AuthedUser, id: &str, level: &s
     Ok(report.id)
 }
 
-fn release_level(body: &Value) -> ApiResult<String> {
+/// A report is released for compensation only; `level` may be sent (`compensation`) but nothing else is accepted.
+fn release_level(body: &Value) -> ApiResult<()> {
     match body.get("level").and_then(Value::as_str) {
-        Some(level @ ("compensation" | "billing")) => Ok(level.to_string()),
-        Some(_) => Err(invalid("level", "Invalid option: expected one of \"compensation\"|\"billing\"")),
-        None => Err(invalid("level", "Invalid option: expected one of \"compensation\"|\"billing\"")),
+        None | Some("compensation") => Ok(()),
+        Some(_) => Err(invalid("level", "Invalid option: expected \"compensation\"")),
     }
 }
 
@@ -2051,8 +2082,8 @@ async fn release(
     Json(body): Json<Value>,
 ) -> Reply {
     let user = authorize(&auth, &jar, &headers, RELEASE).await?;
-    let level = release_level(&body)?;
-    let id = release_report(&auth, &user, &id, &level).await?;
+    release_level(&body)?;
+    let id = release_report(&auth, &user, &id).await?;
     ok(report_response(&auth, &user, id).await?)
 }
 
@@ -2074,7 +2105,7 @@ async fn release_many(
     Json(body): Json<Value>,
 ) -> Reply {
     let user = authorize(&auth, &jar, &headers, RELEASE).await?;
-    let level = release_level(&body)?;
+    release_level(&body)?;
     let ids = body
         .get("reportIds")
         .and_then(Value::as_array)
@@ -2093,7 +2124,7 @@ async fn release_many(
     let mut released = Vec::new();
     let mut failed = Vec::new();
     for id in unique {
-        match release_report(&auth, &user, &id, &level).await {
+        match release_report(&auth, &user, &id).await {
             Ok(_) => released.push(json!(id)),
             Err(error) => failed.push(json!({ "reportId": id, "code": error_code(&error) })),
         }
@@ -2102,7 +2133,7 @@ async fn release_many(
         &auth,
         &user,
         "incidents.reports-released",
-        json!({ "level": level, "released": released.len(), "failed": failed }),
+        json!({ "level": "compensation", "released": released.len(), "failed": failed }),
     )
     .await?;
     ok(json!({ "released": released, "failed": failed }))
@@ -2130,14 +2161,14 @@ async fn republish(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
         _ => return Err(invalid("from", "Invalid ISO date")),
     };
     let rows = sqlx::query_as::<_, (Uuid, String)>(
-        "select id, status from incidents.report where status in ('released-compensation', 'released-billing') and alarmed_at >= $1 and alarmed_at < $2 order by alarmed_at",
+        "select id, status from incidents.report where status = 'released-compensation' and alarmed_at >= $1 and alarmed_at < $2 order by alarmed_at",
     )
     .bind(start)
     .bind(end)
     .fetch_all(&auth.db.pool)
     .await?;
-    for (id, status) in &rows {
-        events::publish_released(&auth, *id, if status == "released-billing" { "billing" } else { "compensation" }).await;
+    for (id, _) in &rows {
+        events::publish_released(&auth, *id, "compensation").await;
     }
     ok(json!({ "reports": rows.len() }))
 }
@@ -2180,7 +2211,107 @@ async fn take_over(
     ok(report_response(&auth, &user, report.id).await?)
 }
 
-/// Lifts the lock; a locked draft can only go back to `draft`, a released report to `review` or `draft`.
+/// The statistics guard of the incident release for billing: statistics belong to the incident, so the release waits
+/// for them where they are required (setting `statisticsRequired`, exclusion per incident).
+// TODO(incident-statistics): the guard `incidents.statisticsMissing` is developed on `fix/incident-statistics-finding`
+// (now on the release of the primary report). When that branch is merged, move the check into this function and remove
+// it from `release_report`; the call site below stays as it is.
+async fn assert_statistics_present(_conn: &mut PgConnection, _incident_id: Uuid) -> ApiResult<()> {
+    Ok(())
+}
+
+/// Releases the incident for billing (Kostenersatz): all reports of the incident must be released for compensation,
+/// and there is at least one. Releasers (`incidents.reports.release`, brigade-wide) do it; the reports are locked and
+/// nothing that feeds the cost recovery changes until the release is taken back. Publishes
+/// `incidents.incident.billing-released`.
+async fn release_incident_billing(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Reply {
+    let user = authorize(&auth, &jar, &headers, RELEASE).await?;
+    let actor = actor(&user);
+    let mut tx = auth.db.pool.begin().await?;
+    let (incident, reports) = load_incident(&mut tx, &user, &id).await?;
+    if incident.billing_released_at.is_some() {
+        return Err(conflict("incidents.incidentBillingReleased", json!({})));
+    }
+    let open: Vec<Value> = reports
+        .iter()
+        .filter(|r| r.status != "released-compensation")
+        .map(|r| json!({ "reportId": r.id.to_string(), "reportNumber": r.number, "status": r.status }))
+        .collect();
+    if reports.is_empty() || !open.is_empty() {
+        return Err(conflict("incidents.reportsNotReleased", json!({ "reports": open })));
+    }
+    assert_statistics_present(&mut tx, incident.id).await?;
+    let before = history::load_fields(&mut tx, INCIDENT, incident.id, &[], &[]).await?.unwrap_or_default();
+    sqlx::query("update incidents.incident set billing_released_at = now(), billing_released_by = $2 where id = $1")
+        .bind(incident.id)
+        .bind(&user.display_name)
+        .execute(&mut *tx)
+        .await?;
+    touch_incident(&mut tx, &actor, incident.id, &before).await?;
+    // Locked like every released report, reports released earlier without a lock included.
+    for report in reports.iter().filter(|r| !r.locked) {
+        let before = history::load_fields(&mut tx, REPORT, report.id, REPORT_RENAMES, &[]).await?.unwrap_or_default();
+        sqlx::query("update incidents.report set locked = true, locked_by = $2, locked_at = now() where id = $1")
+            .bind(report.id)
+            .bind(&user.display_name)
+            .execute(&mut *tx)
+            .await?;
+        touch_report(&mut tx, &actor, report.id, &before).await?;
+    }
+    tx.commit().await?;
+    audit(
+        &auth,
+        &user,
+        "incidents.incident-billing-released",
+        json!({ "incidentId": incident.id.to_string(), "dispatchNumber": incident.dispatch_number, "reports": reports.len() }),
+    )
+    .await?;
+    events::publish_billing_released(&auth, incident.id, &incident.dispatch_number).await;
+    ok(incident_response(&auth, &user, incident.id).await?)
+}
+
+/// Takes the release of the incident for billing back (with a reason): costs, statistics and the reports can be
+/// changed again (the reports stay released for compensation until they are unlocked one by one). Publishes
+/// `incidents.incident.billing-unreleased`.
+async fn unrelease_incident_billing(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Reply {
+    let user = authorize_any(&auth, &jar, &headers, &[UNLOCK, RELEASE]).await?;
+    let reason = require_text(&body, "reason")?;
+    let actor = actor(&user);
+    let mut tx = auth.db.pool.begin().await?;
+    let (incident, _) = load_incident(&mut tx, &user, &id).await?;
+    if incident.billing_released_at.is_none() {
+        return Err(conflict("incidents.incidentNotBillingReleased", json!({})));
+    }
+    let before = history::load_fields(&mut tx, INCIDENT, incident.id, &[], &[]).await?.unwrap_or_default();
+    sqlx::query("update incidents.incident set billing_released_at = null, billing_released_by = null where id = $1")
+        .bind(incident.id)
+        .execute(&mut *tx)
+        .await?;
+    touch_incident(&mut tx, &actor, incident.id, &before).await?;
+    tx.commit().await?;
+    audit(
+        &auth,
+        &user,
+        "incidents.incident-billing-unreleased",
+        json!({ "incidentId": incident.id.to_string(), "dispatchNumber": incident.dispatch_number, "reason": reason }),
+    )
+    .await?;
+    events::publish_billing_unreleased(&auth, incident.id, &incident.dispatch_number, &reason).await;
+    ok(incident_response(&auth, &user, incident.id).await?)
+}
+
+/// Lifts the lock (the holders of `incidents.reports.unlock` and the releasers, who locked the report by releasing it); a locked draft can only go back to `draft`, a released report to `review` or `draft`.
 async fn unlock(
     State(auth): State<AuthState>,
     jar: CookieJar,
@@ -2188,7 +2319,7 @@ async fn unlock(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Reply {
-    let user = authorize(&auth, &jar, &headers, UNLOCK).await?;
+    let user = authorize_any(&auth, &jar, &headers, &[UNLOCK, RELEASE]).await?;
     let reason = require_text(&body, "reason")?;
     let to_status = match body.get("toStatus").and_then(Value::as_str) {
         None => "review",
@@ -2201,6 +2332,8 @@ async fn unlock(
     if !report.locked && !report.released() {
         return Err(conflict("incidents.notLocked", json!({})));
     }
+    // The incident release for billing rests on the released reports: take it back first.
+    assert_billing_open(&mut tx, report.incident_id).await?;
     // A locked draft was never submitted: it stays a draft, so submitting and its warnings are not skipped.
     if report.status == "draft" && to_status != "draft" {
         return Err(conflict("incidents.invalidTransition", from_status(&report)));

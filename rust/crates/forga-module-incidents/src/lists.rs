@@ -30,7 +30,7 @@ const SELF: &str = "incidents.self";
 const COMPENSATION_EXPORT: &str = "incidents.compensation.export";
 const PRIVACY_MANAGE: &str = "privacy.manage";
 
-const RELEASED: &[&str] = &["released-compensation", "released-billing"];
+const RELEASED: &[&str] = &["released-compensation"];
 
 const PERSONNEL_RULES: &[&str] = &[
     "no-personnel",

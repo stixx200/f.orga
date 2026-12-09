@@ -262,8 +262,7 @@ async fn describe_person(pool: PgPool, person_id: String, ctx: DescribeContext) 
         let status = |s: &str| match s {
             "draft" => ctx.t("Entwurf", "draft"),
             "review" => ctx.t("zur Prüfung", "in review"),
-            "released-compensation" => ctx.t("freigegeben (Entschädigung)", "released (compensation)"),
-            "released-billing" => ctx.t("freigegeben (Abrechnung)", "released (billing)"),
+            "released-compensation" => ctx.t("freigegeben", "released"),
             _ => s.to_string(),
         };
         blocks.push(PersonDataBlock::Table {

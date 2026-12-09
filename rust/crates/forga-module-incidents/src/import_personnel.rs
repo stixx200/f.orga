@@ -3,9 +3,12 @@
 //! One row per person and report. Incident = dispatch number, report = department (operational departments only) or
 //! brigade-wide unit (e.g. duty officer) + incident number + begin. Release status, primary report and statistics have
 //! columns of their own. Importing again only replaces reports nobody has edited since (`managed_by` set).
-//! A report is locked only when its status is `released-billing`; a re-import sets the lock from the source status
-//! (it also lifts the lock when the source took the billing release back), because any action of a person in f.orga
-//! clears `managed_by` and the report is then no longer touched.
+//! The source status has three values: draft, released for compensation, released for billing. A report is released
+//! for compensation (and locked) from either release status; the release for billing exists in f.orga on the incident
+//! only: it is set when every imported report of the incident is released for billing in the source and every report
+//! of the incident is released. A re-import sets status, lock and incident release from the source (it also lifts them
+//! when the source took a release back, but never a release a person made in f.orga), because any action of a person in
+//! f.orga clears `managed_by` and the report is then no longer touched.
 //!
 //! The import runs in one transaction: an apply is taken over completely or not at all, a dry run executes the same
 //! statements and rolls them back, so the preview shows what the apply would do (numbers, primary reports, …).
@@ -313,8 +316,10 @@ fn statistics_of(values: &HashMap<String, String>) -> (Option<Value>, Option<Val
     (Some(Value::Object(stats)), None)
 }
 
-/// Release status from a code (`draft`, `released-compensation`, `released-billing`) or its name; other texts by their
-/// words ("… zur Abrechnung freigegeben", "Entschädigung …"), else a draft.
+/// Release status of the SOURCE from a code (`draft`, `released-compensation`, `released-billing`) or its name; other
+/// texts by their words ("… zur Abrechnung freigegeben", "Entschädigung …"), else a draft. The report gets
+/// [`report_status`] of it; `released-billing` additionally feeds the release of the incident.
+
 fn status_of(text: &str) -> &'static str {
     let value = text.trim();
     for code in ["draft", "released-compensation", "released-billing"] {
@@ -338,6 +343,11 @@ fn status_of(text: &str) -> &'static str {
     } else {
         "draft"
     }
+}
+
+/// Status of the f.orga report for a source status: every release is a release for compensation.
+fn report_status(source: &str) -> &'static str {
+    if source == "draft" { "draft" } else { "released-compensation" }
 }
 
 /// Weather as JSON of the row (MP-Feuer): `{ influence, conditions }`.
@@ -672,8 +682,7 @@ async fn announce_releases(ctx: &EventContext, before: &HashMap<Uuid, Option<Str
             let Ok(mut conn) = ctx.pool().acquire().await else { continue };
             let Ok(current) = release_signature(&mut conn, report_id).await else { continue };
             if Some(&current) != previous.as_ref() {
-                let level = if status == "released-billing" { "billing" } else { "compensation" };
-                events::publish_released_ctx(ctx, report_id, level).await;
+                events::publish_released_ctx(ctx, report_id, "compensation").await;
             }
         } else if was_released {
             events::publish_unlocked_ctx(ctx, report_id, incident_id, "mp-feuer").await;
@@ -835,6 +844,8 @@ async fn run_personnel(
     let mut historized_incidents: HashSet<Uuid> = HashSet::new();
     // Released state of each replaced report before the import (`None`: new), for the events after it.
     let mut before_release: HashMap<Uuid, Option<String>> = HashMap::new();
+    // Per incident: are all imported reports released for billing in the source?
+    let mut incident_billing: HashMap<Uuid, bool> = HashMap::new();
 
     // One report per department (or unit), incident number and begin.
     let mut group_keys: Vec<String> = Vec::new();
@@ -1174,7 +1185,10 @@ async fn run_personnel(
             };
             let end = time(f("end"));
             let end_time = end.unwrap_or(begin + Duration::hours(1));
-            let status = status_of(f("status"));
+            let source_status = status_of(f("status"));
+            let status = report_status(source_status);
+            let all_billing = incident_billing.entry(incident_id).or_insert(true);
+            *all_billing = *all_billing && source_status == "released-billing";
             // "Verlauf" may be a short picklist value and "Bericht" the free text; both become the course of actions.
             let actions = [f("actions"), f("narrative"), f("remark")].iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
             let (statistics, statistics_message) = statistics_of(first);
@@ -1183,8 +1197,8 @@ async fn run_personnel(
             }
             let returned_at = if end_time > begin { end_time } else { begin + Duration::hours(1) };
             let departed_at = time(f("departed"));
-            // Only a report released for billing is locked; every other status stays editable in f.orga.
-            let locked = locks_on_import(status);
+            // A released report is locked; a draft stays editable in f.orga.
+            let locked = locks_on_import(source_status);
 
             // Chargeable applies to the whole incident; one department's report marking it is enough.
             if yes(f("chargeable")) {
@@ -1559,10 +1573,23 @@ async fn run_personnel(
         }
     }
 
+    let mut billing_changes: Vec<(Uuid, String, bool)> = Vec::new();
+    for (incident_id, all_billing) in &incident_billing {
+        if let Some(change) = sync_incident_billing(&mut tx, &actor, *incident_id, *all_billing, locked_by_label).await? {
+            billing_changes.push(change);
+        }
+    }
     if dry_run {
         tx.rollback().await.map_err(internal)?;
     } else {
         tx.commit().await.map_err(internal)?;
+        for (incident_id, dispatch_number, released) in &billing_changes {
+            if *released {
+                events::publish_billing_released_ctx(&events_ctx, *incident_id, dispatch_number).await;
+            } else {
+                events::publish_billing_unreleased_ctx(&events_ctx, *incident_id, dispatch_number, label_reason(locked_by_label)).await;
+            }
+        }
         // Other modules hear of new incidents and MP-Feuer releases only after the commit (Nest `announce`).
         for incident_id in &created_incidents {
             events::publish_created_ctx(&events_ctx, *incident_id, "import", &[], None).await;
@@ -1614,9 +1641,65 @@ async fn insert_vehicle(
     Ok(())
 }
 
-/// Only a report released for billing is locked by the import; every other status stays editable.
-fn locks_on_import(status: &str) -> bool {
-    status == "released-billing"
+/// The import locks every released report (a source release for compensation or for billing); drafts stay editable.
+fn locks_on_import(source_status: &str) -> bool {
+    source_status != "draft"
+}
+
+fn label_reason(label: &str) -> &'static str {
+    if label == "MP-Feuer" { "mp-feuer" } else { "import" }
+}
+
+/// Sets or lifts the release of the incident for billing from the source: released when all imported reports are
+/// released for billing there and all reports of the incident are released here; an import lifts only the release it
+/// made itself (`billing_released_by` is its label), never one a person made. Returns what changed
+/// (incident, dispatch number, now released) for the event after the commit.
+async fn sync_incident_billing(
+    tx: &mut PgConnection,
+    actor: &HistoryActor,
+    incident_id: Uuid,
+    all_billing: bool,
+    label: &str,
+) -> Result<Option<(Uuid, String, bool)>, ImportRunError> {
+    let row = sqlx::query("select dispatch_number, billing_released_at, billing_released_by from incidents.incident where id = $1")
+        .bind(incident_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let dispatch_number: String = row.get("dispatch_number");
+    let current: Option<DateTime<Utc>> = row.get("billing_released_at");
+    let by: Option<String> = row.get("billing_released_by");
+    let statuses: Vec<String> = sqlx::query_scalar("select status from incidents.report where incident_id = $1")
+        .bind(incident_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let want = all_billing && !statuses.is_empty() && statuses.iter().all(|s| s == "released-compensation");
+    let change = match (want, current.is_some()) {
+        (true, false) => true,
+        (false, true) => matches!(by.as_deref(), Some("MP-Feuer") | Some("Import")),
+        _ => false,
+    };
+    if !change {
+        return Ok(None);
+    }
+    let before = history::load_fields(&mut *tx, INCIDENT, incident_id, &[], &[]).await.map_err(internal)?.unwrap_or_default();
+    if want {
+        sqlx::query("update incidents.incident set billing_released_at = now(), billing_released_by = $2, version = version + 1 where id = $1")
+            .bind(incident_id)
+            .bind(label)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+    } else {
+        sqlx::query("update incidents.incident set billing_released_at = null, billing_released_by = null, version = version + 1 where id = $1")
+            .bind(incident_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+    }
+    let _ = history::record_updated(&mut *tx, actor, INCIDENT, incident_id, None, &before, &[]).await.map_err(internal)?;
+    Ok(Some((incident_id, dispatch_number, want)))
 }
 
 #[cfg(test)]
@@ -1647,12 +1730,14 @@ mod tests {
     }
 
     #[test]
-    fn locks_only_reports_released_for_billing() {
-        for text in ["", "Entwurf", "Freigabe Entschädigung", "Entschädigung ok", "irgendwas Unbekanntes"] {
+    fn locks_every_released_report_and_releases_for_compensation_only() {
+        for text in ["", "Entwurf", "irgendwas Unbekanntes"] {
             assert!(!locks_on_import(status_of(text)), "{text}");
+            assert_eq!(report_status(status_of(text)), "draft", "{text}");
         }
-        for text in ["Freigabe Abrechnung", "zur Abrechnung freigegeben", "released-billing"] {
+        for text in ["Freigabe Entschädigung", "Entschädigung ok", "Freigabe Abrechnung", "zur Abrechnung freigegeben", "released-billing"] {
             assert!(locks_on_import(status_of(text)), "{text}");
+            assert_eq!(report_status(status_of(text)), "released-compensation", "{text}");
         }
     }
 
