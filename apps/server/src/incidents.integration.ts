@@ -417,6 +417,8 @@ const reportOf = async (dispatch: string) => {
   return (await get(`/incidents/reports/${id}`)).body as { id: string; status: string; locked: boolean; lockedBy: string | null; lockedAt: string | null; managedBy: string | null };
 };
 
+const messagesOf = (body: { rows: { messages: { code: string }[] }[] }) => body.rows.flatMap((r) => r.messages.map((m) => m.code));
+
 const incidentOf = async (dispatch: string) => {
   const list = (await get('/incidents/incidents?from=2025-10-22&to=2025-10-22')).body as { dispatchNumber: string; id: string; billingReleasedAt: string | null; billingReleasedBy: string | null }[];
   return list.find((i) => i.dispatchNumber === dispatch)!;
@@ -563,7 +565,6 @@ describe('Import of incident personnel (table)', () => {
     expect(await reportOf('2025-661')).toMatchObject({ status: 'review', locked: false });
 
     // An incident a person released is not touched by a re-import: nothing changes, the rows say so.
-    const messagesOf = (body: { rows: { messages: { code: string }[] }[] }) => body.rows.flatMap((r) => r.messages.map((m) => m.code));
     const humanReleased = await incidentOf('2025-662');
     await post(`/incidents/incidents/${humanReleased.id}/billing-release`, {}).expect(200);
     expect((await reportOf('2025-662')).managedBy).toBeNull();
@@ -1418,17 +1419,18 @@ describe('release of the incident', () => {
   });
 });
 
-describe('who releases and unlocks, and concurrent actions', () => {
-  const releasedIncident = async (dispatchNumber: string, hour: string) => {
-    const incident = (await post('/incidents/incidents', { dispatchNumber, alarmKeyword: 'B1', alarmedAt: aug(`${hour}:00`), location: { street: 'Mühlweg', city: 'Ahornfeld' }, departmentIds: [ids.musterstadt] }).expect(201)).body;
-    await setStatistics(incident.id).then((r) => expect(r.status).toBe(200));
-    const reportId = incident.reports[0].id as string;
-    await save(reportId, content([{ personId: ids.max, vehicleId: ids.lf }], { times: { alarmedAt: aug(`${hour}:00`), returnedAt: aug(`${hour}:45`) } })).expect(200);
-    await post(`/incidents/reports/${reportId}/submit`, {}).expect(200);
-    await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
-    return { id: incident.id as string, reportId };
-  };
+/** An incident of its own hour with one released report. */
+const releasedIncident = async (dispatchNumber: string, hour: string) => {
+  const incident = (await post('/incidents/incidents', { dispatchNumber, alarmKeyword: 'B1', alarmedAt: aug(`${hour}:00`), location: { street: 'Mühlweg', city: 'Ahornfeld' }, departmentIds: [ids.musterstadt] }).expect(201)).body;
+  await setStatistics(incident.id).then((r) => expect(r.status).toBe(200));
+  const reportId = incident.reports[0].id as string;
+  await save(reportId, content([{ personId: ids.max, vehicleId: ids.lf }], { times: { alarmedAt: aug(`${hour}:00`), returnedAt: aug(`${hour}:45`) } })).expect(200);
+  await post(`/incidents/reports/${reportId}/submit`, {}).expect(200);
+  await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
+  return { id: incident.id as string, reportId };
+};
 
+describe('who releases and unlocks, and concurrent actions', () => {
   it('lets a releaser release, unlock and take back; a holder of the unlock permission only unlocks and takes back', async () => {
     const role = (await post('/core/roles', { name: 'Nur Entsperren', permissions: [], permissionsAllDepartments: ['incidents.reports.read', 'incidents.reports.unlock'] }).expect(201)).body.id;
     await post('/core/users', { username: 'entsperrer', displayName: 'Entsperrer Test', password: 'auch-sehr-geheim', roles: [{ roleId: role, departmentId: null }] }).expect(201);
@@ -1444,7 +1446,6 @@ describe('who releases and unlocks, and concurrent actions', () => {
     expect((await post(`/incidents/incidents/${id}/billing-unrelease`, { reason: 'Korrektur' }, unlocker).expect(200)).body.billingReleasedAt).toBeNull();
     await post(`/incidents/reports/${reportId}/unlock`, { reason: 'Korrektur' }, unlocker).expect(200);
     // A pure releaser (no unlock permission) unlocks a released report as well, and writers cannot.
-    await post(`/incidents/reports/${reportId}/submit`, {}).expect(200);
     await post(`/incidents/reports/${reportId}/release`, {}, releaser).expect(200);
     await post(`/incidents/reports/${reportId}/unlock`, { reason: 'Nochmal' }, writer).expect(403);
     expect((await post(`/incidents/reports/${reportId}/unlock`, { reason: 'Nochmal' }, releaser).expect(200)).body).toMatchObject({ status: 'review', locked: false });
