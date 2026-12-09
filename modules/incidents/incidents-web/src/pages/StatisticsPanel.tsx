@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, NumberInput, Radio, SimpleGrid, Stack, Text, Title } from '@mantine/core';
+import { Button, Checkbox, Group, NumberInput, Radio, SimpleGrid, Stack, Switch, Text, TextInput, Title } from '@mantine/core';
 import { useState } from 'react';
 import { type Incident, type IncidentStatisticsInput, TechnicalCategory } from '@forga/incidents-contracts';
 import { send, useTranslation } from '@forga/web-sdk';
@@ -30,10 +30,21 @@ export function StatisticsPanel({ incident }: { incident: Incident }) {
     (statistics: Statistics | null) => send<Incident>('PUT', `incidents/incidents/${incident.id}/statistics`, { statistics, version: incident.version }),
     {
       success: t('statistics.saved'),
-      // The findings of the primary report depend on the statistics of the incident.
+      // The release of the primary report depends on the statistics of the incident.
       invalidate: [keys.incidents, ['incidents', 'reports']],
       onSuccess: () => setDraft(null),
     },
+  );
+  const [exclusion, setExclusion] = useState<{ excluded: boolean; reason: string } | null>(null);
+  const exclude = useAction(
+    (input: { excluded: boolean; reason: string }) =>
+      send<Incident>('PUT', `incidents/incidents/${incident.id}/statistics`, {
+        statistics: incident.statistics,
+        version: incident.version,
+        statisticsExcluded: input.excluded,
+        statisticsExcludedReason: input.reason,
+      }),
+    { success: t('statistics.saved'), invalidate: [keys.incidents, ['incidents', 'reports']], onSuccess: () => setExclusion(null) },
   );
   const editable = incident.statisticsEditable;
   const disabled = !editable;
@@ -71,6 +82,24 @@ export function StatisticsPanel({ incident }: { incident: Incident }) {
       <Stack gap="lg">
         <Text size="xs" c="dimmed">{t(editable ? 'statistics.hint' : 'statistics.readOnly')}</Text>
         {!incident.statisticsCounted && <Notice kind="info">{t('statistics.notCounted')}</Notice>}
+        {incident.statisticsExcluded && (
+          <Notice kind="info">{incident.statisticsExcludedReason ? t('statistics.excludedWithReason', { reason: incident.statisticsExcludedReason }) : t('statistics.excluded')}</Notice>
+        )}
+        {incident.statisticsExcludable && (
+          <Stack gap="xs">
+            <Switch
+              label={t('statistics.excludeLabel')}
+              description={t('statistics.excludeHint')}
+              checked={(exclusion ?? { excluded: incident.statisticsExcluded }).excluded}
+              onChange={(e) => setExclusion({ excluded: e.currentTarget.checked, reason: exclusion?.reason ?? incident.statisticsExcludedReason })}
+            />
+            {exclusion?.excluded && (
+              <TextInput label={t('statistics.excludeReason')} required maxLength={200} value={exclusion.reason} onChange={(e) => setExclusion({ ...exclusion, reason: e.currentTarget.value })} />
+            )}
+            {exclusion && <Group><Button size="xs" loading={exclude.isPending} disabled={exclusion.excluded && !exclusion.reason.trim()} onClick={() => exclude.mutate(exclusion)}>{common('actions.save')}</Button></Group>}
+          </Stack>
+        )}
+        {incident.statisticsMissing && <Notice kind="warning">{t('statistics.missing')} {t(editable ? 'statistics.missingEditable' : 'statistics.missingOthers')}</Notice>}
         {!incident.statistics && !draft && suggestion && (
           <Notice kind="info" action={editable && <Button variant="outline" onClick={accept}>{t('statistics.accept')}</Button>}>
             {t('statistics.suggestion', {

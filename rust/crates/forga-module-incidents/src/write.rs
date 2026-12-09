@@ -31,7 +31,7 @@ use uuid::Uuid;
 use crate::access::{
     actor, assert_not_led, assert_write, bad, can_review, can_see_injuries, conflict, covers, forbidden_any,
     forbidden_code, incident_owner, incident_reports, incident_visible, load_report, may_mark_retention, needs_step_up,
-    settings, statistics_access, ReportRow, StatisticsAccess, COSTS, DELETE_REPORT, READ, RELEASE, REVIEW, UNLOCK,
+    settings, statistics_access, statistics_required, ReportRow, StatisticsAccess, COSTS, DELETE_REPORT, READ, RELEASE, REVIEW, UNLOCK,
     WRITE,
 };
 use crate::content::{
@@ -45,7 +45,7 @@ use crate::{incident_value, report_value};
 const INCIDENT: &str = "incidents.incident";
 
 /// Nest never sets these on creation (`undefined`), so the first history entry does not list them.
-const INCIDENT_UNSET: &[&str] = &["chargeable", "chargeableReason", "notes", "statistics", "retentionSpecial", "anonymizedAt"];
+const INCIDENT_UNSET: &[&str] = &["chargeable", "chargeableReason", "notes", "statistics", "statisticsExcluded", "statisticsExcludedReason", "retentionSpecial", "anonymizedAt"];
 const REPORT_UNSET: &[&str] = &[
     "status",
     "locked",
@@ -177,18 +177,35 @@ pub(crate) async fn report_response(auth: &AuthState, user: &AuthedUser, id: Uui
     Ok(dto)
 }
 
+/// What the user may do with the statistics of the incident: `statisticsEditable` (values; the permission matrix of
+/// `statistics_access` on top of open year and no MP-Feuer lead) and `statisticsExcludable` (only releasers).
+pub(crate) fn refine_statistics_rights(dto: &mut Value, user: &AuthedUser) {
+    let tuples: Vec<(Option<String>, Option<String>, String, bool)> = dto["reports"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|r| {
+                    (
+                        r["departmentId"].as_str().map(str::to_string),
+                        r["unit"].as_str().map(str::to_string),
+                        r["status"].as_str().unwrap_or_default().to_string(),
+                        r["locked"].as_bool().unwrap_or(false),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let editable = dto["statisticsEditable"].as_bool().unwrap_or(false) && statistics_access(user, &tuples) == StatisticsAccess::Write;
+    dto["statisticsEditable"] = json!(editable);
+    dto["statisticsExcludable"] = json!(editable && is_brigade(user, RELEASE) && dto["statisticsCounted"].as_bool().unwrap_or(false));
+}
+
 /// The incident as the API returns it, with what the user may do with it.
 pub(crate) async fn incident_response(auth: &AuthState, user: &AuthedUser, id: Uuid) -> ApiResult<Value> {
     let mut dto = incident_value(auth, id).await?;
     let mut conn = auth.db.pool.acquire().await?;
     let reports = incident_reports(&mut conn, id).await?;
-    let tuples: Vec<(Option<String>, Option<String>, String, bool)> = reports
-        .iter()
-        .map(|r| (r.department_id.clone(), r.unit.clone(), r.status.clone(), r.locked))
-        .collect();
-    let editable = dto["statisticsEditable"].as_bool().unwrap_or(false)
-        && statistics_access(user, &tuples) == StatisticsAccess::Write;
-    dto["statisticsEditable"] = json!(editable);
+    refine_statistics_rights(&mut dto, user);
     dto["retentionSpecialEditable"] = json!(may_mark_retention(user, &reports));
     Ok(dto)
 }
@@ -1104,6 +1121,17 @@ async fn update_statistics(
         Some(Value::Null) => None,
         Some(value) => Some(parse_statistics(value.clone())?),
     };
+    // Optional: exclude the incident from the statistics (`statisticsExcluded`) with a short reason; absent keeps both.
+    let excluded = match body.get("statisticsExcluded") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(flag)) => Some(*flag),
+        Some(_) => return Err(invalid("statisticsExcluded", "Invalid input: expected boolean")),
+    };
+    let excluded_reason = match body.get("statisticsExcludedReason") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if text.trim().chars().count() <= 200 => Some(text.trim().to_string()),
+        Some(_) => return Err(invalid("statisticsExcludedReason", "Expected a text of at most 200 characters")),
+    };
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
     let (incident, reports) = load_incident(&mut tx, &user, &id).await?;
@@ -1115,6 +1143,11 @@ async fn update_statistics(
         StatisticsAccess::None => return Err(forbidden(WRITE)),
         StatisticsAccess::Submitted => return Err(forbidden_code("incidents.statisticsSubmitted", json!({}))),
         StatisticsAccess::Write => {}
+    }
+    // The statistics values keep their permission matrix; the exclusion is for those who release.
+    let changes_exclusion = excluded.is_some() || excluded_reason.is_some();
+    if changes_exclusion && !is_brigade(&user, RELEASE) {
+        return Err(forbidden(RELEASE));
     }
     let closed: bool = sqlx::query_scalar("select exists(select 1 from incidents.statistics_year where year = $1 and closed_at is not null)")
         .bind(berlin_year(incident.alarmed_at))
@@ -1128,30 +1161,47 @@ async fn update_statistics(
     for report in &reports {
         assert_not_led(&auth.db.pool, report).await?;
     }
-    if statistics.is_some() {
-        let keyword = sqlx::query(
-            "select k.main_type, i.alarm_keyword from incidents.incident i left join incidents.alarm_keyword k on k.key = i.alarm_keyword where i.id = $1",
-        )
-        .bind(incident.id)
-        .fetch_one(&mut *tx)
-        .await?;
-        if keyword.get::<Option<String>, _>("main_type").is_none() {
-            return Err(bad("incidents.statisticsNotCounted", json!({ "keyword": keyword.get::<String, _>("alarm_keyword") })));
+    let keyword = sqlx::query(
+        r#"select k.main_type, i.alarm_keyword, i.statistics_excluded, i.statistics_excluded_reason
+           from incidents.incident i left join incidents.alarm_keyword k on k.key = i.alarm_keyword where i.id = $1"#,
+    )
+    .bind(incident.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let counted = keyword.get::<Option<String>, _>("main_type").is_some();
+    if (statistics.is_some() || excluded == Some(true)) && !counted {
+        return Err(bad("incidents.statisticsNotCounted", json!({ "keyword": keyword.get::<String, _>("alarm_keyword") })));
+    }
+    let excluded_before: bool = keyword.get("statistics_excluded");
+    let excluded_after = excluded.unwrap_or(excluded_before);
+    // Excluding needs a reason (given now or kept from before).
+    if excluded_after && changes_exclusion {
+        let reason = excluded_reason.clone().unwrap_or_else(|| keyword.get::<String, _>("statistics_excluded_reason"));
+        if reason.trim().is_empty() {
+            return Err(bad("incidents.statisticsExcludedReasonRequired", json!({})));
         }
     }
     let before = history::load_fields(&mut tx, INCIDENT, incident.id, &[], &[]).await?.unwrap_or_default();
-    sqlx::query("update incidents.incident set statistics = $2 where id = $1")
-        .bind(incident.id)
-        .bind(&statistics)
-        .execute(&mut *tx)
-        .await?;
+    // The reason only lives while the incident is excluded.
+    sqlx::query(
+        r#"update incidents.incident set statistics = $2,
+               statistics_excluded = coalesce($3, statistics_excluded),
+               statistics_excluded_reason = case when coalesce($3, statistics_excluded) then coalesce($4, statistics_excluded_reason) else '' end
+           where id = $1"#,
+    )
+    .bind(incident.id)
+    .bind(&statistics)
+    .bind(excluded)
+    .bind(&excluded_reason)
+    .execute(&mut *tx)
+    .await?;
     touch_incident(&mut tx, &actor, incident.id, &before).await?;
     tx.commit().await?;
     audit(
         &auth,
         &user,
         "incidents.statistics-changed",
-        json!({ "incidentId": incident.id.to_string(), "dispatchNumber": incident.dispatch_number, "removed": statistics.is_none() }),
+        json!({ "incidentId": incident.id.to_string(), "dispatchNumber": incident.dispatch_number, "removed": statistics.is_none(), "excludedFrom": excluded_before, "excludedTo": excluded_after }),
     )
     .await?;
     ok(incident_response(&auth, &user, incident.id).await?)
@@ -1994,6 +2044,25 @@ async fn release_report(auth: &AuthState, user: &AuthedUser, id: &str, level: &s
     let blocking: Vec<&Value> = findings.iter().filter(|f| text_of(f, "level") == "error").collect();
     if !blocking.is_empty() {
         return Err(bad("incidents.findingsOpen", json!({ "findings": blocking })));
+    }
+    // The statistics belong to the incident, not to a report: they are no finding, but the release of the primary report
+    // of an incident with a counted keyword waits for them.
+    if report.primary && statistics_required(&config) {
+        let row = sqlx::query(
+            r#"select i.statistics is null and not i.statistics_excluded and k.main_type is not null as missing, i.alarmed_at
+               from incidents.incident i left join incidents.alarm_keyword k on k.key = i.alarm_keyword where i.id = $1"#,
+        )
+        .bind(report.incident_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        // Once the annual statistics of the year are closed nobody can set them any more: the release must not wait.
+        let closed: bool = sqlx::query_scalar("select exists(select 1 from incidents.statistics_year where year = $1 and closed_at is not null)")
+            .bind(berlin_year(row.get("alarmed_at")))
+            .fetch_one(&mut *tx)
+            .await?;
+        if row.get::<bool, _>("missing") && !closed {
+            return Err(bad("incidents.statisticsMissing", json!({})));
+        }
     }
     let open: Vec<(String, Option<String>, String)> = findings
         .iter()

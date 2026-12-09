@@ -511,7 +511,7 @@ async fn compute(auth: &AuthState, year: i32, corrections: &Value) -> ApiResult<
         r#"select i.id, i.alarm_keyword, i.statistics,
                   exists(select 1 from incidents.report r where r.incident_id = i.id and r."primary") as has_primary
            from incidents.incident i
-           where i.alarmed_at >= $1 and i.alarmed_at < $2"#,
+           where i.alarmed_at >= $1 and i.alarmed_at < $2 and not i.statistics_excluded"#,
     )
     .bind(start)
     .bind(end)
@@ -535,7 +535,8 @@ async fn compute(auth: &AuthState, year: i32, corrections: &Value) -> ApiResult<
         r#"select r.department_id, p.injured, p.killed
            from incidents.report_personnel p
            join incidents.report r on r.id = p.report_id
-           where r.alarmed_at >= $1 and r.alarmed_at < $2
+           join incidents.incident i on i.id = r.incident_id
+           where r.alarmed_at >= $1 and r.alarmed_at < $2 and not i.statistics_excluded
              and p.person_id is not null and (p.injured or p.killed)"#,
     )
     .bind(start)
@@ -647,8 +648,8 @@ async fn compute(auth: &AuthState, year: i32, corrections: &Value) -> ApiResult<
     let get = |key: &str| *lookup.get(key).unwrap_or(&0);
 
     let primary_rows = sqlx::query(
-        r#"select status from incidents.report
-           where "primary" and alarmed_at >= $1 and alarmed_at < $2"#,
+        r#"select r.status from incidents.report r join incidents.incident i on i.id = r.incident_id
+           where r."primary" and r.alarmed_at >= $1 and r.alarmed_at < $2 and not i.statistics_excluded"#,
     )
     .bind(start)
     .bind(end)
