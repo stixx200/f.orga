@@ -5,10 +5,11 @@ on:
     branches: [main]
   pull_request:
 
-# Superseded runs of a pull request are cancelled. Runs on main are not: every commit on main gets its image (Image workflow).
+# Superseded runs of a pull request are cancelled. Every commit on main has its own group, so none is dropped
+# (every commit on main gets its image through the Image workflow).
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -18,11 +19,12 @@ env:
   NX_DAEMON: false
 
 # Job graph (wall time is the longest path, not the sum):
-#   changes ──┬─ node (lint, typecheck, unit tests, build; uploads the frontends) ──────────┐
+#   changes ──┬─ node (lint, typecheck, unit tests, build) ──────────────────────────────────┐
+#             ├─ web-build (frontends, artifact) ──┐                                         │
 #             ├─ rust-unit                                                                  │
 #             ├─ image (Docker build, validates the Dockerfile; warms the cache on main)    ├─ ci-result
 #             └─ rust-build (uploads the binaries) ──┬─ rust-integration                    │
-#                                                    └─ e2e (shards; also needs node) ──────┘
+#                                                    └─ e2e (shards; also need web-build) ───┘
 # The binaries are compiled once (rust-build) and used by integration and e2e through an artifact.
 jobs:
   # Pull requests that only touch documentation skip the heavy jobs (skipped jobs count as passed for required checks).
@@ -66,11 +68,7 @@ jobs:
       NX_NO_CLOUD: 'true'
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          filter: tree:0
       - uses: ./.github/actions/node-setup
-      - uses: nrwl/nx-set-shas@v5
 
       - name: Typecheck, unit tests and build
         run: |
@@ -78,22 +76,35 @@ jobs:
           pnpm exec nx run-many -t test --parallel=3
           pnpm exec nx run-many -t build --parallel=3
 
-      # The e2e shards serve these builds (tools/e2e-serve.mts), so they do not build the frontends again.
-      - name: Upload the frontends
-        uses: actions/upload-artifact@v7
-        with:
-          name: web-dist
-          path: |
-            apps/shell/dist
-            modules/*/*-web/dist
-          retention-days: 1
-          if-no-files-found: error
-
       - name: Lint and module boundaries
         run: pnpm run lint
 
       - name: Typecheck sources (workspace-level)
         run: node tools/typecheck-sources.mjs
+
+  # The frontends for the e2e shards (tools/e2e-serve.mts serves them), built once and passed on as an artifact.
+  web-build:
+    name: Frontends
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      NX_NO_CLOUD: 'true'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/node-setup
+      - run: pnpm exec nx run-many -t build -p shell tag:type:web --parallel=3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: |
+            apps/shell/dist
+            modules/*/*-web/dist
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
 
   # The Dockerfile build as a check. Pull requests only read the layer cache; main also writes it, so the Image workflow
   # (same Dockerfile, same inputs) finds every layer and does not compile the Rust code a second time.
@@ -242,6 +253,7 @@ jobs:
       TZ: Europe/Berlin
       NX_NO_CLOUD: 'true'
       TEST_DATABASE_URL: postgresql://forga:forga@127.0.0.1:5432/forga
+      FORGA_PG_BIN: /usr/lib/postgresql/17/bin
       PGPASSWORD: forga
     steps:
       - uses: actions/checkout@v7
@@ -271,7 +283,7 @@ jobs:
   # All Playwright e2e projects against the release binary, spread over shards (each with its own PostgreSQL and server).
   e2e:
     name: E2E tests (shard ${{ matrix.shard }}/4)
-    needs: [rust-build, node]
+    needs: [rust-build, web-build]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -328,6 +340,7 @@ jobs:
           # Round robin over the sorted e2e projects: shard n runs every 4th one.
           projects="$(pnpm exec nx show projects --with-target e2e | sort | awk -v n="$SHARD" '(NR - 1) % 4 == n - 1' | paste -sd, -)"
           echo "Projects: $projects"
+          [ -n "$projects" ] || exit 0
           pnpm exec nx run-many -t e2e -p "$projects" --parallel=1 --skip-nx-cache
 
       - name: E2E report and traces
@@ -345,7 +358,7 @@ jobs:
   # One stable check for branch protection: green when every job passed or was skipped (documentation-only change).
   ci-result:
     name: CI result
-    needs: [changes, node, image, rust-build, rust-unit, rust-integration, e2e]
+    needs: [changes, node, web-build, image, rust-build, rust-unit, rust-integration, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
