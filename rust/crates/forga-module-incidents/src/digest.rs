@@ -98,19 +98,18 @@ async fn deadlines(db: Db, as_of: String) -> anyhow::Result<Vec<DeadlineInput>> 
         .fetch_optional(pool)
         .await?
         .unwrap_or(json!({}));
-    let compensation_release = settings.get("compensationRelease").and_then(Value::as_bool).unwrap_or(false);
     let external_leading = settings.get("externalLeading").and_then(Value::as_str).unwrap_or("");
 
-    let mut statuses = vec!["draft", "review"];
-    if compensation_release {
-        statuses.push("released-compensation");
-    }
+    let statuses = vec!["draft", "review", "released-compensation"];
 
     let rows = if external_leading == "mp-feuer" {
         sqlx::query(
             r#"select r.id, r.department_id, r.unit, r.number, r.status, r.locked, r.return_comment,
                       r.author_person_id, r.alarmed_at, r.managed_by,
-                      i.dispatch_number, i.alarm_keyword
+                      i.dispatch_number, i.alarm_keyword, i.id as incident_id,
+                      (i.billing_released_at is null and not exists (
+                          select 1 from incidents.report x where x.incident_id = i.id and x.status <> 'released-compensation'
+                      )) as billing_open
                from incidents.report r
                join incidents.incident i on i.id = r.incident_id
                where r.status = any($1)
@@ -123,7 +122,10 @@ async fn deadlines(db: Db, as_of: String) -> anyhow::Result<Vec<DeadlineInput>> 
         sqlx::query(
             r#"select r.id, r.department_id, r.unit, r.number, r.status, r.locked, r.return_comment,
                       r.author_person_id, r.alarmed_at, r.managed_by,
-                      i.dispatch_number, i.alarm_keyword
+                      i.dispatch_number, i.alarm_keyword, i.id as incident_id,
+                      (i.billing_released_at is null and not exists (
+                          select 1 from incidents.report x where x.incident_id = i.id and x.status <> 'released-compensation'
+                      )) as billing_open
                from incidents.report r
                join incidents.incident i on i.id = r.incident_id
                where r.status = any($1)"#,
@@ -135,6 +137,7 @@ async fn deadlines(db: Db, as_of: String) -> anyhow::Result<Vec<DeadlineInput>> 
 
     let (by_department, by_unit) = writer_index(&db).await?;
     let mut out = Vec::with_capacity(rows.len());
+    let mut billing_seen: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
     for r in rows {
         let id: Uuid = r.get("id");
         let status: String = r.get("status");
@@ -156,16 +159,21 @@ async fn deadlines(db: Db, as_of: String) -> anyhow::Result<Vec<DeadlineInput>> 
         let review = unit.map(|u| u.review_permission).unwrap_or(REVIEW);
 
         if status == "released-compensation" {
+            // One entry per incident: all its reports are released, the release of the incident is open.
+            let incident_id: Uuid = r.get("incident_id");
+            if !r.get::<bool, _>("billing_open") || !billing_seen.insert(incident_id) {
+                continue;
+            }
             out.push(DeadlineInput {
-                id: format!("report-billing:{id}"),
-                kind: "report-billing".into(),
+                id: format!("incident-billing:{incident_id}"),
+                kind: "incident-billing".into(),
                 title: Text::new(
-                    "Einsatzbericht zur Abrechnung freigeben",
-                    "Release incident report for billing",
+                    "Einsatz freigeben",
+                    "Release incident",
                 ),
-                subject_type: "incidents.report".into(),
-                subject_id: id.to_string(),
-                subject_label: label,
+                subject_type: "incidents.incident".into(),
+                subject_id: incident_id.to_string(),
+                subject_label: format!("{dispatch} {keyword}"),
                 due_on: due(42),
                 lead_days: 28,
                 department_ids: vec![],

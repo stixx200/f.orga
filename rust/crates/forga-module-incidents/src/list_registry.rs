@@ -48,8 +48,7 @@ fn status_label(status: &str, language: &str) -> String {
     let (de, en) = match status {
         "draft" => ("Entwurf", "Draft"),
         "review" => ("Zur Prüfung", "For review"),
-        "released-compensation" => ("Freigegeben (Entschädigung)", "Released (compensation)"),
-        "released-billing" => ("Freigegeben (Abrechnung)", "Released (billing)"),
+        "released-compensation" => ("Bericht freigegeben", "Report released"),
         other => return other.to_string(),
     };
     if language == "en" { en } else { de }.into()

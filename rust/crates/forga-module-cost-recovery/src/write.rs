@@ -520,20 +520,24 @@ async fn transition(
 
 // ----- incidents (read directly) -----
 
-/// The incident for billing: still marked chargeable, all reports released for billing (Nest `incidentState`).
+/// The incident for billing: still marked chargeable, released for billing as an incident (Nest `incidentState`). The
+/// row is share-locked: a concurrent un-release of the incident waits for the notice to be issued (and is then refused).
 async fn incident_state(conn: &mut PgConnection, incident_id: &str) -> ApiResult<(bool, bool)> {
     let unknown = || not_found_with("cost-recovery.unknownIncident");
     let id = Uuid::parse_str(incident_id).map_err(|_| unknown())?;
-    let chargeable: Option<bool> = sqlx::query_scalar("select chargeable from incidents.incident where id = $1")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    let chargeable = chargeable.ok_or_else(unknown)?;
+    let row: Option<(bool, Option<DateTime<Utc>>)> =
+        sqlx::query_as("select chargeable, billing_released_at from incidents.incident where id = $1 for share")
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let (chargeable, billing_released_at) = row.ok_or_else(unknown)?;
     let statuses: Vec<String> = sqlx::query_scalar("select status from incidents.report where incident_id = $1")
         .bind(id)
         .fetch_all(&mut *conn)
         .await?;
-    let released = !statuses.is_empty() && statuses.iter().all(|s| s == "released-billing");
+    // The billing release of the incident presupposes reports that are all released for compensation; a report that
+    // was unlocked afterwards (or added) takes the incident out of the release.
+    let released = billing_released_at.is_some() && !statuses.is_empty() && statuses.iter().all(|s| s.starts_with("released"));
     Ok((chargeable, released))
 }
 
@@ -980,7 +984,7 @@ async fn return_to_draft(
     ok(dto)
 }
 
-/// Issues the notice: only for an incident still chargeable whose reports are all released for billing, by someone
+/// Issues the notice: only for an incident still chargeable released for billing (incident release), by someone
 /// other than the submitter and the last editor in review when the four-eyes principle is on, with the cash reference
 /// when it is required. Due date, PDF stored, event `cost-recovery.notice.issued`; an issued amendment replaces its
 /// original.

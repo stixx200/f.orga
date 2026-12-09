@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { CompensationSettings, FunctionHolder, FunctionYearRow, Item, Run, RunDetail } from '@forga/compensation-contracts';
+import type { CompensationSettings, PayoutExportProfileInfo, FunctionHolder, FunctionYearRow, Item, Run, RunDetail } from '@forga/compensation-contracts';
 import type { CatalogEntry, Course, Department, PersonSummary } from '@forga/masterdata-contracts';
 import { api, withQuery } from '@forga/web-sdk';
 
@@ -25,6 +25,10 @@ export const usePersonItems = (personId: string, year: number) =>
 export const useHolders = () => useQuery({ queryKey: [...keys.all, 'functions'], queryFn: () => api<FunctionHolder[]>('compensation/functions') });
 export const useFunctionYear = (year: number) => useQuery({ queryKey: [...keys.all, 'functions', 'year', year], queryFn: () => api<FunctionYearRow[]>(withQuery('compensation/functions/year', { year })) });
 export const useCompensationSettings = () => useQuery({ queryKey: keys.settings, queryFn: () => api<CompensationSettings | null>('core/settings/compensation.general') });
+
+/** Payout export profiles for the export menu of a run. */
+export const useExportProfiles = (enabled = true) =>
+  useQuery({ queryKey: [...keys.all, 'export-profiles', keys.settings], queryFn: () => api<PayoutExportProfileInfo[]>('compensation/export-profiles'), enabled });
 
 export function useDepartments() {
   return useQuery({ queryKey: ['masterdata', 'departments'], queryFn: () => api<Department[]>('masterdata/departments'), staleTime: LONG });

@@ -252,7 +252,7 @@ function NoticeView({ notice, showIncident, onToggleIncident }: { notice: Notice
   const amend = useAction(() => send<Notice>('POST', `cost-recovery/notices/${id}/amend`), { invalidate: [keys.all], success: t('notice.amendCreated'), onSuccess: (created) => navigate(`/cost-recovery/notices/${created.id}`) });
   // In effect, also when paid: objection, amendment and cancellation apply (an overpayment is refunded).
   const inEffect = IN_EFFECT_STATUSES.includes(notice.status);
-  // Before the issue: is the incident still chargeable, and are all reports released for billing?
+  // Before the issue: is the incident still chargeable, and is the incident released for billing?
   const beforeIssue = notice.status === 'draft' || notice.status === 'review';
   const { data: incident } = useQuery({ queryKey: [...keys.notice(id), 'incident'], queryFn: () => api<NoticeIncident>(`cost-recovery/notices/${id}/incident`), enabled: beforeIssue });
   const ownSubmission = Boolean(settings?.fourEyes) && session?.user.id !== undefined && (notice.submittedById === session.user.id || notice.lastEditedById === session.user.id);

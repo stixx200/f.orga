@@ -539,8 +539,7 @@ pub(crate) fn texts(language: &str) -> Texts<'static> {
             status: HashMap::from([
                 ("draft", "Draft"),
                 ("review", "For review"),
-                ("released-compensation", "Released for compensation"),
-                ("released-billing", "Released for billing"),
+                ("released-compensation", "Released"),
             ]),
             main_types: HashMap::from([
                 ("fire", "Fire / explosion"),
@@ -623,8 +622,7 @@ pub(crate) fn texts(language: &str) -> Texts<'static> {
             status: HashMap::from([
                 ("draft", "Entwurf"),
                 ("review", "Zur Prüfung"),
-                ("released-compensation", "Freigabe Entschädigung"),
-                ("released-billing", "Freigabe Abrechnung"),
+                ("released-compensation", "Freigegeben"),
             ]),
             main_types: HashMap::from([
                 ("fire", "Brand / Explosion"),

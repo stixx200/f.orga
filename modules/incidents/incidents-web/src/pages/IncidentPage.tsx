@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Incident, ReleaseManyResult, Report } from '@forga/incidents-contracts';
 import { api, apiUrl, can, extensionsOf, formatDate, formatDateTime, formatMoney, fromLocalInput, send, toLocalInput, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
-import { ConfirmDialog, EmptyState, Notice, PageHeader, Panel, ResponsiveDialog, useAction } from '@forga/web-ui';
-import { COSTS, DELETE_REPORT, keys, ledByMpFeuer, useDepartments, useIncident, useKeywords, useNames, useReportAccess, useSettings } from '../api';
+import { ConfirmDialog, EmptyState, Notice, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { COSTS, DELETE_REPORT, keys, RELEASE, UNLOCK, ledByMpFeuer, useDepartments, useIncident, useKeywords, useNames, useReportAccess, useSettings } from '../api';
 import { DepartmentBadge, keywordLabel, locationLabel, notifyReleaseResult, ReportStatusBadge } from '../parts';
 import { ExportDialog } from './ExportDialog';
 import { StatisticsPanel } from './StatisticsPanel';
@@ -139,6 +139,59 @@ function RetentionPanel({ incident }: { incident: Incident }) {
   );
 }
 
+/**
+ * Release of the incident (for billing): possible when all reports are released; locks the reports and opens the cost
+ * recovery. Taking it back needs a reason.
+ */
+function BillingReleasePanel({ incident }: { incident: Incident }) {
+  const { t, i18n } = useTranslation('incidents');
+  const session = useSession().data;
+  const names = useNames();
+  const [dialog, setDialog] = useState<'release' | 'unrelease' | null>(null);
+  const invalidate = [keys.incidents, ['incidents', 'reports']];
+  const done = () => setDialog(null);
+  const release = useAction(() => send<Incident>('POST', `incidents/incidents/${incident.id}/billing-release`, {}), { invalidate, success: t('billing.released'), onSuccess: done });
+  const unrelease = useAction((reason: string) => send<Incident>('POST', `incidents/incidents/${incident.id}/billing-unrelease`, { reason }), { invalidate, success: t('billing.unreleased'), onSuccess: done });
+  const open = incident.reports.filter((r) => r.status !== 'released-compensation');
+  const mayRelease = can(session, RELEASE);
+  const released = Boolean(incident.billingReleasedAt);
+  return (
+    <Panel title={t('billing.title')} aside={<StatusBadge tone={released ? 'done' : 'warning'}>{t(released ? 'billing.statusReleased' : 'billing.statusOpen')}</StatusBadge>}>
+      <Stack gap="xs">
+        {released ? (
+          <Text size="sm">
+            {incident.billingReleasedBy
+              ? t('billing.releasedBy', { date: formatDateTime(incident.billingReleasedAt!, i18n.language), name: incident.billingReleasedBy })
+              : t('billing.releasedAt', { date: formatDateTime(incident.billingReleasedAt!, i18n.language) })}
+          </Text>
+        ) : (
+          <>
+            <Text size="sm" c="dimmed">{t('billing.hint')}</Text>
+            {open.length > 0 && (
+              <Notice kind="warning">
+                {t('billing.missing')}
+                <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                  {open.map((r) => <li key={r.id}>{names.ownerName(r)} · {r.number} ({t(`status.${r.status}`)})</li>)}
+                </ul>
+              </Notice>
+            )}
+          </>
+        )}
+        <Group>
+          {!released && mayRelease && <Button disabled={open.length > 0 || incident.reports.length === 0 || incident.statisticsMissing} onClick={() => setDialog('release')}>{t('billing.release')}</Button>}
+          {released && (can(session, UNLOCK) || mayRelease) && <Button variant="default" onClick={() => setDialog('unrelease')}>{t('billing.unrelease')}</Button>}
+        </Group>
+      </Stack>
+      {dialog === 'release' && (
+        <ConfirmDialog opened onClose={done} title={t('billing.release')} description={t('billing.releaseText')} confirmLabel={t('billing.release')} loading={release.isPending} onConfirm={() => release.mutate(undefined)} />
+      )}
+      {dialog === 'unrelease' && (
+        <ConfirmDialog opened onClose={done} title={t('billing.unrelease')} description={t('billing.unreleaseText')} reason={t('billing.unreleaseReason')} confirmLabel={t('billing.unrelease')} loading={unrelease.isPending} onConfirm={(reason) => unrelease.mutate(reason)} />
+      )}
+    </Panel>
+  );
+}
+
 function ReportCard({ summary, report, readable, onMakePrimary, onDelete }: {
   summary: Incident['reports'][number];
   report?: Report;
@@ -227,9 +280,8 @@ export function IncidentPage() {
     success: t('incident.primaryChanged'),
     invalidate: [keys.incidents, ['incidents', 'reports']],
   });
-  const twoSteps = settings?.compensationRelease ?? true;
   const releaseAll = useAction(
-    (reportIds: string[]) => send<ReleaseManyResult>('POST', 'incidents/reports/release', { reportIds, level: twoSteps ? 'compensation' : 'billing' }),
+    (reportIds: string[]) => send<ReleaseManyResult>('POST', 'incidents/reports/release', { reportIds }),
     {
       invalidate: [keys.incidents, ['incidents', 'reports']],
       onSuccess: (result) => {
@@ -262,7 +314,7 @@ export function IncidentPage() {
 
   if (error) return <EmptyState title={t('incident.notFound')} />;
   if (!incident) return <Loader m="xl" />;
-  const missing = departments.filter((d) => d.type === 'operational' && canWrite(d.id) && !incident.reports.some((r) => r.departmentId === d.id));
+  const missing = departments.filter((d) => !incident.billingReleasedAt && d.type === 'operational' && canWrite(d.id) && !incident.reports.some((r) => r.departmentId === d.id));
   const primary = incident.reports.find((r) => r.primary);
   // A unit report may be primary only while the incident has no department report.
   const hasDepartmentReport = incident.reports.some((r) => r.departmentId);
@@ -331,6 +383,7 @@ export function IncidentPage() {
           </Panel>
         )}
       </SimpleGrid>
+      {(releaser || incident.billingReleasedAt || incident.reports.every((r) => r.status === 'released-compensation')) && <BillingReleasePanel incident={incident} />}
       {/* Re-mounted with each saved version, so the form starts from the stored values. */}
       <StatisticsPanel key={`statistics-${incident.version}`} incident={incident} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
@@ -349,7 +402,7 @@ export function IncidentPage() {
         opened={releasingAll}
         onClose={() => setReleasingAll(false)}
         title={t('incident.releaseAllTitle')}
-        description={t(twoSteps ? 'incident.releaseAllCompensation' : 'incident.releaseAllBilling', { count: forReview.length })}
+        description={t('incident.releaseAllText', { count: forReview.length })}
         confirmLabel={t('workflow.releaseNow')}
         loading={releaseAll.isPending}
         onConfirm={() => releaseAll.mutate(forReview.map((r) => r.id))}

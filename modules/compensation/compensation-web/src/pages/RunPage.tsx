@@ -5,8 +5,9 @@ import { useNavigate, useParams } from 'react-router';
 import { type Item, ItemKind, type ManualPayout, type PersonTotal, type Problem, type RunDetail, statuteMissing } from '@forga/compensation-contracts';
 import { ApiError, apiUrl, can, ensureStepUp, formatDate, formatDateTime, formatMoney, isElevated, openAfterStepUp, send, useSession, useTranslation } from '@forga/web-sdk';
 import { ConfirmDialog, DataTable, EmptyState, matchesSearch, Notice, PageHeader, Panel, ResponsiveDialog, useAction } from '@forga/web-ui';
-import { keys, RUNS, useCompensationSettings, useDepartments, usePersonName, useRun } from '../api';
+import { keys, RUNS, useCompensationSettings, useDepartments, useExportProfiles, usePersonName, useRun } from '../api';
 import { Amount, ItemLabel, RunStatusBadge } from '../parts';
+import { PayoutExportDialog } from './PayoutExportDialog';
 
 const PAGE = 50;
 const APPROVE = 'compensation.approve';
@@ -141,6 +142,8 @@ export function RunPage() {
   const { data: run, isLoading } = useRun(id);
   const [confirm, setConfirm] = useState<Action | null>(null);
   const [ibanNames, setIbanNames] = useState<string[] | null>(null);
+  const [exportProfile, setExportProfile] = useState<string | null>(null);
+  const { data: exportProfiles = [] } = useExportProfiles(Boolean(run) && run?.status !== 'draft');
   const [amountFor, setAmountFor] = useState<Item | null>(null);
   const [tab, setTab] = useState<string | null>('persons');
   const [focus, setFocus] = useState<string[] | null>(null);
@@ -224,6 +227,14 @@ export function RunPage() {
                 {prepares && <Menu.Item component="a" href={apiUrl('core/lists/compensation.statement/export/pdf', { runId: id, purpose: 'treasury', lang: i18n.language })} target="_blank">{t('run.overview')}</Menu.Item>}
               </Menu.Dropdown>
             </Menu>
+            {!draft && prepares && exportProfiles.length > 0 && (
+              <Menu position="bottom-end">
+                <Menu.Target><Button variant="default" disabled={approvalNeeded} title={approvalNeeded ? t('run.approvalBeforeTransfer') : undefined}>{t('run.payoutExport')}</Button></Menu.Target>
+                <Menu.Dropdown>
+                  {exportProfiles.map((p) => <Menu.Item key={p.key} onClick={() => setExportProfile(p.key)}>{p.name}</Menu.Item>)}
+                </Menu.Dropdown>
+              </Menu>
+            )}
             {!draft && prepares && <Button variant="default" disabled={approvalNeeded} title={approvalNeeded ? t('run.approvalBeforeTransfer') : undefined} loading={download.isPending} onClick={() => download.mutate('transfer.csv')}>{t('run.transfer')}</Button>}
             {!draft && prepares && <Button variant="default" disabled={approvalNeeded} title={approvalNeeded ? t('run.approvalBeforeTransfer') : undefined} loading={download.isPending} onClick={() => download.mutate('transfer.xml')}>{t('run.sepa')}</Button>}
             {draft && prepares && <Button variant="default" loading={refresh.isPending} onClick={() => refresh.mutate(undefined)}>{t('run.refresh')}</Button>}
@@ -238,6 +249,8 @@ export function RunPage() {
       {settings && statuteMissing(settings) && <Notice kind="warning">{t('settings.statuteMissing')}</Notice>}
       {blocking > 0 && <Notice kind="error">{t('run.blocking', { count: blocking })}</Notice>}
       {run.closedAt && <Notice kind="done">{t('run.closedBy', { name: run.closedBy, at: formatDateTime(run.closedAt, i18n.language) })}</Notice>}
+      {run.partnerPayees.length > 0 && <Notice kind="info">{t('run.partnerPayees', { count: run.partnerPayees.length, names: run.partnerPayees.join(', ') })}</Notice>}
+      <PayoutExportDialog runId={id} profile={exportProfile} name={exportProfiles.find((p) => p.key === exportProfile)?.name ?? ''} onClose={() => setExportProfile(null)} />
       {run.withoutIban.length > 0 && !run.manualPayouts.length && <Notice kind="warning">{t('run.withoutIban', { names: run.withoutIban.join(', ') })}</Notice>}
       {run.manualPayouts.length > 0 && (
         <Panel title={t('run.manualPayouts')}>

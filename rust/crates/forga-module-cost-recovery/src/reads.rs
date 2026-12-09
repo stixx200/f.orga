@@ -571,10 +571,12 @@ async fn open_notices_by_incident(
         .collect())
 }
 
-fn release_level(statuses: &[String]) -> &'static str {
+/// `none`: not all reports are released for compensation yet; `compensation`: all are, but the incident is not
+/// released for billing; `billing`: the incident is released for billing (Kostenersatz needs exactly that).
+fn release_level(statuses: &[String], billing_released: bool) -> &'static str {
     if statuses.is_empty() || statuses.iter().any(|s| !s.starts_with("released")) {
         "none"
-    } else if statuses.iter().all(|s| s == "released-billing") {
+    } else if billing_released {
         "billing"
     } else {
         "compensation"
@@ -587,7 +589,7 @@ pub(crate) async fn load_candidates(pool: &PgPool, from: &str, to: &str) -> ApiR
     let to_at = berlin_day_after(to)?;
     let incidents = sqlx::query(
         r#"select i.id, i.dispatch_number, i.alarm_keyword, i.alarmed_at, i.location, i.chargeable_reason,
-                  i.statistics, k.false_alarm_type, k.compensation_kind, k.main_type
+                  i.statistics, i.billing_released_at, k.false_alarm_type, k.compensation_kind, k.main_type
            from incidents.incident i
            left join incidents.alarm_keyword k on k.key = i.alarm_keyword
            where i.chargeable = true and i.alarmed_at >= $1 and i.alarmed_at < $2
@@ -646,7 +648,8 @@ pub(crate) async fn load_candidates(pool: &PgPool, from: &str, to: &str) -> ApiR
             .or_else(|| {
                 suggest_offense(false_alarm.as_deref(), &compensation_kind).map(str::to_string)
             });
-        let level = release_level(statuses_by.get(&id).map(Vec::as_slice).unwrap_or(&[]));
+        let billing_released = r.get::<Option<DateTime<Utc>>, _>("billing_released_at").is_some();
+        let level = release_level(statuses_by.get(&id).map(Vec::as_slice).unwrap_or(&[]), billing_released);
         let notice = notices.get(&id);
         out.push(json!({
             "incidentId": id,
@@ -692,7 +695,7 @@ async fn candidates(
     )))
 }
 
-/// Nest `incidentState`: still chargeable on the alarm day, all reports released for billing.
+/// Nest `incidentState`: still chargeable on the alarm day, the incident released for billing.
 async fn incident_state(pool: &PgPool, incident_id: &str) -> ApiResult<(bool, bool)> {
     let unknown = || {
         ForgaError::new(
@@ -702,7 +705,7 @@ async fn incident_state(pool: &PgPool, incident_id: &str) -> ApiResult<(bool, bo
     };
     let id = Uuid::parse_str(incident_id).map_err(|_| unknown())?;
     let row = sqlx::query(
-        r#"select alarmed_at, chargeable from incidents.incident where id = $1"#,
+        r#"select alarmed_at, chargeable, billing_released_at from incidents.incident where id = $1"#,
     )
     .bind(id)
     .fetch_optional(pool)
@@ -733,7 +736,8 @@ async fn incident_state(pool: &PgPool, incident_id: &str) -> ApiResult<(bool, bo
     .bind(id)
     .fetch_all(pool)
     .await?;
-    let released = release_level(&statuses) == "billing";
+    let billing_released = row.get::<Option<DateTime<Utc>>, _>("billing_released_at").is_some();
+    let released = release_level(&statuses, billing_released) == "billing";
     Ok((chargeable, released))
 }
 

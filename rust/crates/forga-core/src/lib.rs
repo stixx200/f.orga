@@ -25,6 +25,7 @@ pub mod digest;
 pub mod documents;
 pub mod error;
 pub mod events;
+pub mod export_profiles;
 pub mod fitness_lookup;
 pub mod license_lookup;
 pub mod guard;

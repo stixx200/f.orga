@@ -52,10 +52,18 @@ Der Code ist englisch, die Dokumentation deutsch. Diese Tabelle ordnet die Begri
 | Alarmiert (Nachalarmierung) / Ausgerückt / Eingerückt eines Fahrzeugs im Bericht | `alarmedAt` / `departedAt` / `returnedAt` am Fahrzeug des Berichts (`ReportVehicleEntity`) |
 | Eigene Zeiten (Person oder Fahrzeug), geerbte Zeiten | own times (`from`/`to` bzw. `departedAt`/`returnedAt`, `null` = geerbt), `inheritedTimes`, wirksame Zeiten `effectiveTimes` |
 | Entschädigung | `Compensation` |
+| Auszahlungsexport (Datei für die Buchhaltung) | Exportprofil der Entschädigungen (`exportProfiles`, `payout_export.rs`) |
+| Exportprofil | `ExportProfile` (`core-contracts`, `forga_core::export_profiles`) |
+| Geschäftspartnerkonto, Geschäftspartner (SAP) | `bank.businessPartner` |
+| Vertrag, Vertragskonto | `bank.contractAccount` |
+| Nettofälligkeit | Quelle `dueDate` (Laufende + `dueDays`) |
+| Positionstext | Quelle `positionText` (Vorlage) |
+| Sachkonto, Kostenstelle, Auftrag | Quellen `glAccount`, `costCenter`, `order` (Vorlagen mit Zuordnung) |
 | Verdienstausfall | `lossOfEarnings` |
 | Beteiligte | involved parties |
 | Sonstige Kräfte | other agencies |
-| Freigabe | release |
+| Freigabe des Berichts („Bericht freigegeben“; Entschädigung beruht darauf) | release of the report, Status `released-compensation` |
+| Freigabe des Einsatzes („Einsatz freigegeben“; Voraussetzung für Kostenersatz und Abrechnung) | release of the incident, `billingReleasedAt` |
 | Vorprüfung (Abteilungskommandant) | review, Recht `incidents.reports.review` |
 | Sperre | lock |
 | Ende bestätigt | `endConfirmed` |

@@ -11,7 +11,7 @@ import { CoursesTab, PLAN } from './CoursesTab';
 import { EntriesTab } from './EntriesTab';
 import { OfficesTab } from './OfficesTab';
 import { RestPeriodsPanel } from './RestPeriodsPanel';
-import { MasterDataTab } from './MasterDataTab';
+import { accountRefError, contractNeedsPartner, MasterDataTab } from './MasterDataTab';
 import { STATUS_TONES } from './PersonsPage';
 
 export type PersonForm = Required<Omit<PersonInput, 'birthDate' | 'birthPlace' | 'employer' | 'bank' | 'version'>> & Pick<PersonInput, 'birthDate' | 'birthPlace' | 'employer' | 'bank'>;
@@ -62,7 +62,8 @@ function PersonFile({ person }: { person: Person }) {
   // Course coordinators record course attendances without editing the person (`masterdata.courses.plan`).
   const planner = person.memberships.some((m) => can(session, PLAN, m.departmentId)) || session?.permissions[PLAN] === 'brigade';
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(person));
-  const ibanInvalid = [form.bank?.iban, form.employer?.iban].some((iban) => iban?.trim() && !isValidIban(iban));
+  const accountInvalid = [form.bank?.businessPartner, form.bank?.contractAccount].some((v) => accountRefError(v, 'invalid')) || contractNeedsPartner(form.bank);
+  const ibanInvalid = [form.bank?.iban, form.employer?.iban].some((iban) => iban?.trim() && !isValidIban(iban)) || accountInvalid;
   const updated = (saved: Person) => {
     queryClient.setQueryData([...keys.persons, person.id], saved);
     void queryClient.invalidateQueries({ queryKey: [...keys.persons, 'summaries'] });
@@ -165,7 +166,7 @@ function PersonFile({ person }: { person: Person }) {
       )}
       {editable && tab !== 'master' && tab !== 'brigade' && (dirty || ibanInvalid) && (
         <Notice kind="warning" action={<Button size="xs" variant="default" onClick={() => setTab('master')}>{t('person.tabs.master')}</Button>}>
-          {t(ibanInvalid ? 'person.invalidIban' : 'person.unsaved')}
+          {t(accountInvalid ? 'person.invalidAccountNumber' : ibanInvalid ? 'person.invalidIban' : 'person.unsaved')}
         </Notice>
       )}
     </Stack>

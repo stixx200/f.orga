@@ -37,6 +37,10 @@ pub mod names {
     pub const INCIDENTS_INCIDENT_CREATED: &str = "incidents.incident.created";
     /// `INCIDENTS_EVENTS.incidentDeleted`: `IncidentDeletedEvent`.
     pub const INCIDENTS_INCIDENT_DELETED: &str = "incidents.incident.deleted";
+    /// `INCIDENTS_EVENTS.incidentBillingReleased`: `IncidentBillingReleasedEvent`.
+    pub const INCIDENTS_INCIDENT_BILLING_RELEASED: &str = "incidents.incident.billing-released";
+    /// `INCIDENTS_EVENTS.incidentBillingUnreleased`: `IncidentBillingUnreleasedEvent`.
+    pub const INCIDENTS_INCIDENT_BILLING_UNRELEASED: &str = "incidents.incident.billing-unreleased";
     /// `TRAINING_EVENTS.sessionClosed`: `SessionClosedEvent`.
     pub const TRAINING_SESSION_CLOSED: &str = "training.session.closed";
     /// `TRAINING_EVENTS.sessionReopened`: `SessionReopenedEvent`.

@@ -1,7 +1,7 @@
 import { Button, Group, Loader, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { Person, SelfContactInput } from '@forga/masterdata-contracts';
+import { payoutAccountKind, type Person, type SelfContactInput } from '@forga/masterdata-contracts';
 import { ibanError } from '../persons/MasterDataTab';
 import { api, formatDate, send, useTranslation } from '@forga/web-sdk';
 import { Panel, useAction } from '@forga/web-ui';
@@ -24,6 +24,8 @@ function ContactForm({ person }: { person: Person }) {
     email: person.email,
     bank: person.bank ?? { iban: '', accountHolder: '' },
   });
+  // A business partner account is kept by the administration: the bank fields are read-only.
+  const partnerManaged = payoutAccountKind(person.bank) === 'business-partner';
   // Fields switched off in the settings (L10) are neither shown nor stored.
   const off = useDisabledFields();
   const field = (key: 'street' | 'postalCode' | 'city' | 'phonePrivate' | 'phoneMobile' | 'phoneWork' | 'email', label: string) =>
@@ -41,8 +43,9 @@ function ContactForm({ person }: { person: Person }) {
         {field('email', t('person.email'))}
         {!off.has('bank') && (
           <>
-            <TextInput label={t('person.iban')} value={form.bank?.iban ?? ''} onChange={(e) => setForm({ ...form, bank: { iban: e.currentTarget.value, accountHolder: form.bank?.accountHolder ?? '' } })} error={ibanError(form.bank?.iban, t('person.invalidIban'))} />
-            <TextInput label={t('person.accountHolder')} value={form.bank?.accountHolder ?? ''} onChange={(e) => setForm({ ...form, bank: { iban: form.bank?.iban ?? '', accountHolder: e.currentTarget.value } })} />
+            {partnerManaged && <Text size="xs" c="dimmed">{t('me.partnerManaged')}</Text>}
+            <TextInput label={t('person.iban')} disabled={partnerManaged} value={form.bank?.iban ?? ''} onChange={(e) => setForm({ ...form, bank: { iban: e.currentTarget.value, accountHolder: form.bank?.accountHolder ?? '' } })} error={ibanError(form.bank?.iban, t('person.invalidIban'))} />
+            <TextInput label={t('person.accountHolder')} disabled={partnerManaged} value={form.bank?.accountHolder ?? ''} onChange={(e) => setForm({ ...form, bank: { iban: form.bank?.iban ?? '', accountHolder: e.currentTarget.value } })} />
           </>
         )}
       </SimpleGrid>

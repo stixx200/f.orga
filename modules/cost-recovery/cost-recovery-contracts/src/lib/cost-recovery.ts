@@ -320,7 +320,7 @@ export const NoticeIncident = z.object({
   location: z.string(),
   chargeableReason: z.string(),
   notes: z.string(),
-  /** The incident is still marked chargeable, and all its reports are released for billing. */
+  /** The incident is still marked chargeable, and the incident is released for billing (all reports released, then the incident). */
   chargeable: z.boolean(),
   released: z.boolean(),
   reports: z.array(
@@ -354,7 +354,7 @@ export const Candidate = z.object({
   object: z.string(),
   /** Reason from the costs of the incident. */
   chargeableReason: z.string(),
-  /** All reports released for billing. */
+  /** The incident is released for billing. */
   released: z.boolean(),
   suggestedOffense: z.string().nullable(),
   noticeId: z.uuid().nullable(),

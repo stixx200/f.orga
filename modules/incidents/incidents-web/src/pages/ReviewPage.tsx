@@ -1,11 +1,11 @@
 import { Button, Checkbox, Chip, Grid, Group, Stack, Text } from '@mantine/core';
 import { useQueries } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type MouseEvent, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { Incident, ReleaseManyResult, Report, ReportStatus } from '@forga/incidents-contracts';
 import { api, formatDateTime, formatMoney, send, useTranslation } from '@forga/web-sdk';
 import { ActionBar, ConfirmDialog, DataTable, EmptyState, Notice, PageHeader, Panel, StatusBadge, useAction, useRevealOnSelect } from '@forga/web-ui';
-import { keys, useIncidents, useNames, useReportAccess, useSettings } from '../api';
+import { keys, useIncidents, useNames, useReportAccess } from '../api';
 import { DepartmentBadge, keywordLabel, notifyReleaseResult, ReportStatusBadge } from '../parts';
 import { mergeFindings, useFindingText } from '../report/findings';
 import { WorkflowActions } from '../WorkflowActions';
@@ -57,25 +57,23 @@ export function ReviewPage() {
   const detail = useRevealOnSelect(selected);
   const { data: incidents = [], isLoading } = useIncidents({ status });
   const summaries = incidents.flatMap((incident) =>
-    incident.reports.filter((r) => r.status === status && access.review(r)).map((summary) => ({ incident, summary })),
+    incident.reports.filter((r) => r.status === status && access.review(r) && (status === 'review' || !incident.billingReleasedAt)).map((summary) => ({ incident, summary })),
   );
   // Numbers on the views: the badge in the menu counts both, so the views must show what it is made of.
   const { data: inReview = [] } = useIncidents({ status: 'review' });
   const { data: inCompensation = [] } = useIncidents({ status: 'released-compensation' }, releaser);
-  const count = (list: Incident[], wanted: ReportStatus) => list.flatMap((i) => i.reports).filter((r) => r.status === wanted && access.review(r)).length;
+  const count = (list: Incident[], wanted: ReportStatus) => list.filter((i) => wanted === 'review' || !i.billingReleasedAt).flatMap((i) => i.reports).filter((r) => r.status === wanted && access.review(r)).length;
   const details = useQueries({
     queries: summaries.map(({ summary }) => ({ queryKey: keys.report(summary.id), queryFn: () => api<Report>(`incidents/reports/${summary.id}`) })),
   });
   const rows: Row[] = summaries.map((s, i) => ({ ...s, report: details[i]?.data }));
   const current = rows.find((r) => r.summary.id === selected) ?? rows[0];
   // Several error-free reports are released together.
-  const { data: settings } = useSettings();
-  const level = status === 'review' && (settings?.compensationRelease ?? true) ? 'compensation' : 'billing';
   const [chosen, setChosen] = useState<string[]>([]);
   const [confirming, setConfirming] = useState(false);
-  const releasable = (r: Row) => Boolean(r.report) && !r.report!.findings.some((f) => f.level === 'error');
+  const releasable = (r: Row) => r.summary.status === 'review' && Boolean(r.report) && !r.report!.findings.some((f) => f.level === 'error');
   const picked = rows.filter((r) => chosen.includes(r.summary.id) && releasable(r));
-  const releaseMany = useAction((reportIds: string[]) => send<ReleaseManyResult>('POST', 'incidents/reports/release', { reportIds, level }), {
+  const releaseMany = useAction((reportIds: string[]) => send<ReleaseManyResult>('POST', 'incidents/reports/release', { reportIds }), {
     invalidate: [keys.incidents, ['incidents', 'reports']],
     onSuccess: (result) => {
       setConfirming(false);
@@ -138,7 +136,7 @@ export function ReviewPage() {
                   header: t('review.incident'),
                   render: (r) => (
                     <>
-                      <Text fw={700} size="sm" c="brand">{keywordLabel(r.incident)}</Text>
+                      <Text component={Link} to={`/incidents/incidents/${r.incident.id}`} onClick={(e: MouseEvent) => e.stopPropagation()} fw={700} size="sm" c="brand" style={{ textDecoration: 'none' }}>{keywordLabel(r.incident)}</Text>
                       <Text size="xs" c="dimmed">{r.incident.dispatchNumber} · {formatDateTime(r.incident.alarmedAt, i18n.language)}</Text>
                     </>
                   ),
@@ -170,7 +168,7 @@ export function ReviewPage() {
       )}
       {releaser && picked.length > 0 && (
         <ActionBar info={t('review.chosen', { count: picked.length })}>
-          <Button onClick={() => setConfirming(true)}>{t(level === 'compensation' ? 'review.releaseChosenCompensation' : 'review.releaseChosenBilling', { count: picked.length })}</Button>
+          <Button onClick={() => setConfirming(true)}>{t('review.releaseChosen', { count: picked.length })}</Button>
         </ActionBar>
       )}
       <ConfirmDialog

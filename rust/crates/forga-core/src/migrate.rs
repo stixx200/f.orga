@@ -33,7 +33,11 @@ pub const SAVED_IMPORT_SQL: &str = include_str!("../migrations/0003_saved_import
 /// Version 4: incidents can be excluded from the statistics.
 pub const INCIDENT_STATISTICS_EXCLUDED_SQL: &str = include_str!("../migrations/0004_incident_statistics_excluded.sql");
 /// Personal access tokens (`core.api_token.kind`, right `core.tokens.personal`).
-pub const PERSONAL_ACCESS_TOKEN_SQL: &str = include_str!("../migrations/0005_personal_access_token.sql");
+pub const PERSONAL_ACCESS_TOKEN_SQL: &str = include_str!("../migrations/0006_personal_access_token.sql");
+
+/// Release of the incident for billing (`incidents.incident.billing_released_*`), reports `released-billing` become
+/// `released-compensation`.
+pub const INCIDENT_BILLING_RELEASE_SQL: &str = include_str!("../migrations/0005_incident_billing_release.sql");
 
 /// A numbered migration file.
 #[derive(Debug, Clone, Copy)]
@@ -49,7 +53,8 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 2, name: "import_schedule", sql: IMPORT_SCHEDULE_SQL },
     Migration { version: 3, name: "saved_import", sql: SAVED_IMPORT_SQL },
     Migration { version: 4, name: "incident_statistics_excluded", sql: INCIDENT_STATISTICS_EXCLUDED_SQL },
-    Migration { version: 5, name: "personal_access_token", sql: PERSONAL_ACCESS_TOKEN_SQL },
+    Migration { version: 5, name: "incident_billing_release", sql: INCIDENT_BILLING_RELEASE_SQL },
+    Migration { version: 6, name: "personal_access_token", sql: PERSONAL_ACCESS_TOKEN_SQL },
 ];
 
 /// The schemas of core and modules (schema name = module ID with `_`).
