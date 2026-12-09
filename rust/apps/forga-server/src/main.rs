@@ -95,7 +95,7 @@ async fn main() -> anyhow::Result<()> {
             forga_module_training::import_sessions::runner(),
         ),
     ]));
-    forga_core::import_schedule::register_runners(runners.clone());
+    forga_core::saved_import::register_runners(runners.clone());
     // Domain event subscribers (Nest `onModuleInit` subscriptions); incidents publish after their commit.
     forga_module_compensation::register_events();
     forga_module_respiratory::register_events();
@@ -269,7 +269,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(forga_core::lists::routes(auth.clone()))
         .merge(forga_core::retention_http::routes(auth.clone()))
         .merge(forga_core::imports::routes(auth.clone(), runners.clone()))
-        .merge(forga_core::import_schedule::routes(auth.clone()))
+        .merge(forga_core::saved_import::routes(auth.clone()))
         .merge(masterdata_routes(auth.clone()))
         .merge(equipment_routes(auth.clone()))
         .merge(clothing_routes(auth.clone()))
