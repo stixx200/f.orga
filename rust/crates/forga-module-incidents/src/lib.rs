@@ -398,7 +398,7 @@ fn incident_dto(
         "statistics": statistics,
         "statisticsSuggestion": suggestion,
         "statisticsCounted": counted,
-        "statisticsMissing": statistics_required && counted && statistics.is_none() && !excluded,
+        "statisticsMissing": statistics_required && counted && statistics.is_none() && !excluded && !closed.contains(&year),
         "statisticsExcluded": excluded,
         "statisticsExcludedReason": r.get::<String, _>("statistics_excluded_reason"),
         "statisticsEditable": statistics_editable,
@@ -470,7 +470,7 @@ async fn incidents(
     let mut sql = String::from(
         r#"select i.id, i.dispatch_number, i.internal_number, i.alarm_keyword, i.alarm_message, i.alarmed_at,
                   i.location, i.created_via, i.chargeable, i.chargeable_reason, i.notes, i.statistics, i.statistics_excluded, i.statistics_excluded_reason,
-                  i.retention_special, i.anonymized_at, i.billing_released_at, i.billing_released_by, i.version
+                  i.retention_special, i.anonymized_at, i.version
            from incidents.incident i
            where 1=1"#,
     );
@@ -572,7 +572,7 @@ async fn incidents(
         .iter()
         .map(|r| {
             let id: Uuid = r.get("id");
-            incident_dto(
+            let mut dto = incident_dto(
                 r,
                 &keywords,
                 &closed,
@@ -580,7 +580,9 @@ async fn incidents(
                 external_leading,
                 statistics_required,
                 reports_by.get(&id).cloned().unwrap_or_default(),
-            )
+            );
+            write::refine_statistics_rights(&mut dto, &user);
+            dto
         })
         .collect();
     Ok(Json(json!(items)))
@@ -642,7 +644,7 @@ async fn incident_value(auth: &AuthState, id: Uuid) -> ApiResult<Value> {
     let row = sqlx::query(
         r#"select id, dispatch_number, internal_number, alarm_keyword, alarm_message, alarmed_at,
                   location, created_via, chargeable, chargeable_reason, notes, statistics, statistics_excluded, statistics_excluded_reason,
-                  retention_special, anonymized_at, billing_released_at, billing_released_by, version
+                  retention_special, anonymized_at, version
            from incidents.incident where id = $1"#,
     )
     .bind(id)

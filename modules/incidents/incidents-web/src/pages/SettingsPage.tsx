@@ -1,8 +1,8 @@
 import { ActionIcon, Button, Group, NumberInput, Select, SimpleGrid, Stack, Switch, Table, Tabs, TagsInput, Text, TextInput } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
-import { IconTrash } from '@tabler/icons-react';
+import { IconArrowDown, IconArrowUp, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
-import { type AlarmKeyword, type AlarmKeywordInput, DEFAULT_RULE_LEVELS, IncidentSettings, RATE_TEMPLATE, RULE_IDS } from '@forga/incidents-contracts';
+import { type AlarmKeyword, type AlarmKeywordInput, DEFAULT_RULE_LEVELS, IncidentSettings, MAX_CHARGEABLE_REASONS, RATE_TEMPLATE, RULE_IDS } from '@forga/incidents-contracts';
 import { extensionsOf, send, useLocalized, useTranslation } from '@forga/web-sdk';
 import { DataTable, PageHeader, Panel, ResponsiveDialog, useAction } from '@forga/web-ui';
 import { useKeywords, useSettings } from '../api';
@@ -114,6 +114,7 @@ function SettingsForm({ initial }: { initial: IncidentSettings }) {
         <Tabs.Tab value="compensation">{t('settingsPage.tabs.compensation')}</Tabs.Tab>
         <Tabs.Tab value="keywords">{t('settingsPage.tabs.keywords')}</Tabs.Tab>
         <Tabs.Tab value="rules">{t('settingsPage.tabs.rules')}</Tabs.Tab>
+        <Tabs.Tab value="costs">{t('settingsPage.tabs.costs')}</Tabs.Tab>
         <Tabs.Tab value="mp-feuer">{t('settingsPage.tabs.mpFeuer')}</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="compensation">
@@ -162,6 +163,7 @@ function SettingsForm({ initial }: { initial: IncidentSettings }) {
               {!ratesElsewhere.length && <NumberInput label={t('settingsPage.minimumHours')} description={t('settingsPage.minimumHoursHint')} value={form.minimumHours ?? ''} onChange={(v) => set('minimumHours', v === '' ? null : Number(v))} min={0} max={24} decimalScale={2} suffix=" h" />}
               <NumberInput label={t('settingsPage.standbyHours')} value={form.standbyHours} onChange={(v) => set('standbyHours', Number(v) || 0)} min={0} decimalScale={1} />
               <NumberInput label={t('settingsPage.longDurationHours')} description={t('settingsPage.longDurationHint')} value={form.longDurationHours} onChange={(v) => set('longDurationHours', Number(v) || 24)} min={1} max={240} />
+              <Switch label={t('settingsPage.twoSteps')} description={t('settingsPage.twoStepsHint')} checked={form.compensationRelease} onChange={(e) => set('compensationRelease', e.currentTarget.checked)} />
               <Switch label={t('settingsPage.statisticsRequired')} description={t('settingsPage.statisticsRequiredHint')} checked={form.statisticsRequired} onChange={(e) => set('statisticsRequired', e.currentTarget.checked)} />
               <Switch label={t('settingsPage.workingHours')} description={t('settingsPage.workingHoursHint')} checked={form.compensateDuringWorkingHours} onChange={(e) => set('compensateDuringWorkingHours', e.currentTarget.checked)} />
               <TagsInput label={t('settingsPage.homeMunicipalities')} description={t('settingsPage.homeMunicipalitiesHint')} value={form.homeMunicipalities} onChange={(v) => set('homeMunicipalities', v)} />
@@ -224,6 +226,40 @@ function SettingsForm({ initial }: { initial: IncidentSettings }) {
             </Table.Tbody>
           </Table>
           {saveButton}
+        </Panel>
+      </Tabs.Panel>
+      <Tabs.Panel value="costs">
+        <Panel
+          title={t('settingsPage.chargeableReasons')}
+          aside={<Button size="xs" variant="outline" disabled={form.chargeableReasons.length >= MAX_CHARGEABLE_REASONS} onClick={() => set('chargeableReasons', [...form.chargeableReasons, { de: '', en: '' }])}>{t('settingsPage.addChargeableReason')}</Button>}
+        >
+          <Text size="sm" c="dimmed" mb="sm">{t('settingsPage.chargeableReasonsHint')}</Text>
+          {!form.chargeableReasons.length && <Text size="sm" c="brand" mb="xs">{t('settingsPage.noChargeableReasons')}</Text>}
+          <Stack gap="xs">
+            {form.chargeableReasons.map((reason, index) => {
+              const update = (patch: Partial<typeof reason>) => set('chargeableReasons', form.chargeableReasons.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+              const move = (by: number) => {
+                const next = [...form.chargeableReasons];
+                [next[index], next[index + by]] = [next[index + by], next[index]];
+                set('chargeableReasons', next);
+              };
+              return (
+                <Group key={index} gap="xs" align="flex-start" wrap="nowrap">
+                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ flex: 1 }}>
+                    <TextInput aria-label={t('settingsPage.chargeableReasonDe')} placeholder={t('settingsPage.chargeableReasonDe')} maxLength={200} value={reason.de} onChange={(e) => update({ de: e.currentTarget.value })} error={!reason.de.trim()} />
+                    <TextInput aria-label={t('settingsPage.chargeableReasonEn')} placeholder={t('settingsPage.chargeableReasonEn')} maxLength={200} value={reason.en} onChange={(e) => update({ en: e.currentTarget.value })} error={!reason.en.trim()} />
+                  </SimpleGrid>
+                  <ActionIcon variant="subtle" aria-label={t('settingsPage.moveUp')} disabled={index === 0} onClick={() => move(-1)} mt={4}><IconArrowUp size={16} /></ActionIcon>
+                  <ActionIcon variant="subtle" aria-label={t('settingsPage.moveDown')} disabled={index === form.chargeableReasons.length - 1} onClick={() => move(1)} mt={4}><IconArrowDown size={16} /></ActionIcon>
+                  <ActionIcon variant="subtle" aria-label={common('actions.delete')} onClick={() => set('chargeableReasons', form.chargeableReasons.filter((_, i) => i !== index))} mt={4}><IconTrash size={16} /></ActionIcon>
+                </Group>
+              );
+            })}
+          </Stack>
+          <Text size="xs" c="dimmed" mt="xs">{t('settingsPage.chargeableReasonsMax', { count: MAX_CHARGEABLE_REASONS })}</Text>
+          <Group justify="flex-end" mt="md">
+            <Button loading={save.isPending} disabled={form.chargeableReasons.some((r) => !r.de.trim() || !r.en.trim())} onClick={() => save.mutate(form)}>{common('actions.save')}</Button>
+          </Group>
         </Panel>
       </Tabs.Panel>
       <Tabs.Panel value="mp-feuer">

@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, Loader, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from '@mantine/core';
+import { Autocomplete, Button, Checkbox, Group, Loader, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from '@mantine/core';
 import { useQueries } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -78,6 +78,10 @@ function EditIncidentDialog({ incident, onClose }: { incident: Incident; onClose
 function CostsPanel({ incident, editable }: { incident: Incident; editable: boolean }) {
   const { t } = useTranslation('incidents');
   const { t: common } = useTranslation('common');
+  const localized = useLocalized();
+  const { data: settings } = useSettings();
+  // Ready-made reasons of the settings in the UI language; the field stays free text.
+  const reasonPresets = (settings?.chargeableReasons ?? []).map((reason) => localized(reason));
   const [form, setForm] = useState(() => ({ chargeable: incident.chargeable, chargeableReason: incident.chargeableReason, notes: incident.notes }));
   const changed = form.chargeable !== incident.chargeable || form.chargeableReason !== incident.chargeableReason || form.notes !== incident.notes;
   const save = useAction(() => send<Incident>('PUT', `incidents/incidents/${incident.id}/costs`, { ...form, version: incident.version }), {
@@ -99,7 +103,7 @@ function CostsPanel({ incident, editable }: { incident: Incident; editable: bool
       <Stack gap="sm">
         <Text size="xs" c="dimmed">{t('incident.costsHint')}</Text>
         <Switch label={t('incident.chargeable')} checked={form.chargeable} onChange={(e) => { const checked = e.currentTarget.checked; setForm((f) => ({ ...f, chargeable: checked })); }} />
-        {form.chargeable && <TextInput label={t('incident.chargeableReason')} required error={form.chargeable && !form.chargeableReason.trim() ? t('incident.reasonRequired') : undefined} value={form.chargeableReason} onChange={(e) => { const value = e.currentTarget.value; setForm((f) => ({ ...f, chargeableReason: value })); }} />}
+        {form.chargeable && <Autocomplete label={t('incident.chargeableReason')} description={reasonPresets.length ? t('incident.chargeableReasonHint') : undefined} data={reasonPresets} limit={30} maxDropdownHeight={240} required error={form.chargeable && !form.chargeableReason.trim() ? t('incident.reasonRequired') : undefined} value={form.chargeableReason} onChange={(value) => setForm((f) => ({ ...f, chargeableReason: value }))} />}
         <Textarea label={t('incident.notes')} value={form.notes} onChange={(e) => { const value = e.currentTarget.value; setForm((f) => ({ ...f, notes: value })); }} autosize minRows={2} />
         <Group justify="flex-end">
           <Button loading={save.isPending} disabled={!changed || (form.chargeable && !form.chargeableReason.trim())} onClick={() => save.mutate(undefined)}>{common('actions.save')}</Button>

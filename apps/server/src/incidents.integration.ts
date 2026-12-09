@@ -879,6 +879,33 @@ describe('review fixes', () => {
     expect((await get(`/incidents/reports/${incident.reports[0].id}/previous-crew?vehicleId=${ids.tsf}`, writer).expect(200)).body.personnel).toEqual([]);
   });
 
+  it('offers preset reasons for chargeable incidents in the settings and accepts preset and custom reasons', async () => {
+    const stored = (await get('/core/settings/incidents.general').expect(200)).body;
+    expect(stored.chargeableReasons.length).toBeGreaterThanOrEqual(5);
+    expect(stored.chargeableReasons[0]).toEqual({ de: expect.any(String), en: expect.any(String) });
+    const base = { homeMunicipalities: ['Musterstadt'] };
+    const reasons = [{ de: 'Brandsicherheitswache', en: 'Fire watch' }, { de: 'Verursacher bekannt', en: 'Responsible party known' }];
+    const saved = (await put('/core/settings/incidents.general', { ...base, chargeableReasons: reasons }).expect(200)).body;
+    expect(saved.chargeableReasons).toEqual(reasons);
+    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons).toEqual(reasons);
+    const entry = { de: 'Grund', en: 'Reason' };
+    await put('/core/settings/incidents.general', { ...base, chargeableReasons: Array.from({ length: 31 }, () => entry) }).expect(400);
+    await put('/core/settings/incidents.general', { ...base, chargeableReasons: [{ de: 'x'.repeat(201), en: 'ok' }] }).expect(400);
+    await put('/core/settings/incidents.general', { ...base, chargeableReasons: [{ de: '', en: 'ok' }] }).expect(400);
+    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons).toEqual(reasons);
+
+    // The stored reason is plain text: a preset text and an own text work alike, an empty one is refused.
+    const incident = (await post('/incidents/incidents', { dispatchNumber: '2026-900009', alarmKeyword: 'B1', alarmedAt: '2026-09-17T08:00:00+02:00', departmentIds: [ids.musterstadt] }).expect(201)).body;
+    const preset = await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: reasons[0].de, version: incident.version }).expect(200);
+    expect(preset.body.chargeableReason).toBe('Brandsicherheitswache');
+    const custom = await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Eigene Begründung des Einsatzleiters', version: preset.body.version }).expect(200);
+    expect(custom.body.chargeableReason).toBe('Eigene Begründung des Einsatzleiters');
+    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: '  ', version: custom.body.version }).expect(400);
+
+    await put('/core/settings/incidents.general', base).expect(200);
+    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons.length).toBeGreaterThanOrEqual(5);
+  });
+
   it('starts without compensation rates; the example rates are a template', async () => {
     const settings = (await get('/core/settings/incidents.general').expect(200)).body;
     expect(settings.rates).toEqual([]);
@@ -1135,7 +1162,7 @@ describe('statistics of the incident', () => {
     expect(history.length).toBeGreaterThan(1);
   });
 
-  it('lets the author of the primary report finish it without statistics; the release of the incident waits for them', async () => {
+  it('lets the author of the primary report finish it without statistics; the release waits for them', async () => {
     const incident = (await post('/incidents/incidents', { dispatchNumber: '2026-960010', alarmKeyword: 'B1', alarmedAt: aug('18:00'), location: { city: 'Ahornfeld' }, departmentIds: [ids.musterstadt] }, writer).expect(201)).body;
     const reportId = incident.reports[0].id as string;
     expect(incident).toMatchObject({ statistics: null, statisticsCounted: true, statisticsMissing: true });
@@ -1144,14 +1171,13 @@ describe('statistics of the incident', () => {
     const report = (await get(`/incidents/reports/${reportId}`, writer).expect(200)).body;
     expect(report.findings.map((f: { rule: string }) => f.rule)).not.toContain('statistics-missing');
     await post(`/incidents/reports/${reportId}/submit`, {}, writer).expect(200);
-    // The report is released; the release of the incident is refused with a dedicated code, not with a finding.
-    await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
-    const refused = await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(400);
+    // The release of the primary report is refused with a dedicated code, not with a finding.
+    const refused = await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(400);
     expect(refused.body.code).toBe('incidents.statisticsMissing');
     expect((await get(`/incidents/incidents/${incident.id}`).expect(200)).body.statisticsMissing).toBe(true);
     await setStatistics(incident.id).then((r) => expect(r.status).toBe(200));
     expect((await get(`/incidents/incidents/${incident.id}`).expect(200)).body.statisticsMissing).toBe(false);
-    await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
+    await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(200);
   });
 
   it('releases the primary report of an incident whose keyword does not count without statistics', async () => {
@@ -1160,8 +1186,7 @@ describe('statistics of the incident', () => {
     const reportId = incident.reports[0].id as string;
     await save(reportId, augReady(19)).expect(200);
     await post(`/incidents/reports/${reportId}/submit`, {}).expect(200);
-    await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
-    await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
+    await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(200);
   });
 
   it('releases without statistics while the setting `statisticsRequired` is off', async () => {
@@ -1172,8 +1197,7 @@ describe('statistics of the incident', () => {
       const reportId = incident.reports[0].id as string;
       await save(reportId, augReady(20)).expect(200);
       await post(`/incidents/reports/${reportId}/submit`, {}).expect(200);
-      await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
-      await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
+      await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(200);
     } finally {
       await put('/core/settings/incidents.general', { homeMunicipalities: ['Musterstadt'] }).expect(200);
     }
@@ -1190,7 +1214,22 @@ describe('statistics of the incident', () => {
     const incident = (await post('/incidents/incidents', { dispatchNumber: '2026-960013', alarmKeyword: 'B1', alarmedAt: aug('21:00'), location: { city: 'Ahornfeld' }, departmentIds: [ids.musterstadt] }).expect(201)).body;
     expect(await withoutCount()).toBe(before + 1);
     const reader = await test.login({ username: 'leser', password: 'auch-sehr-geheim' });
-    expect((await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: true, version: incident.version }, reader).expect(403)).body.code).toBeDefined();
+    expect((await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: true, statisticsExcludedReason: 'Übung', version: incident.version }, reader).expect(403)).body.code).toBeDefined();
+    // The author of a secondary draft sets statistics values, but not the exclusion; a plain reader sees no switch.
+    const own = (await post('/incidents/incidents', { dispatchNumber: '2026-960014', alarmKeyword: 'B1', alarmedAt: aug('21:30'), location: { city: 'Ahornfeld' }, departmentIds: [ids.musterstadt, ids.ahornfeld] }).expect(201)).body;
+    await setStatistics(own.id).then((r) => expect(r.status).toBe(200));
+    const ownView = (await get(`/incidents/incidents/${own.id}`, ahornfeldWriter).expect(200)).body;
+    expect(ownView).toMatchObject({ statisticsEditable: true, statisticsExcludable: false });
+    expect((await get(`/incidents/incidents/${own.id}`, reader).expect(200)).body).toMatchObject({ statisticsEditable: false, statisticsExcludable: false });
+    const listed = ((await get('/incidents/incidents?from=2026-08-10&to=2026-08-10', reader).expect(200)).body as { id: string; statisticsEditable: boolean }[]).find((i) => i.id === own.id);
+    expect(listed?.statisticsEditable).toBe(false);
+    expect((await put(`/incidents/incidents/${own.id}/statistics`, { statistics: null, statisticsExcluded: true, statisticsExcludedReason: 'Übung', version: own.version + 1 }, ahornfeldWriter).expect(403)).body.code).toBe('auth.forbidden');
+    expect((await get(`/incidents/incidents/${own.id}`).expect(200)).body).toMatchObject({ statisticsExcluded: false, statisticsExcludable: true });
+    // A reason is required, and the keyword must count.
+    expect((await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: true, statisticsExcludedReason: '  ', version: incident.version }).expect(400)).body.code).toBe('incidents.statisticsExcludedReasonRequired');
+    expect((await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: true, version: incident.version }).expect(400)).body.code).toBe('incidents.statisticsExcludedReasonRequired');
+    const watch = await augIncident('2026-960015', 22, [ids.musterstadt], admin, { alarmKeyword: 'BSW' });
+    expect((await put(`/incidents/incidents/${watch.id}/statistics`, { statistics: null, statisticsExcluded: true, statisticsExcludedReason: 'x', version: watch.version }).expect(400)).body.code).toBe('incidents.statisticsNotCounted');
     const excluded = (await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: true, statisticsExcludedReason: 'Übung', version: incident.version }).expect(200)).body;
     expect(excluded).toMatchObject({ statistics: null, statisticsExcluded: true, statisticsExcludedReason: 'Übung', statisticsMissing: false, statisticsSuggestion: null });
     // Not counted any more, and the release needs no statistics.
@@ -1198,16 +1237,30 @@ describe('statistics of the incident', () => {
     const reportId = incident.reports[0].id as string;
     await save(reportId, augReady(21)).expect(200);
     await post(`/incidents/reports/${reportId}/submit`, {}).expect(200);
-    await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
-    await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
+    await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(200);
     // Taking the exclusion back brings the missing statistics back and clears the reason.
-    // The release of the incident changed the version.
-    const { version: current } = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
-    const back = (await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: false, version: current }).expect(200)).body;
+    const back = (await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, statisticsExcluded: false, version: excluded.version }).expect(200)).body;
     expect(back).toMatchObject({ statisticsExcluded: false, statisticsExcludedReason: '', statisticsMissing: true });
     expect(await withoutCount()).toBe(before + 1);
     const changed = (await auditOf()).filter((e) => e.action === 'incidents.statistics-changed' && e.details['incidentId'] === incident.id);
-    expect(changed.map((e) => e.details['excluded'])).toEqual(expect.arrayContaining([true, false]));
+    // The audit records the previous and the new state, not the requested value.
+    expect(changed.map((e) => [e.details['excludedFrom'], e.details['excludedTo']])).toEqual(expect.arrayContaining([[false, true], [true, false]]));
+  });
+
+  it('releases without statistics once the annual statistics of the year are closed', async () => {
+    const incident = (await post('/incidents/incidents', { dispatchNumber: '2026-960016', alarmKeyword: 'B1', alarmedAt: aug('23:00'), location: { city: 'Ahornfeld' }, departmentIds: [ids.musterstadt] }).expect(201)).body;
+    const reportId = incident.reports[0].id as string;
+    await save(reportId, augReady(23)).expect(200);
+    await post(`/incidents/reports/${reportId}/submit`, {}).expect(200);
+    await post('/incidents/statistics/2026/close', { force: true }).expect(200);
+    try {
+      // Nobody can set the statistics any more, so there is no warning and the release does not wait for them.
+      expect((await setStatistics(incident.id)).body.code).toBe('incidents.statisticsClosed');
+      expect((await get(`/incidents/incidents/${incident.id}`).expect(200)).body).toMatchObject({ statisticsMissing: false, statisticsEditable: false });
+      await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(200);
+    } finally {
+      await post('/incidents/statistics/2026/reopen', {}).expect(200);
+    }
   });
 
   it('counts each incident once with its statistics in the annual statistics', async () => {

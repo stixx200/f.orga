@@ -9,7 +9,7 @@ use forga_core::error::{ApiResult, ForgaError};
 use forga_core::history::{self, HistoryActor, HistoryParent};
 use forga_core::rate_limits::{self, RateLimitRule};
 use forga_core::validate::{berlin_date, berlin_today, parse_body};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;

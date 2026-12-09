@@ -222,7 +222,7 @@ pub async fn assert_not_led(pool: &PgPool, report: &ReportRow) -> ApiResult<()> 
     Ok(())
 }
 
-/// Setting `statisticsRequired` (default on): an incident with a counted keyword is released (for billing) only
+/// Setting `statisticsRequired` (default on): the primary report of an incident with a counted keyword is released only
 /// with statistics features. Settings stored before the key existed keep the default.
 pub fn statistics_required(settings: &Value) -> bool {
     settings.get("statisticsRequired").and_then(Value::as_bool) != Some(false)

@@ -248,7 +248,7 @@ export const StatisticsUpdate = z.object({
   version: z.number().int(),
   /** Exclude the incident from the statistics (or take it back); absent keeps the state. */
   statisticsExcluded: z.boolean().optional(),
-  /** Short reason of the exclusion (at most 200 characters), kept only while the incident is excluded. */
+  /** Reason of the exclusion (required when excluding, at most 200 characters), kept only while the incident is excluded. */
   statisticsExcludedReason: z.string().trim().max(200).optional(),
 });
 export type StatisticsUpdate = z.input<typeof StatisticsUpdate>;
@@ -402,10 +402,12 @@ export const Incident = z.object({
   statisticsSuggestion: StatisticsSuggestion.nullable(),
   /** The keyword counts in the annual statistics (it has a main type); only then statistics are entered. */
   statisticsCounted: z.boolean(),
-  /** The keyword counts but the statistics are still empty (and not excluded; always false if `statisticsRequired` is off). The release of the incident waits for them (`incidents.statisticsMissing`). */
+  /** The keyword counts but the statistics are still empty (and not excluded; always false if `statisticsRequired` is off). The release of the primary report waits for them (`incidents.statisticsMissing`). */
   statisticsMissing: z.boolean(),
   /** The incident is left out of the statistics: no features needed, not counted in the annual statistics. */
   statisticsExcluded: z.boolean(),
+  /** The current user may exclude the incident from the statistics or take it back (releasers only, counted keyword). */
+  statisticsExcludable: z.boolean(),
   statisticsExcludedReason: z.string(),
   /** The current user may change the statistics now (see `PUT incidents/incidents/:id/statistics`). */
   statisticsEditable: z.boolean(),

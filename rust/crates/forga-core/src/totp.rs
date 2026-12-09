@@ -1,6 +1,6 @@
 //! TOTP compatible with Nest `libs/core/core-api/src/lib/security/totp.ts`.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::{thread_rng, Rng, RngCore};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};

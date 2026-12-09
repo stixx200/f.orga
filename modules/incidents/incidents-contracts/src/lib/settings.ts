@@ -89,6 +89,27 @@ export const RATE_TEMPLATE: CompensationRate[] = [
   { kind: 'fire-watch', amount: 15, validFrom: '2026-01-01' },
 ];
 
+/** Ready-made reason for a chargeable incident; the commander picks one, the text of the UI language is stored as the reason. */
+export const ChargeableReason = z.object({
+  de: z.string().trim().min(1).max(200),
+  en: z.string().trim().min(1).max(200),
+});
+export type ChargeableReason = z.infer<typeof ChargeableReason>;
+
+export const MAX_CHARGEABLE_REASONS = 30;
+
+/** Default presets (cost recovery by statute, e.g. § 34 FwG Baden-Württemberg); stored settings without the key use them. */
+export const DEFAULT_CHARGEABLE_REASONS: ChargeableReason[] = [
+  { de: 'Täuschungsalarm / unbegründeter Alarm einer Brandmeldeanlage', en: 'Deceptive alarm / unfounded alarm of a fire alarm system' },
+  { de: 'Fehlalarm durch technischen Defekt einer Brandmeldeanlage', en: 'False alarm caused by a technical defect of a fire alarm system' },
+  { de: 'Verursacher bekannt (z. B. Verkehrsunfall, Ölspur)', en: 'Responsible party known (e.g. traffic accident, oil trace)' },
+  { de: 'Fahrzeugbrand durch Verschulden des Halters', en: 'Vehicle fire caused by the fault of the keeper' },
+  { de: 'Brandsicherheitswache', en: 'Fire watch' },
+  { de: 'Einsatz nach vorsätzlich oder grob fahrlässig verursachter Gefahr', en: 'Operation after a danger caused intentionally or by gross negligence' },
+  { de: 'Hilfeleistung im Gefahrgutfall', en: 'Assistance in a hazardous materials incident' },
+  { de: 'Missbräuchlich ausgelöster Alarm', en: 'Alarm triggered improperly' },
+];
+
 /** Settings section `incidents.general`. Hourly rates start empty; `RATE_TEMPLATE` holds example values. */
 export const IncidentSettings = z.object({
   /** Municipalities that count as "own municipality" for the statistics, compared with the incident city. */
@@ -101,6 +122,11 @@ export const IncidentSettings = z.object({
    * The release of an incident with a counted keyword needs the statistics features of the
    * incident (`incidents.statisticsMissing`). Off: it is released without them. Settings stored without the key keep `true`.
    */
+  compensationRelease: z.boolean().default(true),
+  /**
+   * The release of the primary report of an incident with a counted keyword needs the statistics features of the
+   * incident (`incidents.statisticsMissing`). Off: it is released without them. Settings stored without the key keep `true`.
+   */
   statisticsRequired: z.boolean().default(true),
   /** Assignments during working hours (for the employer, usually the municipality) are compensated too; otherwise they get nothing. */
   compensateDuringWorkingHours: z.boolean().default(false),
@@ -109,6 +135,8 @@ export const IncidentSettings = z.object({
   /** Standby at the station is always compensated with this many hours (local practice). */
   standbyHours: z.number().min(0).default(1),
   allowances: z.array(Allowance).default([]),
+  /** Ready-made reasons offered when an incident is marked chargeable (free text stays possible). */
+  chargeableReasons: z.array(ChargeableReason).max(MAX_CHARGEABLE_REASONS).default(DEFAULT_CHARGEABLE_REASONS),
   /**
    * Parallel operation: incidents and reports are kept in MP-Feuer and come with the data transfer. Imported reports
    * are then read-only in f.orga until a releaser takes one over (`null`: f.orga leads).
