@@ -1622,6 +1622,7 @@ fn validate_security(raw: &Value, issues: &mut Vec<Value>) {
     expect_i64(raw, "idleMinutesPrivileged", 5, 24 * 60, issues);
     expect_i64(raw, "idleMinutesOther", 5, 7 * 24 * 60, issues);
     expect_bool(raw, "allowRemember", issues);
+    expect_bool(raw, "personalTokensRequireStepUp", issues);
 }
 
 fn validate_membership(raw: &Value, issues: &mut Vec<Value>) {
@@ -2270,6 +2271,7 @@ fn security(raw: &Value) -> Value {
         "idleMinutesPrivileged": i64_in(raw, "idleMinutesPrivileged", 60, 5, 24 * 60),
         "idleMinutesOther": i64_in(raw, "idleMinutesOther", 8 * 60, 5, 7 * 24 * 60),
         "allowRemember": bool_or(raw, "allowRemember", true),
+        "personalTokensRequireStepUp": bool_or(raw, "personalTokensRequireStepUp", false),
     })
 }
 
@@ -2766,6 +2768,7 @@ mod tests {
         let v = apply("security", None).unwrap();
         assert_eq!(v["mfaEnabled"], false);
         assert_eq!(v["allowRemember"], true);
+        assert_eq!(v["personalTokensRequireStepUp"], false);
         assert_eq!(v["idleMinutesPrivileged"], 60);
         let on = apply("security", Some(&json!({ "mfaEnabled": true }))).unwrap();
         assert_eq!(on["mfaEnabled"], true);

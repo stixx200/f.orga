@@ -6,7 +6,7 @@ import { api, send, SESSION_QUERY_KEY, useTranslation } from '@forga/web-sdk';
 import { Notice, Panel, StatusBadge, useAction } from '@forga/web-ui';
 
 const SETTINGS_KEY = ['core', 'settings', 'security'] as const;
-const DEFAULTS: Settings = { mfaEnabled: false, mailHealthWithoutNames: true, mailAllWithoutNames: false, notifyImpersonation: true, idleMinutesPrivileged: 60, idleMinutesOther: 480, allowRemember: true };
+const DEFAULTS: Settings = { mfaEnabled: false, mailHealthWithoutNames: true, mailAllWithoutNames: false, notifyImpersonation: true, idleMinutesPrivileged: 60, idleMinutesOther: 480, allowRemember: true, personalTokensRequireStepUp: false };
 
 /**
  * "Settings → Security" (data protection concept, tab "Sicherheit"): the state of HTTPS and of the installation, and
@@ -113,6 +113,12 @@ function SettingsForm({ initial, status, https }: { initial: Settings; status: S
             description={t('hardening.sessions.allowRememberHint')}
             checked={value.allowRemember}
             onChange={(e) => setValue({ ...value, allowRemember: e.currentTarget.checked })}
+          />
+          <Switch
+            label={t('hardening.sessions.personalTokensStepUp')}
+            description={t('hardening.sessions.personalTokensStepUpHint')}
+            checked={value.personalTokensRequireStepUp}
+            onChange={(e) => setValue({ ...value, personalTokensRequireStepUp: e.currentTarget.checked })}
           />
           <Group justify="flex-end">
             <Button type="submit" loading={save.isPending}>{common('actions.save')}</Button>

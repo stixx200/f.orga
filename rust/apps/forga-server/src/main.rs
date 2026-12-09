@@ -256,6 +256,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(axum::Router::new().route("/api/docs", axum::routing::get(forga_core::web_serving::docs_placeholder)).route("/api/docs/{*rest}", axum::routing::get(forga_core::web_serving::docs_placeholder)).with_state(auth.clone()))
         .merge(forga_core::core_reads::routes(auth.clone()))
         .merge(forga_core::core_admin::routes(auth.clone()))
+        .merge(forga_core::personal_tokens::routes(auth.clone()))
         .merge(forga_core::mfa_enrolment::routes(auth.clone()))
         .merge(forga_core::assets_write::routes(auth.clone()))
         .merge(forga_core::modules_api::routes(auth.clone()))
@@ -297,6 +298,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn(forga_module_backup::maintenance_middleware))
         .method_not_allowed_fallback(forga_core::web_serving::method_not_allowed)
         .layer(axum::middleware::from_fn(forga_core::error::map_json_rejections))
+        // Requests with a personal access token never reach administration and security endpoints.
+        .layer(axum::middleware::from_fn(forga_core::personal_tokens::guard))
         .layer(axum::middleware::from_fn(forga_core::web_serving::run_changes_to_completion))
         .layer(axum::middleware::from_fn_with_state(auth_for_ip.clone(), forga_core::web_serving::client_ip_middleware))
         .layer(axum::middleware::from_fn_with_state(auth_for_ip.clone(), forga_core::web_serving::express_cookie_order))

@@ -29,6 +29,11 @@ pub const SESSION_COOKIE: &str = "forga_session";
 pub const ORIGINAL_SESSION_COOKIE: &str = "forga_session_original";
 /// Nest `API_TOKEN_PREFIX`: plain tokens start with this prefix.
 pub const API_TOKEN_PREFIX: &str = "forga_";
+/// Personal access tokens (`core.api_token.kind = 'personal'`) start with this prefix. It begins with
+/// `API_TOKEN_PREFIX`, so service tokens are generated so that they never start with it (see `new_service_token`).
+pub const PERSONAL_TOKEN_PREFIX: &str = "forga_pat_";
+/// Requests per minute and personal access token (the MCP module limits tool calls more strictly).
+const PERSONAL_TOKEN_REQUESTS_PER_MINUTE: i32 = 300;
 const SESSION_DURATION_DAYS: i64 = 14;
 const STEP_UP_MINUTES: i64 = 30;
 
@@ -103,6 +108,8 @@ pub struct SecuritySettings {
     pub idle_minutes_privileged: i64,
     pub idle_minutes_other: i64,
     pub notify_impersonation: bool,
+    /// Creating a personal access token needs a fresh second factor (only effective while `mfa_enabled`).
+    pub personal_tokens_require_step_up: bool,
 }
 
 impl SecuritySettings {
@@ -125,6 +132,7 @@ impl SecuritySettings {
             idle_minutes_privileged: get_num("idleMinutesPrivileged", 60, 5, 24 * 60),
             idle_minutes_other: get_num("idleMinutesOther", 8 * 60, 5, 7 * 24 * 60),
             notify_impersonation: get_bool("notifyImpersonation", true),
+            personal_tokens_require_step_up: get_bool("personalTokensRequireStepUp", false),
         }
     }
 }
@@ -682,15 +690,18 @@ impl AuthState {
         }))
     }
 
-    /// Nest `AuthService.userFromApiToken`: technical user of a Bearer API token (`forga_…`).
+    /// Nest `AuthService.userFromApiToken`: the user of a Bearer API token (`forga_…`). A service token acts as the
+    /// technical user it was issued for, with its scopes as brigade-wide grants. A personal access token
+    /// (`forga_pat_…`) acts as the real user: the permissions are those the user holds now, reduced to the scopes of
+    /// the token and without everything `personal_tokens::forbidden_permission` names (administration, security).
     pub async fn user_from_api_token(&self, token: &str, ip: Option<&str>) -> ApiResult<Option<AuthedUser>> {
         if !token.starts_with(API_TOKEN_PREFIX) {
             return Ok(None);
         }
         let row = sqlx::query(
-            r#"select t.id, t.scopes, t.allowed_addresses, t.expires_at, t.revoked_at,
+            r#"select t.id, t.kind, t.scopes, t.allowed_addresses, t.expires_at, t.revoked_at,
                       u.id as user_id, u.username, u.display_name, u.person_id, u.language, u.email,
-                      u.receive_digest, u.hidden_tasks, u.active, u.password_hash, u.oidc_subject
+                      u.receive_digest, u.hidden_tasks, u.active, u.technical, u.password_hash, u.oidc_subject
                from core.api_token t
                join core."user" u on u.id = t.user_id
                where t.hash = $1"#,
@@ -701,11 +712,21 @@ impl AuthState {
         let Some(row) = row else {
             return Ok(None);
         };
+        // The prefix and the kind of the stored token must agree: a token never works under the other kind's rules.
+        let personal = row.get::<String, _>("kind") == "personal";
+        let technical: bool = row.get("technical");
+        if personal != token.starts_with(PERSONAL_TOKEN_PREFIX) || (personal && technical) {
+            return Ok(None);
+        }
         let now = Utc::now();
         let revoked: Option<chrono::DateTime<Utc>> = row.get("revoked_at");
         let expires: Option<chrono::DateTime<Utc>> = row.get("expires_at");
         let active: bool = row.get("active");
         if revoked.is_some() || expires.map(|t| t < now).unwrap_or(false) || !active {
+            return Ok(None);
+        }
+        // A personal access token always ends (at most one year); only service tokens may lack an expiry.
+        if personal && expires.is_none() {
             return Ok(None);
         }
         let allowed: Value = row.get("allowed_addresses");
@@ -739,9 +760,20 @@ impl AuthState {
             }
             return Ok(None);
         }
+        let token_id: Uuid = row.get("id");
+        if personal {
+            let rule = rate_limits::RateLimitRule {
+                limit: PERSONAL_TOKEN_REQUESTS_PER_MINUTE,
+                window_ms: 60_000,
+                block_ms: None,
+            };
+            if !rate_limits::hit(&self.db, "tokens.personal-requests", &token_id.to_string(), &rule).await? {
+                return Err(ForgaError::new(StatusCode::TOO_MANY_REQUESTS, "tokens.rateLimited"));
+            }
+        }
         sqlx::query(r#"update core.api_token set last_used_at = $1 where id = $2"#)
             .bind(now)
-            .bind(row.get::<Uuid, _>("id"))
+            .bind(token_id)
             .execute(&self.db.pool)
             .await?;
 
@@ -759,23 +791,33 @@ impl AuthState {
             .await?
             .into_iter()
             .collect();
+        let user_id: Uuid = row.get("user_id");
         let mut permissions = HashMap::new();
-        for pattern in &scope_patterns {
-            for id in crate::permissions_catalog::expand_pattern(pattern) {
-                let Some(def) = crate::permissions_catalog::by_id(&id) else {
-                    continue;
-                };
-                if crate::permissions_catalog::token_forbidden(def) {
-                    continue;
+        if personal {
+            // The rights of the user as of now (roles and departments), never more than the scopes name. Without the
+            // right to hold personal tokens (the administrator took it away) the token does not work any more.
+            let held = self.load_permissions(user_id).await?;
+            if !held.contains_key(crate::personal_tokens::PERSONAL_TOKENS_PERMISSION) {
+                return Ok(None);
+            }
+            permissions = crate::personal_tokens::effective_permissions(&held, &scope_patterns, &inactive);
+        } else {
+            for pattern in &scope_patterns {
+                for id in crate::permissions_catalog::expand_pattern(pattern) {
+                    let Some(def) = crate::permissions_catalog::by_id(&id) else {
+                        continue;
+                    };
+                    if crate::permissions_catalog::token_forbidden(def) {
+                        continue;
+                    }
+                    let module = id.split('.').next().unwrap_or("");
+                    if inactive.contains(module) {
+                        continue;
+                    }
+                    merge_grant(&mut permissions, id, json!("brigade"));
                 }
-                let module = id.split('.').next().unwrap_or("");
-                if inactive.contains(module) {
-                    continue;
-                }
-                merge_grant(&mut permissions, id, json!("brigade"));
             }
         }
-        let user_id: Uuid = row.get("user_id");
         Ok(Some(AuthedUser {
             id: user_id,
             username: row.get("username"),
@@ -939,7 +981,8 @@ impl AuthState {
 
     /// Permission is held but locked behind step-up (MFA on, session not elevated).
     pub async fn step_up_blocks(&self, user: &AuthedUser, permission: &str) -> ApiResult<bool> {
-        if !is_step_up_permission(permission) || !self.mfa_enabled().await? {
+        // A token never shows a second factor: for it a step-up permission is simply not granted, never "locked".
+        if user.via_token || !is_step_up_permission(permission) || !self.mfa_enabled().await? {
             return Ok(false);
         }
         if user.elevated_until.is_some() {
@@ -1093,6 +1136,7 @@ impl AuthState {
                 persistent: user.session_persistent,
                 idle_minutes: user.idle_minutes,
             },
+            via_token: user.via_token,
         })
     }
 

@@ -117,6 +117,35 @@ async fn existing_schedules_become_saved_imports_with_the_former_fixed_mapping()
 }
 
 #[tokio::test]
+async fn personal_access_tokens_keep_the_service_tokens_and_give_standard_roles_the_right() {
+    let Some(db) = Scratch::new().await else { return };
+    run_with(&db.url(), &MIGRATIONS[..3], LEGACY_MIGRATIONS, APPLICATION_SCHEMAS).await.expect("state before");
+    for (id, key, permissions) in [
+        ("0190c0de-0000-7000-8000-000000000001", "'member'", r#"["masterdata.self"]"#),
+        ("0190c0de-0000-7000-8000-000000000002", "'administrator'", r#"["*"]"#),
+        ("0190c0de-0000-7000-8000-000000000003", "null", r#"["masterdata.self"]"#),
+    ] {
+        db.exec(&format!(
+            "insert into core.role (id, name, template_key, permissions) values ('{id}', '{{\"de\":\"R\",\"en\":\"R\"}}', {key}, '{permissions}')"
+        ))
+        .await;
+    }
+    db.exec("insert into core.\"user\" (id, username, display_name, technical, active, version) values ('0190c0de-0000-7000-8000-0000000000a1', 'svc', 'svc', true, true, 1)").await;
+    db.exec(
+        "insert into core.api_token (id, name, user_id, scopes, prefix, hash, created_at) values ('0190c0de-0000-7000-8000-0000000000b1', 'svc', '0190c0de-0000-7000-8000-0000000000a1', '[]', 'forga_abcdef', 'h', now())",
+    )
+    .await;
+    let report = run(&db.url()).await.expect("upgrade");
+    assert_eq!((report.kind, report.applied.clone()), ("upgraded", vec![4]));
+    // A role from a template gets the right; the administrator holds it through `*`; a custom role stays as it is.
+    assert_eq!(db.count("select count(*) from core.role where template_key = 'member' and permissions @> '[\"core.tokens.personal\"]'").await, 1);
+    assert_eq!(db.count("select count(*) from core.role where permissions @> '[\"core.tokens.personal\"]'").await, 1);
+    // The existing token stays a service token.
+    assert_eq!(db.count("select count(*) from core.api_token where kind = 'service'").await, 1);
+    db.drop_database().await;
+}
+
+#[tokio::test]
 async fn database_of_the_nest_server_is_taken_over_without_change() {
     let Some(db) = Scratch::new().await else { return };
     // The schema as the Nest migrations left it: baseline plus their record.

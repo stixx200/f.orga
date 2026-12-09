@@ -48,7 +48,7 @@ async fn token_deadlines(db: Db, as_of: String) -> anyhow::Result<Vec<DeadlineIn
     let rows = sqlx::query(
         r#"select id, name, expires_at
            from core.api_token
-           where revoked_at is null
+           where revoked_at is null and kind = 'service'
              and (expires_at is null or expires_at >= $1)"#,
     )
     .bind(end)

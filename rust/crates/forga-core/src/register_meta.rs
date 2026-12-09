@@ -651,7 +651,7 @@ pub fn register_core_and_privacy() {
 pub async fn token_recipients(pool: &PgPool) -> Result<Vec<(String, Value)>, sqlx::Error> {
     let rows = sqlx::query(
         r#"select id, name, recipient, purpose, scopes from core.api_token
-           where revoked_at is null and (expires_at is null or expires_at > now())
+           where revoked_at is null and kind = 'service' and (expires_at is null or expires_at > now())
            order by name asc"#,
     )
     .fetch_all(pool)
