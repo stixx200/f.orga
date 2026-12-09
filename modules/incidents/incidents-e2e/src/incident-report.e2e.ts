@@ -122,7 +122,22 @@ test('group leader writes a report, commander reviews and releases it', async ({
 
   await kdt.getByText(/^Berichte freigegeben, Einsatz offen/).first().click();
   await row(kdt, dispatchNumber).getByRole('link').first().click();
-  await kdt.getByRole('button', { name: 'Einsatz freigeben' }).click();
+  const releaseIncident = kdt.getByRole('button', { name: 'Einsatz freigeben' });
+  await expect(kdt.getByText('Freigabe des Einsatzes')).toBeVisible();
+  // The duty roster of the demo data may have put a duty officer report (draft) on the incident: it counts, so the
+  // incident cannot be released while it is open. The commander records "no duty officer" first (the draft is deleted).
+  await kdt.getByText('Einsatzleiter vom Dienst').first().waitFor({ timeout: 5_000 }).catch(() => undefined);
+  const noDutyOfficer = kdt.getByRole('button', { name: 'Kein EvD bei diesem Einsatz' });
+  if (await noDutyOfficer.count()) {
+    await expect(releaseIncident).toBeDisabled();
+    await expect(kdt.getByText('Diese Berichte sind noch nicht freigegeben:')).toBeVisible();
+    await noDutyOfficer.click();
+    await kdt.getByRole('dialog').getByRole('textbox').fill('E2E-Test: kein EvD im Dienst');
+    await kdt.getByRole('dialog').getByRole('button', { name: 'Kein EvD bei diesem Einsatz' }).click();
+    await expect(kdt.getByText('Vermerkt: kein EvD bei diesem Einsatz.')).toBeVisible();
+  }
+  await expect(releaseIncident).toBeEnabled();
+  await releaseIncident.click();
   await kdt.getByRole('dialog').getByRole('button', { name: 'Einsatz freigeben' }).click();
   await expect(kdt.getByText('Einsatz freigegeben.')).toBeVisible();
 
