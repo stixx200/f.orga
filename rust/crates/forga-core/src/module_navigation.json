@@ -324,6 +324,14 @@
     },
     {
       "label": {
+        "de": "Organigramm",
+        "en": "Organization chart"
+      },
+      "path": "organization-chart",
+      "icon": "sitemap"
+    },
+    {
+      "label": {
         "de": "Fahrzeuge",
         "en": "Vehicles"
       },
