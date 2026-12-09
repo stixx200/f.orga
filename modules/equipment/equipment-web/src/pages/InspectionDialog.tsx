@@ -29,7 +29,7 @@ export function InspectionDialog({ item, inspectionKey, inspection, onClose }: {
   const { data: persons = [] } = usePersons();
   const today = localDate();
   const [form, setForm] = useState<Required<Omit<InspectionInput, 'formValues' | 'approved'>>>(() => ({
-    inspectionKey: inspection?.inspectionKey ?? inspectionKey ?? item.dues.find((d) => d.overdue)?.key ?? item.inspections[0]?.key ?? '',
+    inspectionKey: inspection?.inspectionKey ?? inspectionKey ?? item.dues.find((d) => d.overdue && !d.expiry)?.key ?? item.inspections[0]?.key ?? '',
     date: inspection?.date ?? today,
     inspectorPersonId: inspection?.inspectorPersonId ?? null,
     inspectorCompany: inspection?.inspectorCompany ?? '',

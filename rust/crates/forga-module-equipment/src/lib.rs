@@ -392,7 +392,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use due::{compute_dues, is_blocked};
+use due::{compute_dues, expiry_due, is_blocked};
 use resolve::{
     forbidden, inspections_from_keys, last_inspections, load_catalog, open_defect_counts, resolve_keys,
     type_inspection_keys, visible_depts, READ,
@@ -707,7 +707,7 @@ pub(crate) async fn item_dtos_filtered(
             let empty_last = HashMap::new();
             let last = last_by_item.get(&id).unwrap_or(&empty_last);
 
-            let dues = if status == "retired" {
+            let inspection_dues = if status == "retired" {
                 vec![]
             } else {
                 compute_dues(
@@ -720,10 +720,18 @@ pub(crate) async fn item_dtos_filtered(
                     for_vehicle.is_none(),
                 )
             };
+            // Blocking only follows inspection dues; the expiry entry is informational.
+            let blocked = is_blocked(&inspection_dues, locking.get(&category_key).copied().unwrap_or(false), &today);
+            let mut dues = inspection_dues;
+            let expires_on: Option<String> = r.get("expires_on");
+            if status != "retired" {
+                if let Some(expires) = expires_on.as_deref() {
+                    dues.push(expiry_due(expires, &today));
+                }
+            }
             let mut due_dates: Vec<&str> = dues.iter().filter_map(|d| d.get("dueOn").and_then(|v| v.as_str())).collect();
             due_dates.sort();
             let next_due = due_dates.first().map(|s| json!(s)).unwrap_or(Value::Null);
-            let lock = locking.get(&category_key).copied().unwrap_or(false);
             let label_printed_at: Option<chrono::DateTime<Utc>> = r.get("label_printed_at");
 
             json!({
@@ -746,13 +754,13 @@ pub(crate) async fn item_dtos_filtered(
                 "loadingPlace": r.get::<String, _>("loading_place"),
                 "location": r.get::<String, _>("location"),
                 "quantity": r.get::<i32, _>("quantity"),
-                "expiresOn": r.get::<Option<String>, _>("expires_on"),
+                "expiresOn": expires_on,
                 "inspections": inspections,
                 "inspectionKeys": if own_inspections { json!(keys) } else { Value::Null },
                 "ownInspections": own_inspections,
                 "intervalOverrides": overrides,
                 "status": status,
-                "blocked": is_blocked(&dues, lock, &today),
+                "blocked": blocked,
                 "labelPrintedAt": label_printed_at.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
                 "retirement": r.get::<Option<Value>, _>("retirement"),
                 "forVehicleId": for_vehicle,

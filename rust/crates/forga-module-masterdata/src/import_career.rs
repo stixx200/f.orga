@@ -762,7 +762,7 @@ async fn run_career(
         let kind_name = kind.as_str();
         let active: Vec<usize> = (0..catalog.len()).filter(|&i| catalog[i].kind == kind_name && catalog[i].active).collect();
         // Names first (qualifications before courses), then the chosen or remembered mappings; the user is asked only
-        // if neither matches. A mapping to `course:<key>` targets a course of the course catalog.
+        // if neither matches. A mapping to `course:<key>` targets a course of the course catalog (any kind except ranks).
         let mut entry: Option<usize> = {
             let names: Vec<&[String]> = active.iter().map(|&i| catalog[i].names.as_slice()).collect();
             match_catalog(&names, &name).map(|p| active[p])
@@ -775,7 +775,7 @@ async fn run_career(
         };
         if entry.is_none() && course.is_none() && !name.is_empty() {
             if let Some(key) = mappings.mapped(kind_name, &name) {
-                if kind == Kind::Qualification && key.starts_with(COURSE_TARGET_PREFIX) {
+                if kind != Kind::Rank && key.starts_with(COURSE_TARGET_PREFIX) {
                     course = courses.iter().position(|c| format!("{COURSE_TARGET_PREFIX}{}", c.key) == key);
                 } else {
                     entry = active.iter().copied().find(|&i| catalog[i].key == key);

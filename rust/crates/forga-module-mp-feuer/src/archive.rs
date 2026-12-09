@@ -238,6 +238,15 @@ pub struct TransferPerson {
 
 pub fn transfer_persons(archives: &[TransferArchive]) -> HashMap<String, TransferPerson> {
     let mut persons = HashMap::new();
+    for (id, person) in transfer_person_list(archives) {
+        persons.insert(id, person);
+    }
+    persons
+}
+
+/// Every person row of every archive (`PER_STAMM`, `JUG_STAMM`) with its id, in the order of the archives.
+pub fn transfer_person_list(archives: &[TransferArchive]) -> Vec<(String, TransferPerson)> {
+    let mut persons = Vec::new();
     for archive in archives {
         for (table, prefix, youth) in [("PER_STAMM", "PER", false), ("JUG_STAMM", "JUG", true)] {
             if !archive.has(table) {
@@ -255,7 +264,7 @@ pub fn transfer_persons(archives: &[TransferArchive]) -> HashMap<String, Transfe
                     .map(|s| s.chars().take(10).collect())
                     .unwrap_or_default();
                 let left = row.get(&format!("{prefix}_ARCHIV_DAT")).is_some_and(|s| !s.is_empty());
-                persons.insert(
+                persons.push((
                     id,
                     TransferPerson {
                         archive: archive.key.clone(),
@@ -266,7 +275,7 @@ pub fn transfer_persons(archives: &[TransferArchive]) -> HashMap<String, Transfe
                         left,
                         row,
                     },
-                );
+                ));
             }
         }
     }

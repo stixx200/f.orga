@@ -7,7 +7,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get};
@@ -204,7 +204,11 @@ pub async fn require_access(
 
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
-        .route("/api/core/attachments", get(list).post(upload))
+        .route(
+            "/api/core/attachments",
+            // axum reads at most 2 MiB by default; the file limit (10 MiB) is checked in the handler.
+            get(list).post(upload).layer(DefaultBodyLimit::max(ATTACHMENT_MAX_SIZE + 1024 * 1024)),
+        )
         .route("/api/core/attachments/photos", get(photos))
         .route("/api/core/attachments/{id}/file", get(file))
         .route("/api/core/attachments/{id}", delete(remove))
