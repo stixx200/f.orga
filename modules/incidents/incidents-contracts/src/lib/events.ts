@@ -8,7 +8,22 @@ export const INCIDENTS_EVENTS = {
   incidentCreated: 'incidents.incident.created',
   /** The incident and every report were deleted. */
   incidentDeleted: 'incidents.incident.deleted',
+  /** The incident was released for billing: all its reports are released for compensation; cost recovery may issue notices. */
+  incidentBillingReleased: 'incidents.incident.billing-released',
+  /** The release of the incident for billing was taken back (with a reason). */
+  incidentBillingUnreleased: 'incidents.incident.billing-unreleased',
 } as const;
+
+export interface IncidentBillingReleasedEvent {
+  incidentId: string;
+  dispatchNumber: string;
+}
+
+export interface IncidentBillingUnreleasedEvent {
+  incidentId: string;
+  dispatchNumber: string;
+  reason: string;
+}
 
 export interface IncidentDeletedEvent {
   incidentId: string;
@@ -35,7 +50,7 @@ export interface ReportReleasedEvent {
   departmentId: string | null;
   /** Key of the brigade-wide unit (e.g. `duty-officer`) of a unit report; `null` for department reports. */
   unit: string | null;
-  level: 'compensation' | 'billing';
+  level: 'compensation';
   alarmedAt: string;
   /** Leitstellennummer and report number, e.g. for compensation items. */
   dispatchNumber: string;

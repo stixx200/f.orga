@@ -158,11 +158,12 @@ Getroffene Architektur- und Produktentscheidungen. Offene Entscheidungen werden 
 - **Konsequenz**: Berichtsversionen sind umgesetzt (siehe [Modul Einsatzberichte](./architektur.md#modul-einsatzberichte-incidents)): Speicherungen desselben Benutzers innerhalb von 10 Minuten bilden eine Version, Wiederherstellen ist eine normale Speicherung. Die Oberfläche zeigt eine Aktion „Versionen“.
 - **Status**: entschieden
 
-## E16 Freigabe zweistufig, Prüfung vor Auszahlung
+## E16 Freigabe von Bericht und Einsatz, Prüfung vor Auszahlung
 
 - **Frage**: Welche Freigabe ist der Normalfall?
-- **Entscheidung**: Zuerst „zur Entschädigungsauszahlung“, dann „zur Abrechnung“; am Ende wird beides gebraucht. Die erste Stufe ist per Einstellung abschaltbar (`incidents.general.compensationRelease`). Vor der Auszahlung wird geprüft, ob Berichte des Zeitraums noch Probleme beim Personal haben (kein Personal, kein Betrag, keine oder ungültige Zeit, kein Fahrzeug, Doppelungen) oder nicht freigegeben sind.
-- **Konsequenz**: umgesetzt als Einstellung `compensationRelease` und Prüfung `GET /api/incidents/compensation/check`; das Blatt „Hinweise“ des Abrechnungsexports zeigt dieselben Probleme.
+- **Entscheidung**: Der Kommandant prüft den Bericht und gibt den Bericht frei; darauf beruht die Entschädigung. Sind alle Berichte eines Einsatzes freigegeben, gibt er den Einsatz frei (nicht den Bericht); erst das ermöglicht Kostenersatz und Abrechnung. Vor der Auszahlung wird geprüft, ob Berichte des Zeitraums noch Probleme beim Personal haben (kein Personal, kein Betrag, keine oder ungültige Zeit, kein Fahrzeug, Doppelungen) oder nicht freigegeben sind.
+- **Konsequenz**: umgesetzt als Freigabe des Berichts (`released-compensation`) und des Einsatzes (`billingReleasedAt`) und Prüfung `GET /api/incidents/compensation/check`; das Blatt „Hinweise“ des Abrechnungsexports zeigt dieselben Probleme.
+- **Rechte**: Berichte und Einsatz gibt nur frei, wer `incidents.reports.release` hat. Die Sperre eines Berichts (`unlock`) und die Freigabe eines Einsatzes (`billing-unrelease`) heben Inhaber von `incidents.reports.unlock` oder `incidents.reports.release` auf. Wer nur entsperren darf, gibt weder Berichte noch Einsätze frei. Ein erlassener Bescheid verhindert das Zurücknehmen der Einsatzfreigabe, bis er storniert ist; mit Bescheid ändert niemand die Statistik des Einsatzes.
 - **Status**: entschieden
 
 ## E17 Primärfarbe und Formen

@@ -19,9 +19,9 @@ export interface ChargeableIncident {
   object: string;
   mainType: MainType | null;
   falseAlarmType: FalseAlarmType | null;
-  /** All reports released for billing (ready for cost recovery). A release for compensation only does not count. */
+  /** The incident is released for billing (ready for cost recovery); the release of the reports alone does not count. */
   released: boolean;
-  /** Lowest release level of all reports: `none` while one is not released, `compensation`, or `billing` (= `released`). */
+  /** `none` while a report is not released for compensation, `compensation` when all are, `billing` once the incident is released (= `released`). */
   releaseLevel: 'none' | 'compensation' | 'billing';
   /** Departments with a report (reports of brigade-wide units are not listed here, but count for the release). */
   departmentIds: string[];

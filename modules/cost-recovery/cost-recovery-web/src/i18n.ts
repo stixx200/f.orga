@@ -9,7 +9,7 @@ const de = {
   fields: { alarmedAt: 'Alarmierung', incident: 'Einsatz', offense: 'Tatbestand', status: 'Status', number: 'Aktenzeichen', debtors: 'Kostenschuldner', total: 'Betrag', balance: 'Offen', dueOn: 'Fällig', cashReference: 'Kassenzeichen' },
   candidates: {
     title: 'Kostenpflichtige Einsätze', subtitle: 'Einsätze, die als kostenpflichtig markiert sind', from: 'Von', to: 'Bis', empty: 'Keine kostenpflichtigen Einsätze im Zeitraum.',
-    report: 'Berichte', released: 'zur Abrechnung freigegeben', notReleased: 'nicht zur Abrechnung freigegeben', notice: 'Bescheid', open: 'Öffnen', create: 'Bescheid erstellen', toSettings: 'Zu den Einstellungen',
+    report: 'Freigabe', released: 'Einsatz freigegeben', notReleased: 'Einsatz nicht freigegeben', notice: 'Bescheid', open: 'Öffnen', create: 'Bescheid erstellen', toSettings: 'Zu den Einstellungen',
   },
   notices: {
     title: 'Kostenbescheide', export: 'Sollstellung exportieren ({{format}})', exportAndHandOver: 'Exportieren und als übergeben markieren',
@@ -37,7 +37,7 @@ const de = {
     guestsNotCharged_one: '{{count}} Gast ohne Personalakte ist nicht berechnet (Einstellung „Gäste“).',
     guestsNotCharged_other: '{{count}} Gäste ohne Personalakte sind nicht berechnet (Einstellung „Gäste“).',
     notChargeable: 'Der Einsatz ist nicht mehr als kostenpflichtig markiert. Der Bescheid kann so nicht erlassen werden; verwerfen Sie ihn oder klären Sie die Kostenpflicht beim Einsatz.',
-    notReleased: 'Noch nicht alle Berichte des Einsatzes sind zur Abrechnung freigegeben. Erlassen ist erst nach der Freigabe möglich.',
+    notReleased: 'Der Einsatz ist noch nicht freigegeben (alle Berichte freigegeben, dann den Einsatz freigeben). Erlassen ist erst danach möglich.',
   },
   payments: {
     title: 'Zahlungen', add: 'Zahlung erfassen', saved: 'Zahlung erfasst', date: 'Zahlungsdatum', amount: 'Betrag', note: 'Bemerkung', open: 'Offen {{open}} von {{total}}.',
@@ -117,7 +117,7 @@ const de = {
     'cost-recovery.unknownIncident': 'Einsatz nicht gefunden.',
     'cost-recovery.notConfigured': 'Die Einstellungen des Kostenersatzes sind unvollständig: Tatbestände, Rechtsgrundlage, Landesverordnung bzw. Satzung und Rechtsbehelfsbelehrung sind Pflicht. Bitte ergänzen Sie sie unter Verwaltung → Kostenersatz.',
     'cost-recovery.notChargeable': 'Der Einsatz ist nicht als kostenpflichtig markiert.',
-    'cost-recovery.notReleased': 'Noch nicht alle Berichte des Einsatzes sind zur Abrechnung freigegeben.',
+    'cost-recovery.notReleased': 'Der Einsatz ist noch nicht freigegeben.',
     'cost-recovery.fourEyes': 'Vier-Augen-Prinzip: Sie haben den Bescheid selbst zur Prüfung gegeben. Eine andere Person muss ihn erlassen.',
     'cost-recovery.cashReferenceMissing': 'Vor dem Erlass fehlt das Kassenzeichen.',
     'cost-recovery.cashReferenceUsed': 'Das Kassenzeichen {{cashReference}} gehört schon zu einem anderen Bescheid.',
@@ -161,7 +161,7 @@ const en: typeof de = {
   fields: { alarmedAt: 'Alarm', incident: 'Incident', offense: 'Legal ground', status: 'Status', number: 'File no.', debtors: 'Debtors', total: 'Amount', balance: 'Open', dueOn: 'Due', cashReference: 'Cash reference' },
   candidates: {
     title: 'Chargeable incidents', subtitle: 'Incidents marked as chargeable', from: 'From', to: 'To', empty: 'No chargeable incidents in the period.',
-    report: 'Reports', released: 'released for billing', notReleased: 'not released for billing', notice: 'Notice', open: 'Open', create: 'Create notice', toSettings: 'To the settings',
+    report: 'Release', released: 'Incident released', notReleased: 'Incident not released', notice: 'Notice', open: 'Open', create: 'Create notice', toSettings: 'To the settings',
   },
   notices: {
     title: 'Cost notices', export: 'Export treasury handover ({{format}})', exportAndHandOver: 'Export and mark as handed over',
@@ -189,7 +189,7 @@ const en: typeof de = {
     guestsNotCharged_one: '{{count}} guest without person file is not charged (setting "Guests").',
     guestsNotCharged_other: '{{count}} guests without person file are not charged (setting "Guests").',
     notChargeable: 'The incident is no longer marked chargeable. The notice cannot be issued like this; discard it or clarify the charge on the incident.',
-    notReleased: 'Not all reports of the incident are released for billing yet. Issuing is possible after the release.',
+    notReleased: 'The incident is not released yet (release all reports, then the incident). Issuing is possible after that.',
   },
   payments: {
     title: 'Payments', add: 'Record payment', saved: 'Payment recorded', date: 'Date of payment', amount: 'Amount', note: 'Note', open: '{{open}} open of {{total}}.',
@@ -269,7 +269,7 @@ const en: typeof de = {
     'cost-recovery.unknownIncident': 'Incident not found.',
     'cost-recovery.notConfigured': 'The cost recovery settings are incomplete: legal grounds, legal basis, state regulation or statute and legal remedy are required. Please add them under Administration → Cost recovery.',
     'cost-recovery.notChargeable': 'The incident is not marked chargeable.',
-    'cost-recovery.notReleased': 'Not all reports of the incident are released for billing yet.',
+    'cost-recovery.notReleased': 'The incident is not released yet.',
     'cost-recovery.fourEyes': 'Four-eyes principle: you submitted the notice for review yourself. Another person has to issue it.',
     'cost-recovery.cashReferenceMissing': 'The cash reference is missing for issuing.',
     'cost-recovery.cashReferenceUsed': 'The cash reference {{cashReference}} already belongs to another notice.',

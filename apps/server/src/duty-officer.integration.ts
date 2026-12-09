@@ -36,10 +36,10 @@ async function submit(reportId: string, cookie = admin): Promise<void> {
   const acknowledgements = report.findings.filter((f) => f.level === 'warning' && !f.acknowledged).map((f) => ({ rule: f.rule, subject: f.subject, reason: 'Test' }));
   await post(`/incidents/reports/${reportId}/submit`, { acknowledgements }, cookie).expect(200);
 }
-/** Submits a report and releases it for billing. */
+/** Submits a report and releases it (compensation). */
 async function releaseForBilling(reportId: string): Promise<void> {
   await submit(reportId);
-  await post(`/incidents/reports/${reportId}/release`, { level: 'billing' }).expect(200);
+  await post(`/incidents/reports/${reportId}/release`, {}).expect(200);
 }
 
 const ics = [
@@ -280,8 +280,25 @@ describe('EvD reports', () => {
     await post(`/cost-recovery/notices/${notice.id}/submit`, {}).expect(200);
     await releaseForBilling(department);
     expect((await post(`/cost-recovery/notices/${notice.id}/issue`, {}).expect(409)).body.code).toBe('cost-recovery.notReleased');
+    // The EvD report counts: the incident is not released while it is open.
+    expect((await post(`/incidents/incidents/${created.id}/billing-release`, {}).expect(409)).body).toMatchObject({ code: 'incidents.reportsNotReleased', reports: [expect.objectContaining({ reportId: evd })] });
     await releaseForBilling(evd);
+    // All reports are released, but the incident itself is not: no notice yet.
+    expect((await post(`/cost-recovery/notices/${notice.id}/issue`, {}).expect(409)).body.code).toBe('cost-recovery.notReleased');
+    await post(`/incidents/incidents/${created.id}/billing-release`, {}).expect(200);
     await post(`/cost-recovery/notices/${notice.id}/issue`, {}).expect(200);
+  });
+
+  it('adds no EvD report to an incident that is released for billing', async () => {
+    const created = await incident('2026-300032');
+    await test.sql(`delete from "incidents"."report" where "id" = ?`, [evdOf(created)!.id]);
+    const department = created.reports.find((r) => r.departmentId)!.id;
+    await save(department, { times: { alarmedAt: T('13:05'), returnedAt: T('14:00') }, situation: 'Lage', actions: 'Maßnahmen', personnel: [{ personId: ids.max, vehicleId: ids.lf }] }).then((r) => expect(r.status).toBe(200));
+    const { version } = (await get(`/incidents/incidents/${created.id}`).expect(200)).body;
+    await put(`/incidents/incidents/${created.id}/statistics`, { statistics: { mainType: 'false-alarm', falseAlarmType: 'fire-alarm-system' }, version }).expect(200);
+    await releaseForBilling(department);
+    await post(`/incidents/incidents/${created.id}/billing-release`, {}).expect(200);
+    expect((await post(`/duty-officer/incidents/${created.id}/report`, {}).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
   });
 
   it('makes the EvD report primary while the incident has no department report', async () => {

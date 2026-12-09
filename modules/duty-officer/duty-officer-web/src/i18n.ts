@@ -60,8 +60,7 @@ const texts: Translations = {
     status: {
       draft: 'Entwurf',
       review: 'Zur Prüfung',
-      'released-compensation': 'Freigegeben (Entschädigung)',
-      'released-billing': 'Freigegeben (Abrechnung)',
+      'released-compensation': 'Freigegeben',
     },
     errors: {
       'duty-officer.noKind': 'Es ist keine Art von EvD-Dienst eingerichtet.',
@@ -128,8 +127,7 @@ const texts: Translations = {
     status: {
       draft: 'Draft',
       review: 'For review',
-      'released-compensation': 'Released (compensation)',
-      'released-billing': 'Released (billing)',
+      'released-compensation': 'Released',
     },
     errors: {
       'duty-officer.noKind': 'No kind of duty officer service is set up.',

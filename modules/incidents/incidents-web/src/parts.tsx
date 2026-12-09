@@ -9,7 +9,6 @@ const TONES: Record<ReportStatus, Tone> = {
   draft: 'warning',
   review: 'primary',
   'released-compensation': 'done',
-  'released-billing': 'done',
 };
 
 export function ReportStatusBadge({ status, locked }: { status: ReportStatus; locked?: boolean }) {
@@ -36,10 +35,14 @@ export function DepartmentBadge({ name, primary, unit = false }: { name: string;
 
 /** Overall state of an incident: the least advanced report status. */
 export function incidentStatus(incident: Incident): ReportStatus | null {
-  const order: ReportStatus[] = ['draft', 'review', 'released-compensation', 'released-billing'];
+  const order: ReportStatus[] = ['draft', 'review', 'released-compensation'];
   const statuses = incident.reports.map((r) => r.status);
   return order.find((s) => statuses.includes(s)) ?? null;
 }
+
+/** All reports are released and the incident itself is not: it waits for its release (billing). */
+export const awaitsIncidentRelease = (incident: Pick<Incident, 'reports' | 'billingReleasedAt'>) =>
+  !incident.billingReleasedAt && incident.reports.length > 0 && incident.reports.every((r) => r.status === 'released-compensation');
 
 export const keywordLabel = (incident: Pick<Incident, 'alarmKeyword' | 'alarmMessage'>) =>
   [incident.alarmKeyword, incident.alarmMessage].filter(Boolean).join(' ');

@@ -111,24 +111,39 @@ test('group leader writes a report, commander reviews and releases it', async ({
   await gf.getByRole('dialog').getByRole('button', { name: 'Fertig melden' }).click();
   await expect(gf.getByText('Der Bericht ist zur Prüfung gemeldet.')).toBeVisible();
 
-  // ----- Commander: release for compensation, then for billing -----
+  // ----- Commander: release the report, then the incident -----
   await kdt.reload();
   await row(kdt, dispatchNumber).click();
   // The commander sees the reasons the author gave for the warnings.
   if (warnings) await expect(kdt.getByText('Begründung: „E2E-Test: Personen aus früherem Testlauf“').first()).toBeVisible();
-  await kdt.getByRole('button', { name: 'Freigeben zur Entschädigungsauszahlung' }).click();
+  await kdt.getByRole('button', { name: 'Bericht freigeben' }).click();
   await kdt.getByRole('dialog').getByRole('button', { name: 'Jetzt freigeben' }).click();
   await expect(kdt.getByText('Bericht freigegeben.')).toBeVisible();
 
-  await kdt.getByText(/^Freigegeben zur Entschädigung/).first().click();
-  await row(kdt, dispatchNumber).click();
-  await kdt.getByRole('button', { name: 'Freigeben zur Abrechnung' }).click();
-  await kdt.getByRole('dialog').getByRole('button', { name: 'Jetzt freigeben' }).click();
-  await expect(row(kdt, dispatchNumber)).toHaveCount(0);
+  await kdt.getByText(/^Berichte freigegeben, Einsatz offen/).first().click();
+  await row(kdt, dispatchNumber).getByRole('link').first().click();
+  const releaseIncident = kdt.getByRole('button', { name: 'Einsatz freigeben' });
+  await expect(kdt.getByText('Freigabe des Einsatzes')).toBeVisible();
+  // The duty roster of the demo data may have put a duty officer report (draft) on the incident: it counts, so the
+  // incident cannot be released while it is open. The commander records "no duty officer" first (the draft is deleted).
+  await kdt.getByText('Einsatzleiter vom Dienst').first().waitFor({ timeout: 5_000 }).catch(() => undefined);
+  const noDutyOfficer = kdt.getByRole('button', { name: 'Kein EvD bei diesem Einsatz' });
+  if (await noDutyOfficer.count()) {
+    await expect(releaseIncident).toBeDisabled();
+    await expect(kdt.getByText('Diese Berichte sind noch nicht freigegeben:')).toBeVisible();
+    await noDutyOfficer.click();
+    await kdt.getByRole('dialog').getByRole('textbox').fill('E2E-Test: kein EvD im Dienst');
+    await kdt.getByRole('dialog').getByRole('button', { name: 'Kein EvD bei diesem Einsatz' }).click();
+    await expect(kdt.getByText('Vermerkt: kein EvD bei diesem Einsatz.')).toBeVisible();
+  }
+  await expect(releaseIncident).toBeEnabled();
+  await releaseIncident.click();
+  await kdt.getByRole('dialog').getByRole('button', { name: 'Einsatz freigeben' }).click();
+  await expect(kdt.getByText('Einsatz freigegeben.')).toBeVisible();
 
   // ----- Group leader: the report is released and locked -----
   await gf.goto(reportUrl);
-  await expect(gf.getByText('Freigabe Abrechnung').first()).toBeVisible();
+  await expect(gf.getByText('Freigegeben', { exact: true }).first()).toBeVisible();
   await expect(gf.getByText(/Gesperrt von/)).toBeVisible();
   await section(gf, 'Lage & Verlauf');
   await expect(gf.getByLabel('Ursache (soweit bekannt)')).toBeDisabled();

@@ -4,16 +4,13 @@ import { Link } from 'react-router';
 import type { Incident } from '@forga/incidents-contracts';
 import { formatDateTime, localDate, useTranslation } from '@forga/web-sdk';
 import { DataTable, KpiTile, Panel } from '@forga/web-ui';
-import { type ReportOwner, useIncidents, useNames, useReportAccess, useSettings } from './api';
+import { type ReportOwner, useIncidents, useNames, useReportAccess } from './api';
 import { useForeignBufferCleanup } from './report/editor';
-import { DepartmentBadge, incidentStatus, keywordLabel, locationLabel, ReportStatusBadge } from './parts';
+import { awaitsIncidentRelease, DepartmentBadge, incidentStatus, keywordLabel, locationLabel, ReportStatusBadge } from './parts';
 
 /** Number of reports in the given status among the incidents returned (optionally only of some departments). */
 const countReports = (incidents: Incident[], status: string, owners: (owner: ReportOwner) => boolean = () => true) =>
   incidents.flatMap((i) => i.reports).filter((r) => r.status === status && owners(r)).length;
-
-/** The setting `compensationRelease` (two-step release) as the server applies it: on unless switched off. */
-const twoStepRelease = (settings: { compensationRelease?: boolean } | undefined) => settings?.compensationRelease ?? true;
 
 /** Releasers review all departments, pre-reviewers (`incidents.reports.review`) theirs, those of a unit its reports. */
 function useReviewer() {
@@ -30,14 +27,13 @@ export function ReviewTile() {
   return <KpiTile value={isPending ? <Loader size="sm" /> : count} label={t('dashboard.review')} hint={isPending ? undefined : t('dashboard.reviewHint')} to="/incidents/review" attention={!isPending && count > 0} />;
 }
 
-/** Second step of the release: reports released for compensation wait for the release for billing. */
+/** Incidents whose reports are all released wait for the release of the incident (billing). */
 export function BillingTile() {
   const { t } = useTranslation('incidents');
-  const { data: settings } = useSettings();
-  const twoSteps = twoStepRelease(settings);
-  const { data, isPending } = useIncidents({ status: 'released-compensation' }, twoSteps);
-  if (!twoSteps) return null;
-  const count = countReports(data ?? [], 'released-compensation');
+  const { releaser } = useReviewer();
+  const { data, isPending } = useIncidents({ status: 'released-compensation' }, releaser);
+  if (!releaser) return null;
+  const count = (data ?? []).filter(awaitsIncidentRelease).length;
   return <KpiTile value={isPending ? <Loader size="sm" /> : count} label={t('dashboard.billing')} hint={isPending ? undefined : t('dashboard.billingHint')} to="/incidents/review?status=released-compensation" attention={!isPending && count > 0} />;
 }
 
@@ -81,17 +77,15 @@ export function RecentIncidents() {
 }
 
 /**
- * Counter at "Zur Prüfung" in the menu: reports for review (pre-reviewers: of their departments) and, for releasers
- * with two steps, for billing.
+ * Counter at "Zur Prüfung" in the menu: reports for review (pre-reviewers: of their departments) and, for releasers,
+ * incidents waiting for their release.
  */
 export function useNavigationBadges(): Record<string, number | undefined> {
   // Runs for every logged-in user: unsaved report content of other users is removed from this browser.
   useForeignBufferCleanup();
   const { releaser, reviewer, reviews } = useReviewer();
-  const { data: settings } = useSettings();
-  const twoSteps = releaser && twoStepRelease(settings);
   const { data = [] } = useIncidents({ status: 'review' }, reviewer);
-  const { data: billing = [] } = useIncidents({ status: 'released-compensation' }, twoSteps);
-  const count = countReports(data, 'review', reviews) + (twoSteps ? countReports(billing, 'released-compensation') : 0);
+  const { data: billing = [] } = useIncidents({ status: 'released-compensation' }, releaser);
+  const count = countReports(data, 'review', reviews) + (releaser ? billing.filter(awaitsIncidentRelease).length : 0);
   return { review: reviewer ? count || undefined : undefined };
 }

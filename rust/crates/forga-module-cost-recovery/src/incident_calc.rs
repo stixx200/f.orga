@@ -261,7 +261,7 @@ pub async fn load_incident(pool: &PgPool, incident_id: &str) -> ApiResult<Incide
 
     let incident = sqlx::query(
         r#"select i.id, i.dispatch_number, i.alarm_keyword, i.alarmed_at, i.location, i.chargeable,
-                  i.statistics, k.false_alarm_type, k.compensation_kind, k.main_type
+                  i.statistics, i.billing_released_at, k.false_alarm_type, k.compensation_kind, k.main_type
            from incidents.incident i
            left join incidents.alarm_keyword k on k.key = i.alarm_keyword
            where i.id = $1"#,
@@ -387,7 +387,9 @@ pub async fn load_incident(pool: &PgPool, incident_id: &str) -> ApiResult<Incide
         });
     }
 
-    let released = !reports.is_empty() && reports.iter().all(|r| r.status == "released-billing");
+    let released = incident.get::<Option<DateTime<Utc>>, _>("billing_released_at").is_some()
+        && !reports.is_empty()
+        && reports.iter().all(|r| r.status.starts_with("released"));
 
     Ok(IncidentForCostRecovery {
         incident_id: id.to_string(),

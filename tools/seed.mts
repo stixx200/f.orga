@@ -1212,20 +1212,27 @@ async function costRecovery(): Promise<void> {
     }
     // Released reports are changed through the workflow: unlock, add the operator as party, submit, release again.
     const status = (await call<{ status: string }>('GET', `incidents/reports/${primary.id}`)).status;
+    if (status.startsWith('released')) {
+      if ((await call<{ billingReleasedAt: string | null }>('GET', `incidents/incidents/${incident.id}`)).billingReleasedAt) {
+        await call('POST', `incidents/incidents/${incident.id}/billing-unrelease`, { reason: 'Betreiber als Beteiligten ergänzt (Demodaten)' });
+      }
+    }
     if (status.startsWith('released')) await call('POST', `incidents/reports/${primary.id}/unlock`, { reason: 'Betreiber als Beteiligten ergänzt (Demodaten)', toStatus: 'draft' });
     const report = await call<Record<string, unknown>>('GET', `incidents/reports/${primary.id}`);
     const saved = await call<{ findings: { rule: string; level: string; subject: string | null; acknowledged: boolean }[] }>('PUT', `incidents/reports/${primary.id}`, {
       ...report,
       involvedParties: [{ role: 'owner', name: 'Muster Logistik GmbH', street: 'Industriestraße 4', postalCode: '12345', city: 'Musterstadt' }],
     });
-    // Notices need reports released for billing.
+    // Notices need the incident released: its reports first, then the incident.
     const acknowledgements = saved.findings.filter((f) => f.level === 'warning' && !f.acknowledged).map((f) => ({ rule: f.rule, subject: f.subject, reason: 'Demodaten' }));
     if ((await call<{ status: string }>('GET', `incidents/reports/${primary.id}`)).status === 'draft') await call('POST', `incidents/reports/${primary.id}/submit`, { acknowledgements });
-    await call('POST', `incidents/reports/${primary.id}/release`, { level: 'billing' });
+    await call('POST', `incidents/reports/${primary.id}/release`, {});
+    // Only possible once every report of the incident is released; the demo incident has the one report.
+    await call('POST', `incidents/incidents/${incident.id}/billing-release`, {});
     // Costs apply to the whole incident.
     await call('PUT', `incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Fehlalarm der Brandmeldeanlage', notes: 'Betreiber über Kostenpflicht informiert' });
   }
-  // Notices can only be issued for incidents whose reports are released for billing: those first.
+  // Notices can only be issued for incidents released for billing: those first.
   const candidates = (await call<{ incidentId: string; released: boolean }[]>('GET', `cost-recovery/candidates?from=${year - 1}-01-01&to=${year}-12-31`)).toSorted((a, b) => Number(b.released) - Number(a.released));
   for (const [index, candidate] of candidates.slice(0, 2).entries()) {
     const notice = await call<{ id: string }>('POST', 'cost-recovery/notices', { incidentId: candidate.incidentId });

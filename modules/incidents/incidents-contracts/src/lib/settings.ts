@@ -119,12 +119,7 @@ export const IncidentSettings = z.object({
   /** Billable hours of an incident are at least this many (not for standby); `null`: no minimum. */
   minimumHours: z.number().min(0).max(24).nullable().default(null),
   /**
-   * Two-step release: first "for compensation payout", then "for billing".
-   * Without it, reports are only released for billing (which includes compensation).
-   */
-  compensationRelease: z.boolean().default(true),
-  /**
-   * The release of the primary report of an incident with a counted keyword needs the statistics features of the
+   * The release of an incident with a counted keyword needs the statistics features of the
    * incident (`incidents.statisticsMissing`). Off: it is released without them. Settings stored without the key keep `true`.
    */
   statisticsRequired: z.boolean().default(true),
