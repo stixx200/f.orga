@@ -11,7 +11,7 @@
 //! Intentional divergence: `security.mfaEnabled` defaults to **false** (Nest Zod default is `true`).
 
 use serde_json::{json, Map, Value};
-use crate::export_profiles::{self, data, template, SourceDef};
+use crate::export_profiles::{self, data, template, verbatim, SourceDef};
 
 const COST_REMINDER_TEXT: &str = "Mit dem Kostenbescheid {number} vom {issuedOn} wurden Kosten von {total} festgesetzt, fällig am {dueOn}. Bis heute ist ein Betrag von {open} offen. Bitte überweisen Sie den offenen Betrag bis zum {newDueOn}. Sollten Sie inzwischen gezahlt haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.";
 const DEFAULT_AUTHORITY: &str = "Der Landesbeauftragte für den Datenschutz und die Informationsfreiheit Baden-Württemberg";
@@ -1837,15 +1837,15 @@ pub const PAYOUT_EXPORT_SOURCES: &[SourceDef] = &[
     data("firstName"),
     data("lastName"),
     data("fullName"),
-    data("personnelNumber"),
-    data("contractAccount"),
-    data("businessPartner"),
-    data("iban"),
+    verbatim("personnelNumber"),
+    verbatim("contractAccount"),
+    verbatim("businessPartner"),
+    verbatim("iban"),
     data("amount"),
-    data("amountCents"),
-    data("dueDate"),
-    data("period"),
-    data("runNumber"),
+    verbatim("amountCents"),
+    verbatim("dueDate"),
+    verbatim("period"),
+    verbatim("runNumber"),
     data("kind"),
     data("department"),
     template("description"),
@@ -1855,6 +1855,12 @@ pub const PAYOUT_EXPORT_SOURCES: &[SourceDef] = &[
     template("costCenter"),
     template("glAccount"),
     template("order"),
+];
+
+/// Names a template of a payout column may use in `{…}`.
+pub const PAYOUT_PLACEHOLDERS: &[&str] = &[
+    "period", "year", "halfYear", "quarter", "month", "kind", "department", "number", "from", "to", "firstName", "lastName",
+    "personnelNumber", "label", "date",
 ];
 
 /// Keys of the rows a lookup table of a payout column may use.
@@ -1897,7 +1903,7 @@ pub fn default_payout_export_profiles() -> Value {
 fn validate_payout_export_profiles(raw: &Value, issues: &mut Vec<Value>) {
     let Some(list) = raw.get("exportProfiles") else { return };
     let before = issues.len();
-    export_profiles::validate_profiles(list, PAYOUT_EXPORT_SOURCES, PAYOUT_LOOKUP_KEYS, "exportProfiles", issues);
+    export_profiles::validate_profiles(list, PAYOUT_EXPORT_SOURCES, PAYOUT_LOOKUP_KEYS, PAYOUT_PLACEHOLDERS, "exportProfiles", issues);
     if issues.len() > before {
         return;
     }

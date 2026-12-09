@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CompensationSettings, DEFAULT_PAYOUT_EXPORT_PROFILES, PAYOUT_EXPORT_SOURCES, type PayoutExportPreview, type PayoutExportProfile } from '@forga/compensation-contracts';
 import { INCIDENTS_EVENTS, type ReportReleasedEvent } from '@forga/incidents-contracts';
+import { strFromU8, unzipSync } from 'fflate';
 import { findAnywhere, leaveLongAgo } from './testing/erasure/seed';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
@@ -38,6 +39,11 @@ const released = (personnel: { personId: string; amount: number }[]): ReportRele
 
 const customRow = (name: string, iban: string, amount: string, cents: string, cost: string) => `${name};${iban};${amount};${cents};2026-07-14;"Entsch\u00e4digung ""Eins\u00e4tze""; 1. Halbjahr 2026";44312000;${cost}`;
 
+/** The tests of a run build on each other: fail with a clear message when an earlier step did not happen. */
+const need = (...keys: string[]) => {
+  for (const key of keys) if (!ids[key]) throw new Error(`Earlier test did not run or failed: "${key}" is missing (the tests of this file depend on each other)`);
+};
+
 const HEADER = 'Vorname\tName\tVertrag\tGeschäftspartner\tBeschreibung\tBetrag\tNettofälligkeit\tHV\tTV\tPositionstext\tZ\tSteuer\tSteuerbetrag\tSK-BK\tSachkonto\tKostenstelle\tAuftrag';
 
 beforeAll(async () => {
@@ -52,6 +58,9 @@ beforeAll(async () => {
   ids.bernd = await person('Bernd', ids.north, { iban: 'DE02120300000000202051', accountHolder: '' });
   ids.carla = await person('Carla', ids.south, undefined);
   ids.dora = await person('Dora', ids.south, { iban: '', accountHolder: '', businessPartner: '1000000004', contractAccount: '' });
+  // The fixture itself is checked first: a wrong setup should not show up as a failure of a later test.
+  for (const id of [ids.anna, ids.bernd, ids.carla, ids.dora]) expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  expect((await get(`/masterdata/persons/${ids.anna}`).expect(200)).body.bank).toMatchObject({ businessPartner: '1000000001' });
 
   const roles = (await get('/core/roles')).body as { id: string; templateKey: string }[];
   await post('/core/users', { username: 'mitglied', displayName: 'Mitglied', password: 'auch-sehr-geheim', roles: [{ roleId: roles.find((r) => r.templateKey === 'member')!.id, departmentId: ids.north }] }).expect(201);
@@ -81,7 +90,11 @@ describe('payout accounts of a person', () => {
     const both = await put(`/masterdata/persons/${ids.bernd}`, await personBody({ iban: 'DE02120300000000202051', accountHolder: '', businessPartner: '1000000009' })).expect(400);
     expect(both.body).toMatchObject({ code: 'validation.failed', issues: [expect.objectContaining({ path: 'bank.businessPartner' })] });
     const bad = await put(`/masterdata/persons/${ids.bernd}`, await personBody({ iban: '', accountHolder: '', contractAccount: 'no spaces!' })).expect(400);
-    expect(bad.body.issues).toEqual([expect.objectContaining({ path: 'bank.contractAccount' })]);
+    expect((bad.body.issues as { path: string }[]).map((i) => i.path)).toContain('bank.contractAccount');
+    const sign = await put(`/masterdata/persons/${ids.bernd}`, await personBody({ iban: '', accountHolder: '', businessPartner: '-1234' })).expect(400);
+    expect(sign.body.issues).toEqual([expect.objectContaining({ path: 'bank.businessPartner' })]);
+    const contractOnly = await put(`/masterdata/persons/${ids.bernd}`, await personBody({ iban: '', accountHolder: '', contractAccount: '2000000009' })).expect(400);
+    expect(contractOnly.body.issues).toEqual([expect.objectContaining({ path: 'bank.businessPartner' })]);
     const long = await put(`/masterdata/persons/${ids.bernd}`, await personBody({ iban: '', accountHolder: '', businessPartner: '1'.repeat(21) })).expect(400);
     expect(long.body.issues).toEqual([expect.objectContaining({ path: 'bank.businessPartner' })]);
   });
@@ -107,14 +120,23 @@ describe('payout accounts of a person', () => {
     const me = (await get('/masterdata/me', cookie).expect(200)).body;
     await put('/masterdata/me', { version: me.version, street: 'Hauptstraße 1', postalCode: '12345', city: 'Musterstadt', phonePrivate: '', phoneMobile: '', phoneWork: '', email: '', bank: { iban: '', accountHolder: '' } }, cookie).expect(200);
     expect((await get(`/masterdata/persons/${ids.anna}`).expect(200)).body.bank).toMatchObject({ businessPartner: '1000000001', contractAccount: '2000000001' });
-    // An own IBAN replaces the business partner account (either one or the other).
+    // An own IBAN does not replace the account the administration keeps: refused, nothing changes.
     const again = (await get('/masterdata/me', cookie).expect(200)).body;
-    await put('/masterdata/me', { version: again.version, street: 'Hauptstraße 1', postalCode: '12345', city: 'Musterstadt', phonePrivate: '', phoneMobile: '', phoneWork: '', email: '', bank: { iban: 'DE02500105170137075030', accountHolder: '' } }, cookie).expect(200);
-    expect((await get(`/masterdata/persons/${ids.anna}`).expect(200)).body.bank).toMatchObject({ iban: 'DE02500105170137075030', businessPartner: '', contractAccount: '' });
-    // Back to the business partner account for the export tests.
+    const refused = await put('/masterdata/me', { version: again.version, street: 'Hauptstraße 1', postalCode: '12345', city: 'Musterstadt', phonePrivate: '', phoneMobile: '', phoneWork: '', email: '', bank: { iban: 'DE02500105170137075030', accountHolder: '' } }, cookie).expect(409);
+    expect(refused.body.code).toBe('masterdata.payoutAccountManaged');
+    expect((await get(`/masterdata/persons/${ids.anna}`).expect(200)).body.bank).toMatchObject({ iban: '', businessPartner: '1000000001', contractAccount: '2000000001' });
+  });
+});
+
+describe('payout accounts of a person (administration)', () => {
+  it('can switch a person to another kind of account', async () => {
     const person = (await get(`/masterdata/persons/${ids.anna}`).expect(200)).body;
     const { id: _i, version, sensitiveHidden: _h, anonymizedAt: _a, memberships: _m, qualifications: _q, ranks: _r, honors: _o, offices: _f, restPeriods: _p, status: _s, ...fields } = person;
-    await put(`/masterdata/persons/${ids.anna}`, { ...fields, version, bank: { iban: '', accountHolder: '', businessPartner: '1000000001', contractAccount: '2000000001' } }).expect(200);
+    await put(`/masterdata/persons/${ids.anna}`, { ...fields, version, bank: { iban: 'DE02500105170137075030', accountHolder: '', businessPartner: '', contractAccount: '' } }).expect(200);
+    expect((await get(`/masterdata/persons/${ids.anna}`).expect(200)).body.bank).toMatchObject({ iban: 'DE02500105170137075030', businessPartner: '' });
+    // Back to the business partner account for the export tests.
+    const back = (await get(`/masterdata/persons/${ids.anna}`).expect(200)).body;
+    await put(`/masterdata/persons/${ids.anna}`, { ...fields, version: back.version, bank: { iban: '', accountHolder: '', businessPartner: '1000000001', contractAccount: '2000000001' } }).expect(200);
   });
 });
 
@@ -134,6 +156,7 @@ describe('export profiles in the settings', () => {
     expect(await paths({ ...base, format: { ...base.format, delimiter: '|' } })).toContain('exportProfiles.0.format.delimiter');
     expect(await paths({ ...base, options: { ...base.options, grouping: 'weekly' } })).toContain('exportProfiles.0.options.grouping');
     expect(await paths({ ...base, columns: [{ header: 'x', source: 'glAccount', value: '', lookup: { by: 'color', entries: [] } }] })).toContain('exportProfiles.0.columns.0.lookup.by');
+    expect(await paths({ ...base, columns: [{ header: 'x', source: 'positionText', value: 'Aufwand {kindd}', lookup: null }] })).toContain('exportProfiles.0.columns.0.value');
   });
 });
 
@@ -158,16 +181,18 @@ describe('payout export of a run', () => {
   });
 
   it('previews the default profile and names the persons left out', async () => {
+    need('run');
     const profiles = (await get('/compensation/export-profiles').expect(200)).body;
     expect(profiles).toEqual([{ key: 'business-partner', name: 'SAP Geschäftspartner', kind: 'csv', accountKind: 'business-partner' }]);
     const preview = (await get(`/compensation/runs/${ids.run}/export/preview?profile=business-partner`).expect(200)).body as PayoutExportPreview;
     expect(preview.columns.join('\t')).toBe(HEADER);
     expect(preview).toMatchObject({ rowCount: 2, persons: 2, sample: 'run' });
-    expect(preview.leftOut.map((l) => [l.name, l.reason]).toSorted()).toEqual([['Muster, Bernd', 'bank-account'], ['Muster, Carla', 'no-account']]);
+    expect(preview.leftOut.map((l) => [l.name, l.reason]).toSorted()).toEqual([['Muster, Bernd', 'bank-account'], ['Muster, Carla', 'other-payment']]);
     await get('/compensation/runs/' + ids.run + '/export/preview?profile=unknown').expect(404);
   });
 
   it('exports the default profile: exact header and one row per person and kind', async () => {
+    need('run');
     const response = await get(`/compensation/runs/${ids.run}/export?profile=business-partner`).buffer(true).expect(200);
     expect(response.headers['content-type']).toContain('text/csv');
     expect(response.headers['content-disposition']).toBe('attachment; filename="Auszahlung_2026-01_business-partner.txt"');
@@ -186,15 +211,22 @@ describe('payout export of a run', () => {
     expect(lines[1]!.split('\t')).toHaveLength(17);
   });
 
-  it('writes an audit entry without personal data', async () => {
-    const entries = (await get('/core/audit?action=compensation.run-exported').expect(200)).body as { action: string; details: Record<string, unknown> }[];
+  it('writes audit entries without personal data', async () => {
+    need('run');
+    const entries = ((await get('/core/audit?action=compensation.run-exported').expect(200)).body as { details: Record<string, unknown> }[]).filter((e) => e.details['runId'] === ids.run && e.details['profile'] === 'business-partner');
     expect(entries).toHaveLength(1);
     expect(entries[0]!.details).toEqual({ runId: ids.run, number: '2026-01', profile: 'business-partner', rows: 2, persons: 2, leftOut: 2 });
-    expect(JSON.stringify(entries[0])).not.toContain('Anna');
-    expect(JSON.stringify(entries[0])).not.toContain('1000000001');
+    // The preview of real data is logged too.
+    const previews = ((await get('/core/audit?action=compensation.run-export-previewed').expect(200)).body as { details: Record<string, unknown> }[]).filter((e) => e.details['runId'] === ids.run);
+    expect(previews.length).toBeGreaterThan(0);
+    for (const entry of [...entries, ...previews]) {
+      expect(JSON.stringify(entry)).not.toContain('Anna');
+      expect(JSON.stringify(entry)).not.toContain('1000000001');
+    }
   });
 
   it('leaves the persons with a business partner account out of the SEPA files', async () => {
+    need('run');
     const config = CompensationSettings.parse((await get('/core/settings/compensation.general').expect(200)).body ?? {});
     await put('/core/settings/compensation.general', { ...config, payer: { name: 'Stadt Musterstadt', iban: 'DE02500105170137075030', bic: '' } }).expect(200);
     const csv = await get(`/compensation/runs/${ids.run}/transfer.csv`).expect(200);
@@ -208,6 +240,7 @@ describe('payout export of a run', () => {
   });
 
   it('needs the permission of the payout files', async () => {
+    need('run');
     await get('/compensation/export-profiles', member).expect(403);
     await get(`/compensation/runs/${ids.run}/export?profile=business-partner`, member).expect(403);
     await get(`/compensation/runs/${ids.run}/export/preview?profile=business-partner`, member).expect(403);
@@ -215,6 +248,7 @@ describe('payout export of a run', () => {
   });
 
   it('renders an own profile: delimiter, encoding, due date, mapping tables and one row per item', async () => {
+    need('run');
     const config = CompensationSettings.parse((await get('/core/settings/compensation.general').expect(200)).body ?? {});
     const custom: PayoutExportProfile = {
       key: 'accounting',
@@ -251,15 +285,83 @@ describe('payout export of a run', () => {
     expect(response.headers['x-forga-left-out']).toBe('1');
   });
 
-  it('previews an unsaved profile with the latest run or made-up rows', async () => {
-    const preview = (await post('/compensation/export-profiles/preview', { profile: DEFAULT_PAYOUT_EXPORT_PROFILES[0] }).expect(200)).body as PayoutExportPreview;
-    expect(preview.columns).toHaveLength(17);
-    expect(preview.sample).toBe('run');
-    const broken = await post('/compensation/export-profiles/preview', { profile: { ...DEFAULT_PAYOUT_EXPORT_PROFILES[0], columns: [{ header: 'x', source: 'nope', value: '', lookup: null }] } }).expect(400);
+  it('previews an unsaved profile with made-up rows only, without step-up and for the settings permission', async () => {
+    const profile = { ...DEFAULT_PAYOUT_EXPORT_PROFILES[0], columns: [...DEFAULT_PAYOUT_EXPORT_PROFILES[0]!.columns, { header: 'IBAN', source: 'iban', value: '', lookup: null }] };
+    const preview = (await post('/compensation/export-profiles/preview', { profile }).expect(200)).body as PayoutExportPreview;
+    expect(preview.columns).toHaveLength(18);
+    expect(preview.sample).toBe('synthetic');
+    // Never a real person or account number, also in a run that is closed and approved.
+    for (const name of ['Anna', 'Bernd', 'Carla', 'Dora', '1000000001', '2000000001', 'DE02120300000000202051']) expect(JSON.stringify(preview)).not.toContain(name);
+    expect(preview.rows[0]!.join('\t')).toContain('Aufwandsentsch. Einsätze 1. Halbjahr 2026');
+    const broken = await post('/compensation/export-profiles/preview', { profile: { ...profile, columns: [{ header: 'x', source: 'nope', value: '', lookup: null }] } }).expect(400);
     expect(broken.body.code).toBe('validation.failed');
+    const typo = await post('/compensation/export-profiles/preview', { profile: { ...profile, columns: [{ header: 'x', source: 'positionText', value: '{kindd}', lookup: null }] } }).expect(400);
+    expect(typo.body.issues).toEqual([expect.objectContaining({ code: 'unknown_placeholder' })]);
+    // A session that is not confirmed with the second factor may use it too: only the settings permission counts.
+    const unconfirmed = await test.login({ username: 'admin', password: 'sehr-geheim-123' }, { elevated: false });
+    await test.http.post('/api/compensation/export-profiles/preview').set('Cookie', unconfirmed).set(UI).send({ profile }).expect(200);
+  });
+
+  it('refuses characters the character set cannot represent and warns in the preview', async () => {
+    need('run');
+    const config = CompensationSettings.parse((await get('/core/settings/compensation.general').expect(200)).body ?? {});
+    const ansi: PayoutExportProfile = {
+      key: 'ansi', name: 'ANSI', format: { kind: 'csv', delimiter: ';', decimalSeparator: ',', dateFormat: 'DD.MM.YYYY', encoding: 'windows-1252', bom: false, header: true, lineEnding: 'crlf' },
+      options: { grouping: 'per-person', accountKind: 'business-partner', dueDays: null, language: 'de' },
+      columns: [{ header: 'Ort', source: 'constant', value: 'Łódź', lookup: null }],
+    };
+    await put('/core/settings/compensation.general', { ...config, exportProfiles: [...config.exportProfiles, ansi] }).expect(200);
+    const refused = await get(`/compensation/runs/${ids.run}/export?profile=ansi`).expect(422);
+    expect(refused.body).toMatchObject({ code: 'compensation.exportCharacterUnsupported', character: 'Ł', column: 'Ort', row: 1 });
+    const preview = (await get(`/compensation/runs/${ids.run}/export/preview?profile=ansi`).expect(200)).body as PayoutExportPreview;
+    expect(preview.unsupportedCharacters).toEqual([{ character: 'Ł', column: 'Ort' }, { character: 'ź', column: 'Ort' }]);
+    const unsupportedPreview = (await post('/compensation/export-profiles/preview', { profile: ansi }).expect(200)).body as PayoutExportPreview;
+    expect(unsupportedPreview.unsupportedCharacters?.length).toBe(2);
+    await put('/core/settings/compensation.general', { ...config, exportProfiles: config.exportProfiles }).expect(200);
+  });
+
+  it('exports XLSX with amounts as numbers with a number format and dates as date cells', async () => {
+    need('run');
+    const config = CompensationSettings.parse((await get('/core/settings/compensation.general').expect(200)).body ?? {});
+    const base = DEFAULT_PAYOUT_EXPORT_PROFILES[0]!;
+    const sheet: PayoutExportProfile = { ...base, key: 'sheet', name: 'Excel', format: { ...base.format, kind: 'xlsx' }, options: { ...base.options, dueDays: 14 } };
+    await put('/core/settings/compensation.general', { ...config, exportProfiles: [...config.exportProfiles, sheet] }).expect(200);
+    const response = await binary(`/compensation/runs/${ids.run}/export?profile=sheet`);
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toContain('spreadsheetml');
+    const files = unzipSync(new Uint8Array(response.body as Buffer));
+    const sheetXml = strFromU8(files['xl/worksheets/sheet1.xml']!);
+    const styles = strFromU8(files['xl/styles.xml']!);
+    expect(styles).toContain('#,##0.00');
+    expect(styles).toContain('dd.mm.yyyy');
+    // Account numbers stay text (leading zeros and long numbers survive), the amount is a number cell.
+    expect(strFromU8(files['xl/sharedStrings.xml']!)).toContain('1000000001');
+    expect(sheetXml).toContain('<v>45</v>');
+    await put('/core/settings/compensation.general', { ...config, exportProfiles: config.exportProfiles }).expect(200);
+  });
+
+  it('keeps a person confirmed as paid another way out of the files, also with a business partner account entered later', async () => {
+    need('run');
+    // Carla had no account at closing and was confirmed as paid another way; now the administration enters one.
+    const person = (await get(`/masterdata/persons/${ids.carla}`).expect(200)).body;
+    const { id: _i, version, sensitiveHidden: _h, anonymizedAt: _a, memberships: _m, qualifications: _q, ranks: _r, honors: _o, offices: _f, restPeriods: _p, status: _s, ...fields } = person;
+    await put(`/masterdata/persons/${ids.carla}`, { ...fields, version, bank: { iban: '', accountHolder: '', businessPartner: '1000000003', contractAccount: '' } }).expect(200);
+    const preview = (await get(`/compensation/runs/${ids.run}/export/preview?profile=business-partner`).expect(200)).body as PayoutExportPreview;
+    expect(preview.rowCount).toBe(2);
+    expect(preview.leftOut).toContainEqual(expect.objectContaining({ name: 'Muster, Carla', reason: 'other-payment' }));
+    const file = await get(`/compensation/runs/${ids.run}/export?profile=business-partner`).expect(200);
+    expect(file.text).not.toContain('Carla');
+    expect(file.text).not.toContain('1000000003');
+    expect(file.headers['x-forga-left-out']).toBe('2');
+    const sepa = await get(`/compensation/runs/${ids.run}/transfer.csv`).expect(200);
+    expect(sepa.text).not.toContain('Carla');
+    // Only Anna and Dora are paid by business partner account; Carla stays with the payout another way.
+    expect(sepa.headers['x-forga-left-out']).toBe('2');
+    expect((await get(`/compensation/runs/${ids.run}`).expect(200)).body.partnerPayees.toSorted()).toEqual(['Anna Muster', 'Dora Muster']);
   });
 
   it('needs the factual approval first when the settings require it', async () => {
+    need('run');
     const config = CompensationSettings.parse((await get('/core/settings/compensation.general').expect(200)).body ?? {});
     await put('/core/settings/compensation.general', { ...config, factualApproval: true }).expect(200);
     expect((await get(`/compensation/runs/${ids.run}/export?profile=business-partner`).expect(409)).body.code).toBe('compensation.approvalMissing');

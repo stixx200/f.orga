@@ -23,7 +23,7 @@ export function PayoutExportDialog({ runId, profile, name, onClose }: { runId: s
       actions={
         <>
           <Button variant="default" onClick={onClose}>{t('payoutExport.close')}</Button>
-          <Button disabled={!data || data.rowCount === 0} onClick={() => void openAfterStepUp(apiUrl(`compensation/runs/${runId}/export`, { profile: profile ?? '' }))}>{t('payoutExport.download')}</Button>
+          <Button disabled={!data || data.rowCount === 0 || Boolean(data.unsupportedCharacters?.length)} onClick={() => void openAfterStepUp(apiUrl(`compensation/runs/${runId}/export`, { profile: profile ?? '' }))}>{t('payoutExport.download')}</Button>
         </>
       }
     >
@@ -39,6 +39,9 @@ export function PayoutExportDialog({ runId, profile, name, onClose }: { runId: s
                 <Table.Tbody>{data.rows.map((r, i) => <Table.Tr key={i}>{r.map((cell, j) => <Table.Td key={j}>{cell}</Table.Td>)}</Table.Tr>)}</Table.Tbody>
               </Table>
             </ScrollArea>
+          )}
+          {data.unsupportedCharacters && data.unsupportedCharacters.length > 0 && (
+            <Notice kind="error">{t('payoutExport.unsupported', { characters: data.unsupportedCharacters.map((u) => `${u.character} (${u.column})`).join(', ') })}</Notice>
           )}
           {data.rowCount === 0 && <Notice kind="warning">{t('payoutExport.noRows')}</Notice>}
           {data.leftOut.length > 0 && (

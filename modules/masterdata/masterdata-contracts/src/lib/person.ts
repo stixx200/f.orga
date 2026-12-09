@@ -59,12 +59,12 @@ export const Employer = z.object({
 });
 export type Employer = z.infer<typeof Employer>;
 
-/** Business partner number or contract account of the payout account: letters, digits, `-` and `/`, up to 20 characters. */
+/** Business partner number or contract account of the payout account: starts with a letter or digit, then letters, digits, `-` and `/`, up to 20 characters. */
 export const AccountReference = z
   .string()
   .trim()
   .max(20)
-  .refine((v) => /^[A-Za-z0-9/-]*$/.test(v), { message: 'Invalid account number', params: { code: 'masterdata.invalidAccountNumber' } })
+  .refine((v) => /^([A-Za-z0-9][A-Za-z0-9/-]*)?$/.test(v), { message: 'Invalid account number', params: { code: 'masterdata.invalidAccountNumber' } })
   .default('');
 
 /**
@@ -82,6 +82,11 @@ export const BankAccount = z
     message: 'Either a bank account or a business partner account',
     path: ['businessPartner'],
     params: { code: 'masterdata.payoutAccountExclusive' },
+  })
+  .refine((b) => !b.contractAccount || b.businessPartner, {
+    message: 'A contract account needs a business partner',
+    path: ['businessPartner'],
+    params: { code: 'masterdata.contractAccountNeedsPartner' },
   });
 export type BankAccount = z.infer<typeof BankAccount>;
 
@@ -329,6 +334,5 @@ export const SelfContactInput = z.object({
 });
 export type SelfContactInput = z.input<typeof SelfContactInput>;
 
-/** How a person is paid: to a business partner account if one is entered, else to the bank account. */
-export const payoutAccountKind = (bank: { businessPartner?: string; contractAccount?: string } | undefined): 'business-partner' | 'bank' =>
-  bank?.businessPartner?.trim() || bank?.contractAccount?.trim() ? 'business-partner' : 'bank';
+/** How a person is paid: to a business partner account if a business partner is entered (the contract account goes along with it), else to the bank account. */
+export const payoutAccountKind = (bank: { businessPartner?: string } | undefined): 'business-partner' | 'bank' => (bank?.businessPartner?.trim() ? 'business-partner' : 'bank');

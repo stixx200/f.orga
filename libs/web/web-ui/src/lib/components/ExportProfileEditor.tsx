@@ -11,7 +11,7 @@ import { Notice } from './Notice';
 /** A source (column content) a consumer offers; `label` is the translated name. */
 export interface ExportSourceOption {
   key: string;
-  kind: 'data' | 'template';
+  kind: 'data' | 'verbatim' | 'template';
   label: string;
 }
 
@@ -96,7 +96,9 @@ export function ExportProfileEditor<P extends ExportProfile>(props: ExportProfil
   const data = previewQuery.data;
 
   const source = (key: string) => allSources.find((s) => s.key === key);
-  const optionLabel = (o: { value: string }, prefix: string) => ({ value: o.value, label: t(`${prefix}.${o.value}`) });
+  // Translation keys must not contain the key separator "."; the values `;`, `,` and `.` get a word as key.
+  const KEY_OF: Record<string, string> = { ';': 'semicolon', ',': 'comma', '.': 'point' };
+  const optionLabel = (o: { value: string }, prefix: string) => ({ value: o.value, label: t(`${prefix}.${KEY_OF[o.value] ?? o.value}`) });
   const select = (label: string, value: string, options: string[], prefix: string, on: (v: string) => void) => (
     <Select label={label} data={options.map((v) => optionLabel({ value: v }, prefix))} value={value} onChange={(v) => v && on(v)} allowDeselect={false} />
   );
@@ -221,6 +223,9 @@ export function ExportProfileEditor<P extends ExportProfile>(props: ExportProfil
                     <Table.Tbody>{data.rows.map((r, i) => <Table.Tr key={i}>{r.map((cell, j) => <Table.Td key={j}>{cell}</Table.Td>)}</Table.Tr>)}</Table.Tbody>
                   </Table>
                 </ScrollArea>
+              )}
+              {data.unsupportedCharacters && data.unsupportedCharacters.length > 0 && (
+                <Notice kind="warning">{t('exportProfile.unsupported', { characters: [...new Set(data.unsupportedCharacters.map((u) => u.character))].join(' ') })}</Notice>
               )}
               {previewNotice?.(data)}
             </Stack>

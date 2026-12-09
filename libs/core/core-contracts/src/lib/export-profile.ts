@@ -54,8 +54,8 @@ export type ExportProfile = z.infer<typeof ExportProfile>;
 /** What the shared editor needs to know about the sources of a consumer. */
 export interface ExportSourceInfo {
   key: string;
-  /** `data`: value comes from the row; `template`: value is the text of the column. */
-  kind: 'data' | 'template';
+  /** `data`: free text from the row; `verbatim`: from the row, exported unchanged (account numbers); `template`: the text of the column. */
+  kind: 'data' | 'verbatim' | 'template';
 }
 
 /** Rendered preview of a profile (consumer endpoints answer with this shape). */
@@ -65,4 +65,6 @@ export interface ExportPreview {
   rowCount: number;
   /** `run` for real rows, `synthetic` for made-up example rows. */
   sample?: string;
+  /** Characters the character set of the profile cannot represent: the export is refused until they are replaced. */
+  unsupportedCharacters?: { character: string; column: string }[];
 }

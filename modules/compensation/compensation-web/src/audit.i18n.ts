@@ -8,6 +8,7 @@ export const audit = {
       'compensation.run-paid': 'Auszahlungslauf ausgezahlt',
       'compensation.manual-payout-marked': 'Barauszahlung vermerkt',
       'compensation.run-exported': 'Auszahlungsexport erstellt',
+      'compensation.run-export-previewed': 'Vorschau des Auszahlungsexports angesehen',
     },
     keys: {
       runId: 'Auszahlungslauf',
@@ -27,6 +28,7 @@ export const audit = {
       'compensation.run-paid': 'Payout run paid',
       'compensation.manual-payout-marked': 'Manual payout recorded',
       'compensation.run-exported': 'Payout export created',
+      'compensation.run-export-previewed': 'Payout export preview viewed',
     },
     keys: {
       runId: 'Payout run',

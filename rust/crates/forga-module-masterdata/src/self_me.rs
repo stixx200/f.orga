@@ -91,13 +91,8 @@ pub async fn update_me(
             b.fail("iban", "custom", "Invalid IBAN");
         }
         let account_holder = b.string("accountHolder", Some(""), false);
-        let mut value = json!({ "iban": iban, "accountHolder": account_holder });
-        // Members keep a business partner account the administration entered unless they enter an IBAN themselves.
-        if !iban.is_empty() {
-            value["businessPartner"] = json!("");
-            value["contractAccount"] = json!("");
-        }
-        bank = Some(value);
+        // The business partner account is kept by the administration: it is not part of what a member saves.
+        bank = Some(json!({ "iban": iban, "accountHolder": account_holder }));
         f.absorb(b);
     }
     f.done()?;
@@ -116,6 +111,18 @@ pub async fn update_me(
         .await?
         .ok_or_else(|| ForgaError::new(axum::http::StatusCode::NOT_FOUND, "masterdata.noPerson"))?;
     assert_version(current, version)?;
+    // A person paid to a business partner account cannot replace it with an IBAN here (the administration keeps it).
+    if bank.as_ref().is_some_and(|b| b["iban"].as_str().is_some_and(|i| !i.is_empty())) {
+        let managed: bool = sqlx::query_scalar(
+            r#"select coalesce(bank->>'businessPartner', '') <> '' from masterdata.person where id = $1"#,
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if managed {
+            return Err(ForgaError::conflict("masterdata.payoutAccountManaged"));
+        }
+    }
     let before = load_fields(&mut tx, PERSON_TABLE, id, &[], &[]).await?.unwrap_or_default();
     sqlx::query(
         r#"update masterdata.person set

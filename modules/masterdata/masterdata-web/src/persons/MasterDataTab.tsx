@@ -11,8 +11,11 @@ import type { PersonForm } from './PersonPage';
 /** Field error for an IBAN with wrong check digits; empty is allowed. */
 export const ibanError = (iban: string | undefined, message: string) => (iban?.trim() && !isValidIban(iban) ? message : undefined);
 
-/** Field error for a business partner number or contract account: letters, digits, `-` and `/`, up to 20 characters. */
-export const accountRefError = (value: string | undefined, message: string) => (value && !/^[A-Za-z0-9/-]{0,20}$/.test(value.trim()) ? message : undefined);
+/** Field error for a business partner number or contract account: starts with a letter or digit, then letters, digits, `-` and `/`, up to 20 characters. */
+export const accountRefError = (value: string | undefined, message: string) => (value && !/^[A-Za-z0-9][A-Za-z0-9/-]{0,19}$/.test(value.trim()) ? message : undefined);
+
+/** A contract account is only valid together with a business partner. */
+export const contractNeedsPartner = (bank: { businessPartner?: string; contractAccount?: string } | undefined) => Boolean(bank?.contractAccount?.trim() && !bank.businessPartner?.trim());
 
 const age = (birthDate: string) => {
   const birth = new Date(`${birthDate}T12:00:00Z`);
@@ -140,7 +143,7 @@ export function MasterDataTab({ person, form, setForm, disabled }: { person: Per
                 </>
               ) : (
                 <>
-                  <TextInput label={t('person.businessPartner')} value={bank.businessPartner ?? ''} onChange={(e) => set('bank', { ...bank, businessPartner: e.currentTarget.value })} disabled={disabled} maxLength={20} error={accountRefError(bank.businessPartner, t('person.invalidAccountNumber'))} />
+                  <TextInput label={t('person.businessPartner')} value={bank.businessPartner ?? ''} onChange={(e) => set('bank', { ...bank, businessPartner: e.currentTarget.value })} disabled={disabled} maxLength={20} error={accountRefError(bank.businessPartner, t('person.invalidAccountNumber')) ?? (contractNeedsPartner(bank) ? t('person.contractNeedsPartner') : undefined)} />
                   <TextInput label={t('person.contractAccount')} value={bank.contractAccount ?? ''} onChange={(e) => set('bank', { ...bank, contractAccount: e.currentTarget.value })} disabled={disabled} maxLength={20} error={accountRefError(bank.contractAccount, t('person.invalidAccountNumber'))} />
                 </>
               )}

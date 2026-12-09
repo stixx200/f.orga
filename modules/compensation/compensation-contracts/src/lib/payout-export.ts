@@ -11,15 +11,15 @@ export const PAYOUT_EXPORT_SOURCES = [
   { key: 'firstName', kind: 'data' },
   { key: 'lastName', kind: 'data' },
   { key: 'fullName', kind: 'data' },
-  { key: 'personnelNumber', kind: 'data' },
-  { key: 'contractAccount', kind: 'data' },
-  { key: 'businessPartner', kind: 'data' },
-  { key: 'iban', kind: 'data' },
+  { key: 'personnelNumber', kind: 'verbatim' },
+  { key: 'contractAccount', kind: 'verbatim' },
+  { key: 'businessPartner', kind: 'verbatim' },
+  { key: 'iban', kind: 'verbatim' },
   { key: 'amount', kind: 'data' },
-  { key: 'amountCents', kind: 'data' },
-  { key: 'dueDate', kind: 'data' },
-  { key: 'period', kind: 'data' },
-  { key: 'runNumber', kind: 'data' },
+  { key: 'amountCents', kind: 'verbatim' },
+  { key: 'dueDate', kind: 'verbatim' },
+  { key: 'period', kind: 'verbatim' },
+  { key: 'runNumber', kind: 'verbatim' },
   { key: 'kind', kind: 'data' },
   { key: 'department', kind: 'data' },
   { key: 'description', kind: 'template' },
@@ -101,5 +101,6 @@ export interface PayoutExportPreview {
   rowCount: number;
   persons: number;
   sample: 'run' | 'synthetic';
-  leftOut: { personId: string; name: string; reason: 'bank-account' | 'business-partner' | 'no-account' }[];
+  leftOut: { personId: string; name: string; reason: 'bank-account' | 'business-partner' | 'other-payment' | 'no-account' }[];
+  unsupportedCharacters?: { character: string; column: string }[];
 }

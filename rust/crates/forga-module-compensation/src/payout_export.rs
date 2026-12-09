@@ -2,11 +2,12 @@
 //! item group for the persons that are paid to a business partner account (or to a bank account, see the profile
 //! option `accountKind`). The SEPA files cover the bank accounts, see `export`.
 //!
-//! Endpoints (permission `compensation.runs`, step-up like the SEPA files):
+//! Endpoints (permission `compensation.runs`, step-up like the SEPA files, except the preview of an unsaved profile):
 //! - `GET  /api/compensation/export-profiles`: profiles for the menu of the run page
 //! - `GET  /api/compensation/runs/{id}/export?profile=<key>`: the file; audit entry `compensation.run-exported`
 //! - `GET  /api/compensation/runs/{id}/export/preview?profile=<key>`: first rows and the persons left out
-//! - `POST /api/compensation/export-profiles/preview`: renders an (unsaved) profile for the latest run or sample rows
+//! - `POST /api/compensation/export-profiles/preview`: renders an (unsaved) profile with made-up rows only (settings
+//!   permission, no step-up: never real payees)
 
 use std::collections::HashMap;
 
@@ -28,8 +29,11 @@ use serde_json::{json, Value};
 use sqlx::{PgConnection, Row as _};
 
 use crate::export::{confirmed_person_ids, payable_detail, require_step_up, with_left_out};
-use crate::runs::{detail, is_assigned_item, payees, person_name, valid_iban, Detail, Person};
+use crate::runs::{is_assigned_item, payees, person_name, valid_iban, Detail, Person};
 use crate::write::{audit, load_config, round2, ItemRec, RUNS};
+
+const SETTINGS_MANAGE: &str = "compensation.settings.manage";
+const CORE_SETTINGS_MANAGE: &str = "core.settings.manage";
 
 const PREVIEW_ROWS: usize = 20;
 
@@ -162,7 +166,8 @@ pub(crate) fn period_label(from: &str, to: &str, de: bool) -> String {
 pub(crate) struct LeftOut {
     pub person_id: String,
     pub name: String,
-    /// `bank-account` (paid by SEPA), `business-partner` (paid by business partner account), `no-account`.
+    /// `bank-account` (paid by SEPA), `business-partner` (paid by business partner account), `other-payment`
+    /// (confirmed as paid another way when the run was closed), `no-account`.
     pub reason: &'static str,
 }
 
@@ -273,15 +278,17 @@ pub(crate) fn build(detail: &Detail, profile: &Profile, account_kind: &str, depa
         }
         let person_id = payee.person_ids.first().cloned().unwrap_or_default();
         let Some(person) = detail.people.get(&person_id) else { continue };
-        let kind = if person.pays_by_partner() {
+        let kind = if confirmed.contains(&person_id) {
+            "other-payment"
+        } else if person.pays_by_partner() {
             "business-partner"
-        } else if valid_iban(&person.iban) && !confirmed.contains(&person_id) {
+        } else if valid_iban(&person.iban) {
             "bank"
         } else {
             "none"
         };
         let included = match account_kind {
-            "any" => kind != "none",
+            "any" => matches!(kind, "business-partner" | "bank"),
             wanted => kind == wanted,
         };
         if !included {
@@ -291,6 +298,7 @@ pub(crate) fn build(detail: &Detail, profile: &Profile, account_kind: &str, depa
                 reason: match kind {
                     "business-partner" => "business-partner",
                     "bank" => "bank-account",
+                    "other-payment" => "other-payment",
                     _ => "no-account",
                 },
             });
@@ -353,8 +361,8 @@ fn sample_rows(profile: &Profile) -> Vec<Row> {
     let period = period_label("2026-01-01", "2026-06-30", de);
     let mut rows = Vec::new();
     for (first, last, partner, contract, kind, amount) in [
-        ("Erika", "Mustermann", "1000000001", "2000000001", "incidents", 120.0),
-        ("Max", "Beispiel", "1000000002", "2000000002", "training", 60.0),
+        ("Erika", "Mustermann", "1111111111", "3333333333", "incidents", 120.0),
+        ("Max", "Beispiel", "2222222222", "4444444444", "training", 60.0),
     ] {
         let mut row = Row::default();
         let label = kind_label(kind, de).to_string();
@@ -362,6 +370,15 @@ fn sample_rows(profile: &Profile) -> Vec<Row> {
         row.cells.insert("lastName".into(), Cell::Text(last.into()));
         row.cells.insert("fullName".into(), Cell::Text(format!("{first} {last}")));
         row.cells.insert("personnelNumber".into(), Cell::Text("0001".into()));
+        row.cells.insert("iban".into(), Cell::Text(String::new()));
+        row.cells.insert("department".into(), Cell::Text("Abteilung Beispiel".into()));
+        row.placeholders.insert("department".into(), "Abteilung Beispiel".into());
+        row.placeholders.insert("number".into(), "2026-1".into());
+        row.placeholders.insert("from".into(), "2026-01-01".into());
+        row.placeholders.insert("to".into(), "2026-06-30".into());
+        row.placeholders.insert("personnelNumber".into(), "0001".into());
+        row.placeholders.insert("label".into(), String::new());
+        row.placeholders.insert("date".into(), String::new());
         row.cells.insert("businessPartner".into(), Cell::Text(partner.into()));
         row.cells.insert("contractAccount".into(), Cell::Text(contract.into()));
         row.cells.insert("amount".into(), Cell::Amount(amount));
@@ -428,9 +445,19 @@ async fn list_profiles(State(auth): State<AuthState>, jar: CookieJar, headers: H
     Ok(json_response(json!(list)))
 }
 
+fn export_failed(e: engine::ExportError) -> ForgaError {
+    match e {
+        engine::ExportError::Unmappable { character, column, row } => {
+            ForgaError::new(StatusCode::UNPROCESSABLE_ENTITY, "compensation.exportCharacterUnsupported")
+                .with_params(json!({ "character": character.to_string(), "column": column, "row": row }))
+        }
+        _ => ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "compensation.exportFailed"),
+    }
+}
+
 fn preview_json(profile: &Profile, built: &Built, sample: &str) -> ApiResult<Value> {
-    let table = engine::render(profile, PAYOUT_EXPORT_SOURCES, &built.rows)
-        .map_err(|_| ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "compensation.exportFailed"))?;
+    let table = engine::render(profile, PAYOUT_EXPORT_SOURCES, &built.rows).map_err(export_failed)?;
+    let unsupported = engine::unmappable(profile, &table);
     Ok(json!({
         "columns": table.headers,
         "rows": table.rows.iter().take(PREVIEW_ROWS).map(|r| r.iter().map(|c| c.text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>(),
@@ -438,6 +465,8 @@ fn preview_json(profile: &Profile, built: &Built, sample: &str) -> ApiResult<Val
         "persons": built.persons,
         "sample": sample,
         "leftOut": built.left_out.iter().map(|l| json!({ "personId": l.person_id, "name": l.name, "reason": l.reason })).collect::<Vec<_>>(),
+        // Characters the character set of the profile cannot represent: the export is refused until they are replaced.
+        "unsupportedCharacters": unsupported.iter().map(|(c, column, _)| json!({ "character": c.to_string(), "column": column })).collect::<Vec<_>>(),
     }))
 }
 
@@ -457,6 +486,21 @@ async fn export_preview(
     let detail = payable_detail(&mut conn, &id).await?;
     let departments = department_names(&mut conn).await?;
     let built = build(&detail, &profile, &options_of(&profile).account_kind, &departments);
+    // The preview shows account numbers of a real run: it is logged like the export (counts only).
+    audit(
+        &auth.db.pool,
+        &user,
+        "compensation.run-export-previewed",
+        json!({
+            "runId": detail.run.id.to_string(),
+            "number": detail.run.number,
+            "profile": profile.key,
+            "rows": built.rows.len(),
+            "persons": built.persons,
+            "leftOut": built.left_out.len(),
+        }),
+    )
+    .await?;
     Ok(json_response(preview_json(&profile, &built, "run")?))
 }
 
@@ -476,8 +520,7 @@ async fn export_file(
     let detail = payable_detail(&mut conn, &id).await?;
     let departments = department_names(&mut conn).await?;
     let built = build(&detail, &profile, &options_of(&profile).account_kind, &departments);
-    let encoded = engine::render_file(&profile, PAYOUT_EXPORT_SOURCES, &built.rows)
-        .map_err(|_| ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "compensation.exportFailed"))?;
+    let encoded = engine::render_file(&profile, PAYOUT_EXPORT_SOURCES, &built.rows).map_err(export_failed)?;
     audit(
         &auth.db.pool,
         &user,
@@ -509,8 +552,8 @@ struct PreviewBody {
     profile: Value,
 }
 
-/// Preview of an unsaved profile in the settings: the latest run that is not a draft (else the latest run), with the
-/// account filter off; synthetic rows when there are no rows.
+/// Preview of an unsaved profile in the settings. Only made-up rows, never data of persons: the permission to manage
+/// the settings is enough and no step-up is needed.
 async fn preview_profile(
     State(auth): State<AuthState>,
     jar: CookieJar,
@@ -518,34 +561,25 @@ async fn preview_profile(
     Json(body): Json<PreviewBody>,
 ) -> ApiResult<Response> {
     let user = require_user(&auth, &jar, &headers).await?;
-    require_permission(&auth, &user, RUNS).await?;
-    require_step_up(&auth, &user).await?;
+    if !AuthState::can(&user, SETTINGS_MANAGE) && !AuthState::can(&user, CORE_SETTINGS_MANAGE) {
+        return Err(ForgaError::new(StatusCode::FORBIDDEN, "auth.forbidden"));
+    }
     let mut issues = Vec::new();
-    engine::validate_profiles(&json!([body.profile]), PAYOUT_EXPORT_SOURCES, forga_core::settings_defaults::PAYOUT_LOOKUP_KEYS, "profile", &mut issues);
+    engine::validate_profiles(
+        &json!([body.profile]),
+        PAYOUT_EXPORT_SOURCES,
+        forga_core::settings_defaults::PAYOUT_LOOKUP_KEYS,
+        forga_core::settings_defaults::PAYOUT_PLACEHOLDERS,
+        "profile",
+        &mut issues,
+    );
     if !issues.is_empty() {
         return Err(forga_core::error::validation_failed(Value::Array(issues)));
     }
     let profile: Profile = serde_json::from_value(body.profile)
         .map_err(|_| ForgaError::bad_request("compensation.exportProfileInvalid"))?;
-    let mut conn = auth.db.pool.acquire().await?;
-    let run_id: Option<String> = sqlx::query_scalar(
-        r#"select id::text from compensation.run order by (status = 'draft'), "to" desc, number desc limit 1"#,
-    )
-    .fetch_optional(&mut *conn)
-    .await?;
-    let mut built = Built { rows: vec![], persons: 0, left_out: vec![] };
-    let mut sample = "synthetic";
-    if let Some(run_id) = run_id {
-        let d = detail(&mut conn, &run_id).await?;
-        let departments = department_names(&mut conn).await?;
-        built = build(&d, &profile, "any", &departments);
-        sample = "run";
-    }
-    if built.rows.is_empty() {
-        built = Built { rows: sample_rows(&profile), persons: 2, left_out: vec![] };
-        sample = "synthetic";
-    }
-    Ok(json_response(preview_json(&profile, &built, sample)?))
+    let built = Built { rows: sample_rows(&profile), persons: 2, left_out: vec![] };
+    Ok(json_response(preview_json(&profile, &built, "synthetic")?))
 }
 
 #[cfg(test)]

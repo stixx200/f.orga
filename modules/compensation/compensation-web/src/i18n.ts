@@ -173,8 +173,9 @@ const de = {
     failed: 'Der Export konnte nicht erstellt werden. Der Lauf muss abgeschlossen (und ggf. sachlich richtig gezeichnet) sein.',
     summary: '{{rows}} Zeilen für {{persons}} Person(en). Vorschau der ersten Zeilen:',
     noRows: 'Für dieses Profil gibt es in diesem Lauf keine Zeilen.',
-    leftOut: 'Nicht enthalten ({{count}}):',
-    reasons: { 'bank-account': 'Bankverbindung, per SEPA', 'business-partner': 'Geschäftspartnerkonto', 'no-account': 'ohne Konto' },
+    leftOut: 'Nicht in dieser Datei ({{count}}):',
+    reasons: { 'bank-account': 'wird per Überweisung (SEPA) bezahlt', 'business-partner': 'Geschäftspartnerkonto', 'other-payment': 'beim Abschluss als auf anderem Weg bezahlt bestätigt', 'no-account': 'ohne Konto' },
+    unsupported: 'Der Zeichensatz des Profils kann diese Zeichen nicht darstellen, der Download ist gesperrt: {{characters}}. Stellen Sie das Profil auf UTF-8 um oder korrigieren Sie die Namen.',
   },
   settings: {
     title: 'Entschädigungen',
@@ -279,6 +280,8 @@ const de = {
   errors: {
     'compensation.draftExists': 'Es gibt schon einen Entwurf. Schließen oder löschen Sie ihn zuerst.',
     'compensation.ibanMissing': 'Ohne gültige IBAN: {{names}}. Bestätigen Sie den Abschluss ausdrücklich.',
+    'compensation.exportCharacterUnsupported': 'Das Zeichen „{{character}}“ in Spalte „{{column}}“ (Zeile {{row}}) lässt sich im Zeichensatz des Profils nicht darstellen. Stellen Sie das Profil auf UTF-8 um oder korrigieren Sie die Daten.',
+    'compensation.exportProfileUnknown': 'Dieses Exportprofil gibt es nicht.',
     'compensation.approvalMissing': 'Der Lauf ist noch nicht sachlich richtig gezeichnet.',
     'compensation.alreadyApproved': 'Der Lauf ist schon sachlich richtig gezeichnet.',
     'compensation.notInRun': 'Ein Posten gehört nicht zu diesem Lauf.',
@@ -475,8 +478,9 @@ const en: typeof de = {
     failed: 'The export could not be created. The run has to be closed (and factually approved, if required).',
     summary: '{{rows}} rows for {{persons}} person(s). Preview of the first rows:',
     noRows: 'This profile has no rows in this run.',
-    leftOut: 'Not included ({{count}}):',
-    reasons: { 'bank-account': 'bank account, by SEPA', 'business-partner': 'business partner account', 'no-account': 'no account' },
+    leftOut: 'Not in this file ({{count}}):',
+    reasons: { 'bank-account': 'paid by bank transfer (SEPA)', 'business-partner': 'business partner account', 'other-payment': 'confirmed as paid another way when the run was closed', 'no-account': 'no account' },
+    unsupported: 'The character set of the profile cannot represent these characters, the download is blocked: {{characters}}. Switch the profile to UTF-8 or correct the names.',
   },
   settings: {
     title: 'Compensation',
@@ -581,6 +585,8 @@ const en: typeof de = {
   errors: {
     'compensation.draftExists': 'There is already a draft. Close or delete it first.',
     'compensation.ibanMissing': 'Without valid IBAN: {{names}}. Please confirm closing explicitly.',
+    'compensation.exportCharacterUnsupported': 'The character "{{character}}" in column "{{column}}" (row {{row}}) cannot be represented in the character set of the profile. Switch the profile to UTF-8 or correct the data.',
+    'compensation.exportProfileUnknown': 'This export profile does not exist.',
     'compensation.approvalMissing': 'The run is not approved as factually correct yet.',
     'compensation.alreadyApproved': 'The run is already approved as factually correct.',
     'compensation.notInRun': 'An item does not belong to this run.',

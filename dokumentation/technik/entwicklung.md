@@ -289,7 +289,8 @@ Ein Modul, dessen Export die Verwaltung einstellen soll, wird Verbraucher der En
 3. **Zeilen:** Eine Funktion baut `Vec<Row>` (`cells` für Datenquellen, `placeholders`, `lookup`); Summen und Rundung kommen aus derselben Funktion wie bei anderen Ausgaben des Moduls. Die Engine liefert mit `render_file` Bytes, Content-Type und Dateiendung.
 4. **Endpunkte:** Datei, Vorschau (JSON mit `ExportPreview`) und, für die Einstellungen, die Vorschau eines ungespeicherten Profils; Rechte und Step-up wie bei den übrigen Ausgaben des Moduls, Audit ohne personenbezogene Daten.
 5. **Oberfläche:** In der Einstellungsseite `ExportProfileEditor` einbinden (Quellen mit übersetzten Namen, Platzhalter, Zuordnungsschlüssel, `defaults`, `renderOptions`, `preview`), im Export-Menü die Profile anbieten (`compensation-web/src/pages/ExportProfilesPanel.tsx` und `PayoutExportDialog.tsx`).
-6. **Tests:** Die Engine hat eigene Tests (`export_profiles.rs`); der Verbraucher prüft Kopfzeile und eine Datenzeile des Vorgabeprofils, Rechte, Audit und die Prüfung der Einstellungen.
+6. **Quellen:** `data` ist Freitext (CSV-Formelschutz), `verbatim` wird unverändert geschrieben (Konten, Nummern), `template` ist der Text der Spalte; Platzhalter der Vorlagen werden bei der Prüfung der Einstellungen gegen die Liste des Verbrauchers geprüft. Vorschauen mit echten Daten brauchen dieselben Rechte und denselben Step-up wie die Datei und werden protokolliert; die Vorschau ungespeicherter Profile verwendet nur erfundene Zeilen.
+7. **Tests:** Die Engine hat eigene Tests (`export_profiles.rs`); der Verbraucher prüft Kopfzeile und eine Datenzeile des Vorgabeprofils, Rechte, Audit und die Prüfung der Einstellungen.
 
 ## Konventionen
 

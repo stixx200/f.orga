@@ -144,11 +144,13 @@ fn iban_of(f: &mut Form, key: &str, default: Option<&str>) -> String {
     iban
 }
 
-/// Business partner number or contract account of the alternative payout account: letters, digits, `-` and `/`,
-/// up to 20 characters; empty = none.
+/// Business partner number or contract account of the alternative payout account: starts with a letter or digit,
+/// then letters, digits, `-` and `/`, up to 20 characters; empty = none.
 pub(crate) fn account_ref_of(f: &mut Form, key: &str) -> String {
     let value = f.string(key, Some(""), false);
-    if value.chars().count() > 20 || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/') {
+    let mut chars = value.chars();
+    let starts_well = chars.next().is_none_or(|c| c.is_ascii_alphanumeric());
+    if value.chars().count() > 20 || !starts_well || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/') {
         f.fail(key, "custom", "Invalid account number");
     }
     value
@@ -162,6 +164,10 @@ pub(crate) fn bank_of(b: &mut Form, iban_default: Option<&str>) -> Value {
     let contract_account = account_ref_of(b, "contractAccount");
     if !iban.is_empty() && (!business_partner.is_empty() || !contract_account.is_empty()) {
         b.fail("businessPartner", "custom", "Either a bank account or a business partner account");
+    }
+    // The contract account only goes along with a business partner.
+    if business_partner.is_empty() && !contract_account.is_empty() {
+        b.fail("businessPartner", "custom", "A contract account needs a business partner");
     }
     json!({
         "iban": iban,

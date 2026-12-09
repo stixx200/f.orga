@@ -279,9 +279,10 @@ async fn payment_details(conn: &mut PgConnection, ids: &[String]) -> ApiResult<H
 }
 
 impl Person {
-    /// The person is paid to a business partner account instead of a bank account.
+    /// The person is paid to a business partner account instead of a bank account: the business partner number is
+    /// the account (the contract account only goes along with it).
     pub fn pays_by_partner(&self) -> bool {
-        !self.business_partner.trim().is_empty() || !self.contract_account.trim().is_empty()
+        !self.business_partner.trim().is_empty()
     }
 }
 
@@ -741,6 +742,8 @@ fn assigned_total(detail: &Detail, person_id: &str) -> f64 {
 /// (items from the assignment date), which is paid to the employer, one transfer per employer account.
 pub(crate) fn payees(detail: &Detail) -> Vec<Payee> {
     let assigned = |person_id: &str| assigned_total(detail, person_id);
+    // Persons confirmed as paid another way at closing stay with that payout, whatever account they got later.
+    let confirmed = crate::export::confirmed_person_ids(detail);
     let mut result: Vec<Payee> = Vec::new();
     let mut employers: Vec<(String, Payee)> = Vec::new();
     for p in detail.persons.iter().filter(|p| p.amount > 0.0) {
@@ -758,7 +761,7 @@ pub(crate) fn payees(detail: &Detail) -> Vec<Payee> {
                 iban: details.map(|d| d.iban.clone()).unwrap_or_default(),
                 amount: own,
                 person_ids: vec![p.person_id.clone()],
-                partner: details.is_some_and(Person::pays_by_partner),
+                partner: details.is_some_and(Person::pays_by_partner) && !confirmed.contains(&p.person_id),
             });
         }
         if to_employer > 0.0 {
