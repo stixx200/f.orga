@@ -346,6 +346,7 @@ fn incident_dto(
     closed: &HashSet<i32>,
     home_lower: &[String],
     external_leading: &str,
+    statistics_required: bool,
     reports: Vec<Value>,
 ) -> Value {
     let id: Uuid = r.get("id");
@@ -361,7 +362,8 @@ fn incident_dto(
             .iter()
             .any(|rep| rep.get("managedBy").and_then(|v| v.as_str()) == Some("mp-feuer"));
     let statistics_editable = !closed.contains(&year) && !mp_led;
-    let suggestion = if counted && statistics.is_none() {
+    let excluded: bool = r.get("statistics_excluded");
+    let suggestion = if counted && statistics.is_none() && !excluded {
         let city = location
             .get("city")
             .and_then(|v| v.as_str())
@@ -396,6 +398,9 @@ fn incident_dto(
         "statistics": statistics,
         "statisticsSuggestion": suggestion,
         "statisticsCounted": counted,
+        "statisticsMissing": statistics_required && counted && statistics.is_none() && !excluded,
+        "statisticsExcluded": excluded,
+        "statisticsExcludedReason": r.get::<String, _>("statistics_excluded_reason"),
         "statisticsEditable": statistics_editable,
         "retentionSpecial": r.get::<bool, _>("retention_special"),
         "retentionSpecialEditable": true,
@@ -437,6 +442,7 @@ async fn incidents(
     let keywords = load_keyword_map(&auth).await?;
     let closed = closed_years(&auth).await?;
     let settings = incident_settings(&auth).await?;
+    let statistics_required = access::statistics_required(&settings);
     let home: Vec<String> = settings
         .get("homeMunicipalities")
         .and_then(|v| v.as_array())
@@ -461,7 +467,7 @@ async fn incidents(
 
     let mut sql = String::from(
         r#"select i.id, i.dispatch_number, i.internal_number, i.alarm_keyword, i.alarm_message, i.alarmed_at,
-                  i.location, i.created_via, i.chargeable, i.chargeable_reason, i.notes, i.statistics,
+                  i.location, i.created_via, i.chargeable, i.chargeable_reason, i.notes, i.statistics, i.statistics_excluded, i.statistics_excluded_reason,
                   i.retention_special, i.anonymized_at, i.version
            from incidents.incident i
            where 1=1"#,
@@ -538,7 +544,7 @@ async fn incidents(
     }
     if query.without_statistics.as_deref() == Some("true") {
         sql.push_str(
-            " and i.statistics is null and i.alarm_keyword in (select key from incidents.alarm_keyword where main_type is not null)",
+            " and i.statistics is null and not i.statistics_excluded and i.alarm_keyword in (select key from incidents.alarm_keyword where main_type is not null)",
         );
     }
 
@@ -570,6 +576,7 @@ async fn incidents(
                 &closed,
                 &home_lower,
                 external_leading,
+                statistics_required,
                 reports_by.get(&id).cloned().unwrap_or_default(),
             )
         })
@@ -614,6 +621,7 @@ async fn incident_value(auth: &AuthState, id: Uuid) -> ApiResult<Value> {
     let keywords = load_keyword_map(auth).await?;
     let closed = closed_years(auth).await?;
     let settings = incident_settings(auth).await?;
+    let statistics_required = access::statistics_required(&settings);
     let home: Vec<String> = settings
         .get("homeMunicipalities")
         .and_then(|v| v.as_array())
@@ -631,7 +639,7 @@ async fn incident_value(auth: &AuthState, id: Uuid) -> ApiResult<Value> {
 
     let row = sqlx::query(
         r#"select id, dispatch_number, internal_number, alarm_keyword, alarm_message, alarmed_at,
-                  location, created_via, chargeable, chargeable_reason, notes, statistics,
+                  location, created_via, chargeable, chargeable_reason, notes, statistics, statistics_excluded, statistics_excluded_reason,
                   retention_special, anonymized_at, version
            from incidents.incident where id = $1"#,
     )
@@ -650,6 +658,7 @@ async fn incident_value(auth: &AuthState, id: Uuid) -> ApiResult<Value> {
         &closed,
         &home_lower,
         external_leading,
+        statistics_required,
         reports,
     ))
 }
@@ -903,13 +912,12 @@ pub(crate) async fn report_value(
 
     let incident_id: Uuid = report.get("incident_id");
     let incident_row = sqlx::query(
-        r#"select alarmed_at, statistics from incidents.incident where id = $1"#,
+        r#"select alarmed_at from incidents.incident where id = $1"#,
     )
     .bind(incident_id)
     .fetch_one(&auth.db.pool)
     .await?;
     let incident_alarmed: DateTime<Utc> = incident_row.get("alarmed_at");
-    let incident_statistics: Option<Value> = incident_row.get("statistics");
 
     let sibling_primary: bool = sqlx::query_scalar(
         r#"select exists(select 1 from incidents.report where incident_id = $1 and id <> $2 and "primary")"#,
@@ -1155,7 +1163,6 @@ pub(crate) async fn report_value(
         incident_alarmed_at: Some(iso_req(incident_alarmed)),
         situation: report.get("situation"),
         actions: report.get("actions"),
-        incident_has_statistics: incident_statistics.is_some(),
         department_id: department_id.clone(),
         unit: unit
             .as_deref()

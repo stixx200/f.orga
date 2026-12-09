@@ -1689,6 +1689,7 @@ fn validate_incidents(raw: &Value, issues: &mut Vec<Value>) {
     );
     expect_null_or_f64(raw, "minimumHours", 0.0, 24.0, issues);
     expect_bool(raw, "compensationRelease", issues);
+    expect_bool(raw, "statisticsRequired", issues);
     expect_bool(raw, "compensateDuringWorkingHours", issues);
     expect_f64(raw, "longDurationHours", 1.0, 240.0, issues);
     expect_f64(raw, "standbyHours", 0.0, f64::MAX, issues);
@@ -2300,6 +2301,7 @@ fn incidents(raw: &Value) -> Value {
         "rounding": enum_or(raw, "rounding", &["started-hour", "started-half-hour", "exact-minutes"], "started-hour"),
         "minimumHours": null_or_f64(raw, "minimumHours"),
         "compensationRelease": bool_or(raw, "compensationRelease", true),
+        "statisticsRequired": bool_or(raw, "statisticsRequired", true),
         "compensateDuringWorkingHours": bool_or(raw, "compensateDuringWorkingHours", false),
         "longDurationHours": f64_in(raw, "longDurationHours", 24.0, 1.0, 240.0),
         "standbyHours": f64_in(raw, "standbyHours", 1.0, 0.0, f64::MAX),
