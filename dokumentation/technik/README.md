@@ -11,6 +11,7 @@ Strukturelle Dokumentation dessen, was im Code existiert und wie die Software ge
 | [entwicklung.md](entwicklung.md) | Entwicklungsumgebung, Befehle, Tests, Migrationen, CI |
 | [datenschutz.md](datenschutz.md) | Umgesetzte Datenschutzmechanik (Modul `privacy` und Core) |
 | [aufbewahrung.md](aufbewahrung.md) | Aufbewahrungsplan und Aussonderung |
+| [ablauf-jugend-einsatzabteilung.md](ablauf-jugend-einsatzabteilung.md) | Jugendfeuerwehr → Einsatzabteilung: Mitgliedschaften, Parallelphase ab 17, Übernahme mit 18 |
 | [parallelbetrieb-mp-feuer.md](parallelbetrieb-mp-feuer.md) | Arbeitsweise während der Umstellung von MP-Feuer |
 | [glossar.md](glossar.md) | Fachbegriff ↔ Code |
 | [entscheidungen.md](entscheidungen.md) | Getroffene Architektur- und Produktentscheidungen |
