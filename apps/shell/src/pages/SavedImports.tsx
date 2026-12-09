@@ -30,7 +30,7 @@ function Preview({ result, saved, onChoice }: { result: SavedImportPreview; save
     <Stack gap="md">
       <Text size="sm">{t('imports.saved.eventCount', { count: result.eventCount })}</Text>
       {refused && <Notice kind="warning">{translateCode(refused.code, (refused.params ?? {}) as Record<string, string | number>)}</Notice>}
-      {refused?.code === 'imports.sync.tooManyDeletions' && (
+      {result.sync.candidates.length > 0 && (
         <Stack gap="xs">
           <Text size="sm" fw={700}>{t('imports.saved.wouldDelete')}</Text>
           <DataTable
@@ -42,7 +42,7 @@ function Preview({ result, saved, onChoice }: { result: SavedImportPreview; save
               { key: 'uid', header: t('imports.saved.columns.UID'), render: (c) => <Text size="xs" c="dimmed">{c.uid}</Text> },
             ]}
           />
-          <Checkbox label={t('imports.saved.confirmDeletions', { count: result.sync.candidates.length })} onChange={(e) => onChoice(e.currentTarget.checked)} />
+          {refused?.code === 'imports.sync.tooManyDeletions' && <Checkbox label={t('imports.saved.confirmDeletions', { count: result.sync.candidates.length })} onChange={(e) => onChoice(e.currentTarget.checked)} />}
         </Stack>
       )}
       <ResultView result={result} />
@@ -51,7 +51,7 @@ function Preview({ result, saved, onChoice }: { result: SavedImportPreview; save
           <Text size="sm" fw={700}>{t('imports.saved.sampleTitle')}</Text>
           <Table withTableBorder striped>
             <Table.Thead>
-              <Table.Tr>{Object.keys(result.sample[0]).map((c) => <Table.Th key={c}>{c}</Table.Th>)}</Table.Tr>
+              <Table.Tr>{Object.keys(result.sample[0]).map((c) => <Table.Th key={c}>{columnLabel(t, c)}</Table.Th>)}</Table.Tr>
             </Table.Thead>
             <Table.Tbody>
               {result.sample.map((event, i) => (
@@ -236,7 +236,7 @@ function SavedImportCard({ item, profile, calendarColumns, canStore }: { item: S
             <Group justify="flex-end">
               <Button variant="default" onClick={() => setPreviewing(false)}>{common('actions.cancel')}</Button>
               {result && <Button variant="default" loading={preview.isPending} onClick={() => preview.mutate({ deleteMissing: runDelete })}>{t('imports.saved.previewAgain')}</Button>}
-              <Button disabled={!result} loading={run.isPending} onClick={() => run.mutate(undefined)}>{t('imports.saved.runNow')}</Button>
+              <Button disabled={!result || (Boolean(result.sync.refused) && result.sync.refused?.code === 'imports.sync.tooManyDeletions' && !confirm)} loading={run.isPending} onClick={() => run.mutate(undefined)}>{t('imports.saved.runNow')}</Button>
             </Group>
           </Stack>
         </Modal>

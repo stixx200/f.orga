@@ -359,8 +359,10 @@ pub async fn execute(db: &Db, config: &Config, runners: &ImportRunners, saved: &
         None
     } else {
         let Ok(mut tx) = db.pool.begin().await else { return Outcome::failed("imports.schedule.failed") };
-        if sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))").bind(saved.id.to_string()).execute(&mut *tx).await.is_err() {
-            return Outcome::failed("imports.schedule.failed");
+        match sqlx::query_scalar::<_, bool>("select pg_try_advisory_xact_lock(hashtextextended($1, 0))").bind(saved.id.to_string()).fetch_one(&mut *tx).await {
+            Ok(true) => {}
+            Ok(false) => return Outcome::failed("imports.schedule.running"),
+            Err(_) => return Outcome::failed("imports.schedule.failed"),
         }
         Some(tx)
     };
@@ -439,12 +441,18 @@ pub async fn execute(db: &Db, config: &Config, runners: &ImportRunners, saved: &
             .filter(|r| matches!(r.get("action").and_then(Value::as_str), Some("create" | "update" | "unchanged")))
             .filter_map(|r| uid_by_row.get(&(r.get("row").and_then(Value::as_u64).unwrap_or(0) as u32)).cloned())
             .collect();
+        let changed: HashSet<String> = result
+            .rows
+            .iter()
+            .filter(|r| matches!(r.get("action").and_then(Value::as_str), Some("create" | "update")))
+            .filter_map(|r| uid_by_row.get(&(r.get("row").and_then(Value::as_u64).unwrap_or(0) as u32)).cloned())
+            .collect();
         let sync_result: Result<(), &'static str> = async {
             let tracked_before = tracked_versions(&db.pool, saved.id).await.map_err(|_| "imports.schedule.failed")?;
             // Remember what this run delivered, also while deleting is off, so that switching it on later works.
             if !flags.dry_run && !imported.is_empty() {
                 let entries = runner.sync_entries(&db.pool, imported).await.map_err(|(_, c)| c)?;
-                track(&db.pool, saved.id, &entries).await.map_err(|_| "imports.schedule.failed")?;
+                track(&db.pool, saved.id, &entries, &changed).await.map_err(|_| "imports.schedule.failed")?;
             }
             if flags.delete_missing {
                 sync["enabled"] = json!(true);
@@ -523,12 +531,15 @@ async fn tracked_versions(pool: &PgPool, id: Uuid) -> Result<HashMap<String, Opt
     Ok(rows.into_iter().map(|r| (r.get::<String, _>("uid"), r.get::<Option<i32>, _>("entry_version"))).collect())
 }
 
-async fn track(pool: &PgPool, id: Uuid, entries: &[SyncEntry]) -> Result<(), sqlx::Error> {
+/// `refresh`: the run created or changed the entry, so its version is the new baseline. For an unchanged entry the version
+/// is only recorded when missing: an edit of fields the import does not compare must keep the entry protected.
+async fn track(pool: &PgPool, id: Uuid, entries: &[SyncEntry], refresh: &HashSet<String>) -> Result<(), sqlx::Error> {
     for e in entries {
-        sqlx::query(
+        let update = if refresh.contains(&e.uid) { "entry_version = $3" } else { "entry_version = coalesce(core.saved_import_entry.entry_version, $3)" };
+        sqlx::query(&format!(
             r#"insert into core.saved_import_entry (saved_import_id, uid, seen_at, entry_version) values ($1, $2, now(), $3)
-               on conflict (saved_import_id, uid) do update set seen_at = now(), entry_version = $3"#,
-        )
+               on conflict (saved_import_id, uid) do update set seen_at = now(), {update}"#,
+        ))
         .bind(id)
         .bind(&e.uid)
         .bind(e.version)
@@ -1009,7 +1020,11 @@ async fn create(State(state): State<State_>, jar: CookieJar, headers: HeaderMap,
     .bind(hour)
     .bind(user.id.to_string())
     .execute(pool)
-    .await?;
+    .await
+    .map_err(|e| match &e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => ForgaError::new(StatusCode::CONFLICT, "imports.saved.nameTaken"),
+        _ => ForgaError::from(e),
+    })?;
     audit(
         pool,
         &user,
@@ -1030,6 +1045,7 @@ async fn update(
     let user = guard::require_user(&state.auth, &jar, &headers).await?;
     guard::require_csrf_for(&user, &headers)?;
     let (row, profile) = load_owned(&state, &user, id).await?;
+    let _guard = RunGuard::acquire(&id.to_string()).ok_or_else(|| ForgaError::new(StatusCode::CONFLICT, "imports.schedule.running"))?;
     let profile_id: String = row.get("profile");
     let name = clean_name(&body)?;
     let (mapping, options) = clean_definition(&profile, &body)?;
@@ -1081,6 +1097,7 @@ async fn remove(State(state): State<State_>, jar: CookieJar, headers: HeaderMap,
     let user = guard::require_user(&state.auth, &jar, &headers).await?;
     guard::require_csrf_for(&user, &headers)?;
     let (row, _) = load_owned(&state, &user, id).await?;
+    let _guard = RunGuard::acquire(&id.to_string()).ok_or_else(|| ForgaError::new(StatusCode::CONFLICT, "imports.schedule.running"))?;
     sqlx::query("delete from core.saved_import where id = $1").bind(id).execute(&state.auth.db.pool).await?;
     audit(&state.auth.db.pool, &user, "imports.saved-import-removed", json!({ "id": id.to_string(), "name": row.get::<String, _>("name"), "profile": row.get::<String, _>("profile") })).await?;
     Ok(StatusCode::NO_CONTENT)

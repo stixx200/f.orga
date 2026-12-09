@@ -9,7 +9,7 @@ const TONES: Record<ImportRowResult['action'], Tone> = { create: 'done', update:
 /** Counts and rows of an import check or import. */
 export function ResultView({ result }: { result: ImportResult }) {
   const { t } = useTranslation('shell');
-  const [onlyProblems, setOnlyProblems] = useState(result.counts.error > 0);
+  const [onlyProblems, setOnlyProblems] = useState(result.counts.error > 0 && !result.counts.delete);
   const rows = result.rows.filter((r) => !onlyProblems || r.action === 'error' || r.messages.length > 0);
   return (
     <Stack gap="md">
