@@ -55,7 +55,8 @@ Der Code ist englisch, die Dokumentation deutsch. Diese Tabelle ordnet die Begri
 | Verdienstausfall | `lossOfEarnings` |
 | Beteiligte | involved parties |
 | Sonstige Kräfte | other agencies |
-| Freigabe | release |
+| Freigabe des Berichts („Bericht freigegeben“; Entschädigung beruht darauf) | release of the report, Status `released-compensation` |
+| Freigabe des Einsatzes („Einsatz freigegeben“; Voraussetzung für Kostenersatz und Abrechnung) | release of the incident, `billingReleasedAt` |
 | Vorprüfung (Abteilungskommandant) | review, Recht `incidents.reports.review` |
 | Sperre | lock |
 | Ende bestätigt | `endConfirmed` |
