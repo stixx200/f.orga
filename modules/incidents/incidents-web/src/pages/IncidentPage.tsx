@@ -174,7 +174,7 @@ function BillingReleasePanel({ incident }: { incident: Incident }) {
           </>
         )}
         <Group>
-          {!released && mayRelease && <Button disabled={open.length > 0 || incident.reports.length === 0} onClick={() => setDialog('release')}>{t('billing.release')}</Button>}
+          {!released && mayRelease && <Button disabled={open.length > 0 || incident.reports.length === 0 || incident.statisticsMissing} onClick={() => setDialog('release')}>{t('billing.release')}</Button>}
           {released && (can(session, UNLOCK) || mayRelease) && <Button variant="default" onClick={() => setDialog('unrelease')}>{t('billing.unrelease')}</Button>}
         </Group>
       </Stack>

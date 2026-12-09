@@ -292,7 +292,8 @@ describe('EvD reports', () => {
     const created = await incident('2026-300009', { departmentIds: [] });
     const evd = evdOf(created)!;
     expect(created.reports).toEqual([expect.objectContaining({ unit: 'duty-officer', primary: true })]);
-    expect((await get(`/incidents/reports/${evd.id}`, officer).expect(200)).body.findings.map((f: { rule: string }) => f.rule)).toContain('statistics-missing');
+    expect((await get(`/incidents/reports/${evd.id}`, officer).expect(200)).body.findings.map((f: { rule: string }) => f.rule)).not.toContain('statistics-missing');
+    expect((await get(`/incidents/incidents/${created.id}`, officer).expect(200)).body).toMatchObject({ statistics: null, statisticsMissing: true });
     // The duty officer writes the only report: he enters the statistics of the incident.
     const statistics = { mainType: 'fire', fireSize: 'medium' };
     const { version } = (await get(`/incidents/incidents/${created.id}`, officer).expect(200)).body;

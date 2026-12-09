@@ -31,7 +31,7 @@ use uuid::Uuid;
 use crate::access::{
     actor, assert_not_led, assert_write, bad, can_review, can_see_injuries, conflict, covers, forbidden_any,
     forbidden_code, incident_owner, incident_reports, incident_visible, load_report, may_mark_retention, needs_step_up,
-    statistics_access, ReportRow, StatisticsAccess, COSTS, DELETE_REPORT, READ, RELEASE, REVIEW, UNLOCK,
+    settings, statistics_access, statistics_required, ReportRow, StatisticsAccess, COSTS, DELETE_REPORT, READ, RELEASE, REVIEW, UNLOCK,
     WRITE,
 };
 use crate::content::{
@@ -45,7 +45,10 @@ use crate::{incident_value, report_value};
 const INCIDENT: &str = "incidents.incident";
 
 /// Nest never sets these on creation (`undefined`), so the first history entry does not list them.
-const INCIDENT_UNSET: &[&str] = &["chargeable", "chargeableReason", "notes", "statistics", "retentionSpecial", "anonymizedAt", "billingReleasedAt", "billingReleasedBy"];
+const INCIDENT_UNSET: &[&str] = &[
+    "chargeable", "chargeableReason", "notes", "statistics", "statisticsExcluded", "statisticsExcludedReason", "retentionSpecial", "anonymizedAt",
+    "billingReleasedAt", "billingReleasedBy",
+];
 const REPORT_UNSET: &[&str] = &[
     "status",
     "locked",
@@ -1132,6 +1135,17 @@ async fn update_statistics(
         Some(Value::Null) => None,
         Some(value) => Some(parse_statistics(value.clone())?),
     };
+    // Optional: exclude the incident from the statistics (`statisticsExcluded`) with a short reason; absent keeps both.
+    let excluded = match body.get("statisticsExcluded") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(flag)) => Some(*flag),
+        Some(_) => return Err(invalid("statisticsExcluded", "Invalid input: expected boolean")),
+    };
+    let excluded_reason = match body.get("statisticsExcludedReason") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if text.trim().chars().count() <= 200 => Some(text.trim().to_string()),
+        Some(_) => return Err(invalid("statisticsExcludedReason", "Expected a text of at most 200 characters")),
+    };
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
     let (incident, reports) = load_incident(&mut tx, &user, &id).await?;
@@ -1168,18 +1182,26 @@ async fn update_statistics(
         }
     }
     let before = history::load_fields(&mut tx, INCIDENT, incident.id, &[], &[]).await?.unwrap_or_default();
-    sqlx::query("update incidents.incident set statistics = $2 where id = $1")
-        .bind(incident.id)
-        .bind(&statistics)
-        .execute(&mut *tx)
-        .await?;
+    // The reason only lives while the incident is excluded.
+    sqlx::query(
+        r#"update incidents.incident set statistics = $2,
+               statistics_excluded = coalesce($3, statistics_excluded),
+               statistics_excluded_reason = case when coalesce($3, statistics_excluded) then coalesce($4, statistics_excluded_reason) else '' end
+           where id = $1"#,
+    )
+    .bind(incident.id)
+    .bind(&statistics)
+    .bind(excluded)
+    .bind(&excluded_reason)
+    .execute(&mut *tx)
+    .await?;
     touch_incident(&mut tx, &actor, incident.id, &before).await?;
     tx.commit().await?;
     audit(
         &auth,
         &user,
         "incidents.statistics-changed",
-        json!({ "incidentId": incident.id.to_string(), "dispatchNumber": incident.dispatch_number, "removed": statistics.is_none() }),
+        json!({ "incidentId": incident.id.to_string(), "dispatchNumber": incident.dispatch_number, "removed": statistics.is_none(), "excluded": excluded }),
     )
     .await?;
     ok(incident_response(&auth, &user, incident.id).await?)
@@ -2206,12 +2228,23 @@ async fn take_over(
     ok(report_response(&auth, &user, report.id).await?)
 }
 
-/// The statistics guard of the incident release for billing: statistics belong to the incident, so the release waits
-/// for them where they are required (setting `statisticsRequired`, exclusion per incident).
-// TODO(incident-statistics): the guard `incidents.statisticsMissing` is developed on `fix/incident-statistics-finding`
-// (now on the release of the primary report). When that branch is merged, move the check into this function and remove
-// it from `release_report`; the call site below stays as it is.
-async fn assert_statistics_present(_conn: &mut PgConnection, _incident_id: Uuid) -> ApiResult<()> {
+/// The statistics guard of the incident release: statistics belong to the incident, so releasing an incident with a
+/// counted keyword waits for them (`incidents.statisticsMissing`), unless the setting `statisticsRequired` is off or
+/// the incident is excluded from the statistics (`statistics_excluded`).
+async fn assert_statistics_present(conn: &mut PgConnection, pool: &sqlx::PgPool, incident_id: Uuid) -> ApiResult<()> {
+    if !statistics_required(&settings(pool).await?) {
+        return Ok(());
+    }
+    let missing: bool = sqlx::query_scalar(
+        r#"select i.statistics is null and not i.statistics_excluded and k.main_type is not null
+           from incidents.incident i left join incidents.alarm_keyword k on k.key = i.alarm_keyword where i.id = $1"#,
+    )
+    .bind(incident_id)
+    .fetch_one(conn)
+    .await?;
+    if missing {
+        return Err(bad("incidents.statisticsMissing", json!({})));
+    }
     Ok(())
 }
 
@@ -2240,7 +2273,7 @@ async fn release_incident_billing(
     if reports.is_empty() || !open.is_empty() {
         return Err(conflict("incidents.reportsNotReleased", json!({ "reports": open })));
     }
-    assert_statistics_present(&mut tx, incident.id).await?;
+    assert_statistics_present(&mut tx, &auth.db.pool, incident.id).await?;
     let before = history::load_fields(&mut tx, INCIDENT, incident.id, &[], &[]).await?.unwrap_or_default();
     sqlx::query("update incidents.incident set billing_released_at = now(), billing_released_by = $2 where id = $1")
         .bind(incident.id)

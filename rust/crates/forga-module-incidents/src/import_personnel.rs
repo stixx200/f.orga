@@ -54,7 +54,7 @@ use crate::events;
 
 const INCIDENT: &str = "incidents.incident";
 /// Fields Nest leaves unset on a plain create; after an import flush they stay out unless the row set them.
-const INCIDENT_IMPORT_UNSET: &[&str] = &["chargeableReason", "notes", "retentionSpecial", "anonymizedAt"];
+const INCIDENT_IMPORT_UNSET: &[&str] = &["chargeableReason", "notes", "statisticsExcluded", "statisticsExcludedReason", "retentionSpecial", "anonymizedAt"];
 
 pub fn runner() -> SharedRunner {
     Arc::new(PersonnelRunner)
@@ -1321,7 +1321,7 @@ async fn run_personnel(
                     .await
                     .map_err(internal)?;
                 if has_statistics {
-                    history::record_created_skipping(&mut *tx, &actor, INCIDENT, incident_id, None, &[], &["statistics", "anonymizedAt"])
+                    history::record_created_skipping(&mut *tx, &actor, INCIDENT, incident_id, None, &[], &["statistics", "statisticsExcluded", "statisticsExcludedReason", "anonymizedAt"])
                         .await
                         .map_err(internal)?;
                     let mut before = history::load_fields(&mut *tx, INCIDENT, incident_id, &[], &[])

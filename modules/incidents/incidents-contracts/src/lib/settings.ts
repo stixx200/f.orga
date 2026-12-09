@@ -28,7 +28,6 @@ export type RuleLevel = z.infer<typeof RuleLevel>;
 export const RULE_IDS = [
   'primary-missing',
   'report-empty',
-  'statistics-missing',
   'no-personnel',
   'vehicle-missing',
   'personnel-overlap-incident',
@@ -57,7 +56,6 @@ export type RuleId = (typeof RULE_IDS)[number];
 export const DEFAULT_RULE_LEVELS: Record<RuleId, RuleLevel> = {
   'primary-missing': 'error',
   'report-empty': 'error',
-  'statistics-missing': 'error',
   'no-personnel': 'error',
   'vehicle-missing': 'error',
   'personnel-overlap-incident': 'error',
@@ -99,6 +97,11 @@ export const IncidentSettings = z.object({
   rounding: Rounding.default('started-hour'),
   /** Billable hours of an incident are at least this many (not for standby); `null`: no minimum. */
   minimumHours: z.number().min(0).max(24).nullable().default(null),
+  /**
+   * The release of an incident with a counted keyword needs the statistics features of the
+   * incident (`incidents.statisticsMissing`). Off: it is released without them. Settings stored without the key keep `true`.
+   */
+  statisticsRequired: z.boolean().default(true),
   /** Assignments during working hours (for the employer, usually the municipality) are compensated too; otherwise they get nothing. */
   compensateDuringWorkingHours: z.boolean().default(false),
   /** Incidents and assignments longer than this many hours are flagged and not compared for overlaps (e.g. duty officer periods). */

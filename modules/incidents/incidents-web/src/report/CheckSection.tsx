@@ -1,5 +1,4 @@
 import { Button, Stack, Text, Textarea } from '@mantine/core';
-import { Link } from 'react-router';
 import type { Finding } from '@forga/incidents-contracts';
 import { useTranslation } from '@forga/web-sdk';
 import { Notice, Panel } from '@forga/web-ui';
@@ -7,23 +6,19 @@ import { type StepId, stepOf } from './editor';
 import { findingKey, mergeFindings, useFindingText } from './findings';
 
 /** All findings of the rules: errors block submitting, warnings need a reason. */
-export function CheckSection({ findings, reasons, setReason, goTo, editable, incidentId }: {
+export function CheckSection({ findings, reasons, setReason, goTo, editable }: {
   findings: Finding[];
   reasons: Record<string, string>;
   setReason: (key: string, value: string) => void;
   goTo: (step: StepId) => void;
   editable: boolean;
-  /** The statistics belong to the incident: their finding leads to the page of the incident. */
-  incidentId: string;
 }) {
   const { t } = useTranslation('incidents');
   const findingText = useFindingText();
   const errors = mergeFindings(findings).filter((f) => f.level === 'error');
   const warnings = mergeFindings(findings).filter((f) => f.level === 'warning');
   const action = (f: Finding) => {
-    const step = stepOf(f);
-    if (step === 'incident') return <Button component={Link} to={`/incidents/incidents/${incidentId}`} size="xs" variant="outline">{t('check.toIncident')}</Button>;
-    return <Button size="xs" variant="outline" onClick={() => goTo(step)}>{t('check.goTo')}</Button>;
+    return <Button size="xs" variant="outline" onClick={() => goTo(stepOf(f))}>{t('check.goTo')}</Button>;
   };
   return (
     <Panel title={t('check.title')}>

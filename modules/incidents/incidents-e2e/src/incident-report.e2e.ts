@@ -66,10 +66,12 @@ test('group leader writes a report, commander reviews and releases it', async ({
   await expect(gf.getByRole('button', { name: 'Ende bestätigen' })).toHaveCount(0);
 
   // Statistics of the incident (on the incident page): accept the suggestion from the keyword, then the fire size.
+  // The statistics are no finding of the report: the check shows no statistics error, the incident page a notice.
   await section(gf, 'Prüfen');
-  await expect(gf.getByRole('alert').filter({ hasText: 'Die Statistikmerkmale des Einsatzes fehlen.' })).toBeVisible();
-  await gf.getByRole('link', { name: 'Zum Einsatz' }).first().click();
+  await expect(gf.getByText(/Statistikmerkmale des Einsatzes fehlen/)).toHaveCount(0);
+  await gf.getByRole('link', { name: dispatchNumber }).first().click();
   await expect(gf).toHaveURL(/\/incidents\/incidents\//);
+  await expect(gf.getByText(/Die Statistikmerkmale des Einsatzes fehlen\./)).toBeVisible();
   await gf.getByRole('button', { name: 'Vorschlag übernehmen' }).click();
   await gf.getByLabel('Kleinbrand B').check();
   await gf.getByRole('button', { name: 'Statistik speichern' }).click();
