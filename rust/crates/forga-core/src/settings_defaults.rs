@@ -1693,6 +1693,7 @@ fn validate_incidents(raw: &Value, issues: &mut Vec<Value>) {
     expect_f64(raw, "longDurationHours", 1.0, 240.0, issues);
     expect_f64(raw, "standbyHours", 0.0, f64::MAX, issues);
     each_array_object(raw, "allowances", issues, validate_allowance);
+    validate_chargeable_reasons(raw, issues);
     match raw.get("externalLeading") {
         None | Some(Value::Null) => {}
         Some(Value::String(s)) if s == "mp-feuer" => {}
@@ -1722,6 +1723,34 @@ fn validate_incidents(raw: &Value, issues: &mut Vec<Value>) {
         )),
     }
     validate_incident_rules(raw, issues);
+}
+
+fn validate_chargeable_reasons(raw: &Value, issues: &mut Vec<Value>) {
+    if let Some(Value::Array(items)) = raw.get("chargeableReasons") {
+        if items.len() > 30 {
+            issues.push(issue(
+                "chargeableReasons",
+                "too_big",
+                "Array must contain at most 30 element(s)",
+            ));
+        }
+    }
+    each_array_object(raw, "chargeableReasons", issues, |obj, path, issues| {
+        expect_localized_bounded(&Value::Object(obj.clone()), path, 1, 200, issues);
+    });
+}
+
+fn default_chargeable_reasons() -> Value {
+    json!([
+        {"de": "Täuschungsalarm / unbegründeter Alarm einer Brandmeldeanlage", "en": "Deceptive alarm / unfounded alarm of a fire alarm system"},
+        {"de": "Fehlalarm durch technischen Defekt einer Brandmeldeanlage", "en": "False alarm caused by a technical defect of a fire alarm system"},
+        {"de": "Verursacher bekannt (z. B. Verkehrsunfall, Ölspur)", "en": "Responsible party known (e.g. traffic accident, oil trace)"},
+        {"de": "Fahrzeugbrand durch Verschulden des Halters", "en": "Vehicle fire caused by the fault of the keeper"},
+        {"de": "Brandsicherheitswache", "en": "Fire watch"},
+        {"de": "Einsatz nach vorsätzlich oder grob fahrlässig verursachter Gefahr", "en": "Operation after a danger caused intentionally or by gross negligence"},
+        {"de": "Hilfeleistung im Gefahrgutfall", "en": "Assistance in a hazardous materials incident"},
+        {"de": "Missbräuchlich ausgelöster Alarm", "en": "Alarm triggered improperly"},
+    ])
 }
 
 fn validate_training(raw: &Value, issues: &mut Vec<Value>) {
@@ -2304,6 +2333,7 @@ fn incidents(raw: &Value) -> Value {
         "longDurationHours": f64_in(raw, "longDurationHours", 24.0, 1.0, 240.0),
         "standbyHours": f64_in(raw, "standbyHours", 1.0, 0.0, f64::MAX),
         "allowances": arr_or(raw, "allowances", json!([])),
+        "chargeableReasons": arr_or(raw, "chargeableReasons", default_chargeable_reasons()),
         "externalLeading": external_leading,
         "externalEventsFrom": external_events_from,
         "rules": rules,
@@ -2802,6 +2832,44 @@ mod tests {
         let paths: Vec<_> = err.iter().filter_map(|i| i["path"].as_str()).collect();
         assert!(paths.iter().any(|p| p.starts_with("rates.0.")));
         assert!(paths.iter().any(|p| p.starts_with("allowances.0.")));
+    }
+
+    #[test]
+    fn incident_settings_without_chargeable_reasons_get_the_default_list() {
+        let v = apply("incidents.general", Some(&json!({ "rounding": "exact-minutes" }))).unwrap();
+        let list = v["chargeableReasons"].as_array().unwrap();
+        assert_eq!(list.len(), 8);
+        assert!(list.iter().all(|e| e["de"].is_string() && e["en"].is_string()));
+        let own = apply(
+            "incidents.general",
+            Some(&json!({ "chargeableReasons": [] })),
+        )
+        .unwrap();
+        assert_eq!(own["chargeableReasons"], json!([]));
+    }
+
+    #[test]
+    fn chargeable_reasons_are_bounded() {
+        let ok = parse(
+            "incidents.general",
+            &json!({ "chargeableReasons": [{ "de": "Grund", "en": "Reason" }] }),
+        )
+        .unwrap();
+        assert_eq!(ok["chargeableReasons"][0]["en"], "Reason");
+
+        let many: Vec<Value> = (0..31).map(|i| json!({ "de": format!("g{i}"), "en": format!("r{i}") })).collect();
+        let err = parse("incidents.general", &json!({ "chargeableReasons": many })).unwrap_err();
+        assert_eq!(err[0]["path"], "chargeableReasons");
+
+        let long = "x".repeat(201);
+        let err = parse(
+            "incidents.general",
+            &json!({ "chargeableReasons": [{ "de": long, "en": "ok" }, { "de": "", "en": "ok" }] }),
+        )
+        .unwrap_err();
+        let paths: Vec<_> = err.iter().filter_map(|i| i["path"].as_str()).collect();
+        assert!(paths.contains(&"chargeableReasons.0.de"));
+        assert!(paths.contains(&"chargeableReasons.1.de"));
     }
 
     #[test]
