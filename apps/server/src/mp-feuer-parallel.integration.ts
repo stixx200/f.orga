@@ -215,7 +215,10 @@ describe('Parallel operation with MP-Feuer', () => {
     expect(unlocked.map((e) => e.reportId)).toContain(fire.id);
     expect(await itemsOf(fire.id)).toHaveLength(0);
 
-    // The report continued in f.orga follows the usual workflow.
+    // The report continued in f.orga follows the usual workflow; the incident release (here made by the import) is
+    // taken back first.
+    const stormIncident = (await get(`/incidents/incidents/${storm.incidentId}`).expect(200)).body;
+    if (stormIncident.billingReleasedAt) await post(`/incidents/incidents/${storm.incidentId}/billing-unrelease`, { reason: 'Korrektur' }).expect(200);
     await post(`/incidents/reports/${storm.id}/unlock`, { reason: 'Korrektur', toStatus: 'draft' }).expect(200);
   });
 

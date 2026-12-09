@@ -384,7 +384,7 @@ export function IncidentPage() {
       <StatisticsPanel key={`statistics-${incident.version}`} incident={incident} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
         {/* Re-mounted with each saved version, so the form starts from the stored values. */}
-        <CostsPanel key={incident.version} incident={incident} editable={can(session, COSTS) && !incident.billingReleasedAt} />
+        <CostsPanel key={incident.version} incident={incident} editable={can(session, COSTS)} />
         <RetentionPanel incident={incident} />
         {extensionsOf('incidents.incident.sections')
           .filter((e) => !e.permission || can(session, e.permission))

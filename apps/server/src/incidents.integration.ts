@@ -418,6 +418,11 @@ const reportOf = async (dispatch: string) => {
   return (await get(`/incidents/reports/${id}`)).body as { id: string; status: string; locked: boolean; lockedBy: string | null; lockedAt: string | null; managedBy: string | null };
 };
 
+const incidentOf = async (dispatch: string) => {
+  const list = (await get('/incidents/incidents?from=2025-10-22&to=2025-10-22')).body as { dispatchNumber: string; id: string; billingReleasedAt: string | null; billingReleasedBy: string | null }[];
+  return list.find((i) => i.dispatchNumber === dispatch)!;
+};
+
 describe('Import of incident personnel (table)', () => {
   const header = 'Personalnummer;Name;Person von;Person bis;Bereitschaft;Atemschutz;Verdienstausfall;Fahrzeug;Einsatznummer;Beginn;Ende;Alarmstichwort;Leitstellennummer;Lage;Verlauf;Bericht;Hauptbericht;Freigabestatus;Abteilung;Funktion;Statistik: Einsatzhauptart;Statistik: Brandgröße;Statistik: gerettete Personen';
   const rows = [
@@ -513,10 +518,6 @@ describe('Import of incident personnel (table)', () => {
     const runCsv = async (text: string) => {
       const upload = await test.http.post('/api/core/imports').set('Cookie', admin).set(UI).attach('file', Buffer.from(text), 'Einsatzpersonal.csv').expect(201);
       return post(`/core/imports/${upload.body.id}/apply`, { profile: 'incidents.personnel', mapping: upload.body.suggestions['incidents.personnel'] }).expect(200);
-    };
-    const incidentOf = async (dispatch: string) => {
-      const list = (await get('/incidents/incidents?from=2025-10-22&to=2025-10-22')).body as { dispatchNumber: string; id: string; billingReleasedAt: string | null; billingReleasedBy: string | null }[];
-      return list.find((i) => i.dispatchNumber === dispatch)!;
     };
 
     await runCsv(build((_d, text) => text));
@@ -785,9 +786,8 @@ describe('review fixes', () => {
     await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
     expect(await find()).toMatchObject({ released: true, releaseLevel: 'billing' });
 
-    // Releasers change the statistics of the incident after the release of the reports without releasing again; the
-    // release of the incident closes it (taken back first).
-    await post(`/incidents/incidents/${incident.id}/billing-unrelease`, { reason: 'Statistik ergänzen' }).expect(200);
+    // Releasers change the statistics of the incident after the release of the reports and of the incident without
+    // releasing again.
     const before = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
     const events: unknown[] = [];
     test.events.subscribe(INCIDENTS_EVENTS.reportReleased, (e) => {
@@ -1216,7 +1216,7 @@ describe('release of the incident', () => {
 
     // One report is still a draft: the incident cannot be released, the answer names the missing report.
     const refused = await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(409);
-    expect(refused.body).toMatchObject({ code: 'incidents.reportsNotReleased', params: { reports: [expect.objectContaining({ reportId: ahornfeld.id, status: 'draft' })] } });
+    expect(refused.body).toMatchObject({ code: 'incidents.reportsNotReleased', reports: [expect.objectContaining({ reportId: ahornfeld.id, status: 'draft' })] });
     await del(`/incidents/reports/${ahornfeld.id}`).expect(204);
     // Without the permission (a group leader writes reports only) nothing happens.
     await post(`/incidents/incidents/${incident.id}/billing-release`, {}, writer).expect(403);
@@ -1229,16 +1229,15 @@ describe('release of the incident', () => {
       events.push(e as (typeof events)[number]);
     });
     const released = await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
-    expect(released.body).toMatchObject({ billingReleasedBy: 'Admin', statisticsEditable: false });
+    expect(released.body).toMatchObject({ billingReleasedBy: 'Admin' });
     expect(released.body.billingReleasedAt).not.toBeNull();
     expect(events).toEqual([{ incidentId: incident.id, dispatchNumber: '2026-900031' }]);
     await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(409);
     expect((await get(`/incidents/reports/${musterstadt.id}`).expect(200)).body).toMatchObject({ status: 'released-compensation', locked: true });
 
-    // Closed for everything that feeds the billing; the report cannot be unlocked and no report is added.
+    // No report changes: it cannot be unlocked and none is added. Costs and notes of the incident stay open.
     const { version } = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
-    expect((await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Brandmeldeanlage', version }).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
-    expect((await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: null, version }).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
+    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Brandmeldeanlage', version }).expect(200);
     expect((await post(`/incidents/reports/${musterstadt.id}/unlock`, { reason: 'x' }).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
     expect((await post(`/incidents/incidents/${incident.id}/reports`, { departmentId: ids.ahornfeld }).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
     const audit = (await get('/core/audit')).body as { action: string; details: { dispatchNumber?: string; reason?: string } }[];
@@ -1251,7 +1250,6 @@ describe('release of the incident', () => {
     expect(reopened.body).toMatchObject({ billingReleasedAt: null, billingReleasedBy: null });
     expect(events.at(-1)).toEqual({ incidentId: incident.id, dispatchNumber: '2026-900031', reason: 'Kosten ergänzen' });
     await post(`/incidents/incidents/${incident.id}/billing-unrelease`, { reason: 'nochmal' }).expect(409);
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Brandmeldeanlage', version: reopened.body.version }).expect(200);
     expect((await get(`/incidents/reports/${musterstadt.id}`).expect(200)).body).toMatchObject({ status: 'released-compensation', locked: true });
     await post(`/incidents/reports/${musterstadt.id}/unlock`, { reason: 'Personal korrigieren' }).expect(200);
   });

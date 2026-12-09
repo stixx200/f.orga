@@ -199,7 +199,6 @@ pub(crate) async fn incident_response(auth: &AuthState, user: &AuthedUser, id: U
         .map(|r| (r.department_id.clone(), r.unit.clone(), r.status.clone(), r.locked))
         .collect();
     let editable = dto["statisticsEditable"].as_bool().unwrap_or(false)
-        && dto["billingReleasedAt"].is_null()
         && statistics_access(user, &tuples) == StatisticsAccess::Write;
     dto["statisticsEditable"] = json!(editable);
     dto["retentionSpecialEditable"] = json!(may_mark_retention(user, &reports));
@@ -873,8 +872,8 @@ async fn touch_incident(conn: &mut PgConnection, actor: &HistoryActor, id: Uuid,
     Ok(false)
 }
 
-/// While the incident is released for billing, nothing that feeds the cost recovery changes (costs, statistics,
-/// reports, unlocking a report): the release is taken back first.
+/// While the incident is released for billing, no report of it changes (no report is unlocked or added): the release
+/// of the incident is taken back first.
 async fn assert_billing_open(conn: &mut PgConnection, incident_id: Uuid) -> ApiResult<()> {
     let released: Option<DateTime<Utc>> = sqlx::query_scalar("select billing_released_at from incidents.incident where id = $1")
         .bind(incident_id)
@@ -1136,9 +1135,6 @@ async fn update_statistics(
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
     let (incident, reports) = load_incident(&mut tx, &user, &id).await?;
-    if incident.billing_released_at.is_some() {
-        return Err(conflict("incidents.incidentBillingReleased", json!({})));
-    }
     let tuples: Vec<_> = reports
         .iter()
         .map(|r| (r.department_id.clone(), r.unit.clone(), r.status.clone(), r.locked))
@@ -1240,8 +1236,8 @@ async fn update_retention(
     ok(incident_response(&auth, &user, incident.id).await?)
 }
 
-/// Costs and notes apply to the whole incident, not to one report; also after the reports are released, but not
-/// while the incident is released for billing.
+/// Costs and notes apply to the whole incident, not to one report; also after the reports and the incident are
+/// released.
 async fn update_costs(
     State(auth): State<AuthState>,
     jar: CookieJar,
@@ -1267,7 +1263,6 @@ async fn update_costs(
         .await?;
     let Some(current) = current else { return Err(not_found()) };
     assert_version(current, version)?;
-    assert_billing_open(&mut tx, incident_id).await?;
     let before = history::load_fields(&mut tx, INCIDENT, incident_id, &[], &[]).await?.unwrap_or_default();
     sqlx::query("update incidents.incident set chargeable = $2, chargeable_reason = $3, notes = $4 where id = $1")
         .bind(incident_id)
@@ -2222,7 +2217,7 @@ async fn assert_statistics_present(_conn: &mut PgConnection, _incident_id: Uuid)
 
 /// Releases the incident for billing (Kostenersatz): all reports of the incident must be released for compensation,
 /// and there is at least one. Releasers (`incidents.reports.release`, brigade-wide) do it; the reports are locked and
-/// nothing that feeds the cost recovery changes until the release is taken back. Publishes
+/// no report changes until the release is taken back. Publishes
 /// `incidents.incident.billing-released`.
 async fn release_incident_billing(
     State(auth): State<AuthState>,
@@ -2332,13 +2327,13 @@ async fn unlock(
     if !report.locked && !report.released() {
         return Err(conflict("incidents.notLocked", json!({})));
     }
-    // The incident release for billing rests on the released reports: take it back first.
-    assert_billing_open(&mut tx, report.incident_id).await?;
     // A locked draft was never submitted: it stays a draft, so submitting and its warnings are not skipped.
     if report.status == "draft" && to_status != "draft" {
         return Err(conflict("incidents.invalidTransition", from_status(&report)));
     }
     assert_not_led(&auth.db.pool, &report).await?;
+    // The incident release for billing rests on the released reports: take it back first.
+    assert_billing_open(&mut tx, report.incident_id).await?;
     let before = history::load_fields(&mut tx, REPORT, report.id, REPORT_RENAMES, &[]).await?.unwrap_or_default();
     // Corrected in f.orga from now on; a new import would otherwise restore the state of MP-Feuer.
     sqlx::query("update incidents.report set locked = false, managed_by = null, locked_by = null, locked_at = null, status = $2 where id = $1")
