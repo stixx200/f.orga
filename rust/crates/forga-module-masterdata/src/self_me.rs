@@ -86,13 +86,18 @@ pub async fn update_me(
     }
     let mut bank: Option<Value> = None;
     if let Some(mut b) = f.child("bank") {
-        let mut iban: String = b.string("iban", Some(""), false).split_whitespace().collect();
-        iban = iban.to_uppercase();
+        let iban: String = b.string("iban", Some(""), false).split_whitespace().collect::<String>().to_uppercase();
         if !iban.is_empty() && !is_valid_iban(&iban) {
             b.fail("iban", "custom", "Invalid IBAN");
         }
         let account_holder = b.string("accountHolder", Some(""), false);
-        bank = Some(json!({ "iban": iban, "accountHolder": account_holder }));
+        let mut value = json!({ "iban": iban, "accountHolder": account_holder });
+        // Members keep a business partner account the administration entered unless they enter an IBAN themselves.
+        if !iban.is_empty() {
+            value["businessPartner"] = json!("");
+            value["contractAccount"] = json!("");
+        }
+        bank = Some(value);
         f.absorb(b);
     }
     f.done()?;
@@ -119,7 +124,7 @@ pub async fn update_me(
              phone_mobile = $6,
              phone_work = coalesce($7, phone_work),
              email = $8,
-             bank = coalesce($9, bank),
+             bank = case when $9::jsonb is null then bank else coalesce(bank, '{}'::jsonb) || $9::jsonb end,
              version = version + 1
            where id = $1"#,
     )

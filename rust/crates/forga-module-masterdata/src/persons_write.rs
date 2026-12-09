@@ -144,6 +144,33 @@ fn iban_of(f: &mut Form, key: &str, default: Option<&str>) -> String {
     iban
 }
 
+/// Business partner number or contract account of the alternative payout account: letters, digits, `-` and `/`,
+/// up to 20 characters; empty = none.
+pub(crate) fn account_ref_of(f: &mut Form, key: &str) -> String {
+    let value = f.string(key, Some(""), false);
+    if value.chars().count() > 20 || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/') {
+        f.fail(key, "custom", "Invalid account number");
+    }
+    value
+}
+
+/// The bank data of a person: an IBAN (bank account) or a business partner account, not both.
+pub(crate) fn bank_of(b: &mut Form, iban_default: Option<&str>) -> Value {
+    let iban = iban_of(b, "iban", iban_default);
+    let account_holder = b.string("accountHolder", Some(""), false);
+    let business_partner = account_ref_of(b, "businessPartner");
+    let contract_account = account_ref_of(b, "contractAccount");
+    if !iban.is_empty() && (!business_partner.is_empty() || !contract_account.is_empty()) {
+        b.fail("businessPartner", "custom", "Either a bank account or a business partner account");
+    }
+    json!({
+        "iban": iban,
+        "accountHolder": account_holder,
+        "businessPartner": business_partner,
+        "contractAccount": contract_account,
+    })
+}
+
 /// Format and check digits of an IBAN (ISO 13616, mod 97).
 fn is_valid_iban(iban: &str) -> bool {
     let b = iban.as_bytes();
@@ -251,10 +278,7 @@ fn parse_person_fields(f: &mut Form) -> PersonIn {
         value
     });
     let bank = f.child("bank").map(|mut b| {
-        let value = json!({
-            "iban": iban_of(&mut b, "iban", None),
-            "accountHolder": b.string("accountHolder", Some(""), false),
-        });
+        let value = bank_of(&mut b, None);
         f.absorb(b);
         value
     });
@@ -999,6 +1023,12 @@ pub(crate) async fn person_dto_opts(
         object.insert("employer".into(), merged);
         let bank: Option<Value> = row.get("bank");
         object.insert("bank".into(), bank.unwrap_or_else(|| json!({ "iban": "", "accountHolder": "" })));
+        // Stored bank data of older persons has no business partner account yet.
+        if let Some(Value::Object(stored)) = object.get_mut("bank") {
+            for key in ["businessPartner", "contractAccount"] {
+                stored.entry(key).or_insert_with(|| json!(""));
+            }
+        }
     }
     // Switched-off fields are shown empty.
     let disabled = disabled_fields(auth).await?;
