@@ -117,7 +117,7 @@ fn log_n(n: u32) -> Result<u8, BackupError> {
 fn derive_key(passphrase: &str, salt: &[u8], params: ScryptParams) -> Result<[u8; 32], BackupError> {
     let normalized: String = passphrase.nfc().collect();
     let log_n = log_n(params.n)?;
-    let scrypt_params = scrypt::Params::new(log_n, params.r, params.p, 32)
+    let scrypt_params = scrypt::Params::new(log_n, params.r, params.p)
         .map_err(|_| BackupError::corrupt("scrypt parameters"))?;
     let mut key = [0u8; 32];
     scrypt::scrypt(normalized.as_bytes(), salt, &scrypt_params, &mut key)
