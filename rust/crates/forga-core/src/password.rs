@@ -14,7 +14,7 @@ const LEN: usize = 32;
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
     let mut salt = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut salt);
-    let params = Params::new(N_LOG2, R, P, LEN)?;
+    let params = Params::new(N_LOG2, R, P)?;
     let mut hash = [0u8; LEN];
     scrypt(password.as_bytes(), &salt, &params, &mut hash)?;
     Ok(format!(
@@ -56,7 +56,7 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     if 1u32 << log_n != n {
         return false;
     }
-    let params = match Params::new(log_n, r, p, expected.len()) {
+    let params = match Params::new(log_n, r, p) {
         Ok(p) => p,
         Err(_) => return false,
     };
@@ -91,5 +91,13 @@ mod tests {
         assert!(h.starts_with("scrypt$32768$8$1$"));
         assert!(verify_password("sehr-geheim-123", &h));
         assert!(!verify_password("wrong", &h));
+    }
+
+    /// Hash produced independently (Python hashlib.scrypt); stored hashes must keep verifying.
+    #[test]
+    fn verifies_known_hash() {
+        let stored = "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw==$hoMWAykequGfaIJp5twRyaCA+LT2jU0hcDX6mNBDHM8=";
+        assert!(verify_password("known-answer-pw", stored));
+        assert!(!verify_password("other", stored));
     }
 }
