@@ -297,6 +297,19 @@ Abteilungsbezogene Rechte gelten für die Abteilung des Berichts. Wer `incidents
 
 **Verträge für andere Module:** `INCIDENTS_LOOKUP`, `INCIDENT_UNITS` (Einheit anmelden), `INCIDENTS_UNIT_REPORTS` (Berichte einer Einheit anlegen, löschen – nur ungesperrter Entwurf, sonst `incidents.unitReportNotDraft` –, abfragen). Ereignisse: `incidents.incident.created` (`IncidentCreatedEvent` mit `createdVia`), `incidents.report.released` (mit `departmentId` oder `unit`), `incidents.report.unlocked`.
 
+## Compensation: Auszahlungsexport
+
+Rechte: `compensation.runs` und Step-up wie bei `transfer.xml`/`transfer.csv`; der Lauf muss abgeschlossen sein (`compensation.runNotClosed` 409) und, wenn `factualApproval` gilt, sachlich richtig gezeichnet (`compensation.approvalMissing` 409). Unbekanntes Profil: `compensation.exportProfileUnknown` 404.
+
+| Methode | Pfad | Recht | Zweck |
+| --- | --- | --- | --- |
+| `GET` | `/compensation/export-profiles` | `compensation.runs` | Profile für das Menü: `[{ key, name, kind, accountKind }]` |
+| `POST` | `/compensation/export-profiles/preview` | `compensation.runs` | Vorschau eines ungespeicherten Profils (`{ profile }`): `PayoutExportPreview` aus dem zuletzt abgeschlossenen Lauf (alle Kontoarten) oder mit erfundenen Zeilen (`sample: synthetic`); ungültiges Profil `validation.failed` |
+| `GET` | `/compensation/runs/:id/export?profile=` | `compensation.runs` | Datei nach dem Profil (ohne `profile` das erste); `Content-Type` `text/csv; charset=utf-8` bzw. `windows-1252` oder XLSX, `Content-Disposition` `Auszahlung_<Lauf>_<Profil>.<csv\|txt\|xlsx>`, `X-Forga-Left-Out` = Zahl der ausgelassenen Personen; Audit `compensation.run-exported` |
+| `GET` | `/compensation/runs/:id/export/preview?profile=` | `compensation.runs` | `PayoutExportPreview`: `columns`, erste 20 `rows`, `rowCount`, `persons`, `leftOut` (`personId`, `name`, `reason` = `bank-account`, `business-partner`, `no-account`) |
+
+`transfer.csv` und `transfer.xml` lassen Personen mit Geschäftspartnerkonto aus und melden deren Zahl in `X-Forga-Left-Out`; `GET /compensation/runs/:id` liefert sie als `partnerPayees` (Namen).
+
 ## Duty officer
 
 Alle Rechte gelten für die Gesamtwehr.
