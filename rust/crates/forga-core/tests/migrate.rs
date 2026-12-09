@@ -67,7 +67,7 @@ async fn nest_record(db: &Scratch, names: &[&str]) {
 async fn empty_database_gets_the_baseline_and_runs_again_without_change() {
     let Some(db) = Scratch::new().await else { return };
     let first = run(&db.url()).await.expect("first run");
-    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 4, vec![1, 2, 3, 4]));
+    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 5, vec![1, 2, 3, 4, 5]));
     for schema in APPLICATION_SCHEMAS {
         assert_eq!(db.count(&format!("select count(*) from pg_namespace where nspname = '{schema}'")).await, 1, "{schema}");
     }
@@ -85,7 +85,7 @@ async fn empty_database_gets_the_baseline_and_runs_again_without_change() {
     assert_eq!(db.count("select count(*) from core.saved_import").await, 0);
     let second = run(&db.url()).await.expect("second run");
     assert_eq!((second.kind, second.applied.len()), ("current", 0));
-    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 4);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 5);
     db.drop_database().await;
 }
 
@@ -100,7 +100,7 @@ async fn existing_schedules_become_saved_imports_with_the_former_fixed_mapping()
     )
     .await;
     let report = run(&db.url()).await.expect("upgrade");
-    assert_eq!((report.kind, report.version, report.applied.clone()), ("upgraded", 4, vec![3, 4]));
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("upgraded", 5, vec![3, 4, 5]));
     let row: (String, String, bool, bool, String, i16, i16, String, bool) = sqlx::query_as(
         "select name, profile, schedule_enabled, delete_missing, rhythm, weekday, hour, url, mapping->>'title' = 'SUMMARY' from core.saved_import",
     )
@@ -176,7 +176,7 @@ async fn database_of_the_nest_server_is_taken_over_without_change() {
     nest_record(&db, LEGACY_MIGRATIONS).await;
     let tables = db.count("select count(*) from pg_class where relkind = 'r'").await;
     let report = run(&db.url()).await.expect("takeover");
-    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 4, vec![1, 2, 3, 4]));
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 5, vec![1, 2, 3, 4, 5]));
     // The version table and the table of the second migration are new; the Nest record stays.
     assert_eq!(db.count("select count(*) from pg_class where relkind = 'r'").await, tables + 4);
     assert_eq!(db.count("select count(*) from public.forga_migrations").await, 18);
@@ -258,6 +258,6 @@ async fn parallel_starts_migrate_once() {
     let kinds: Vec<&str> = results.iter().map(|r| r.as_ref().expect("run").kind).collect();
     assert_eq!(kinds.iter().filter(|k| **k == "fresh").count(), 1, "{kinds:?}");
     assert_eq!(kinds.iter().filter(|k| **k == "current").count(), 3, "{kinds:?}");
-    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 4);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 5);
     db.drop_database().await;
 }

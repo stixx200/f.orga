@@ -470,7 +470,7 @@ async fn incidents(
     let mut sql = String::from(
         r#"select i.id, i.dispatch_number, i.internal_number, i.alarm_keyword, i.alarm_message, i.alarmed_at,
                   i.location, i.created_via, i.chargeable, i.chargeable_reason, i.notes, i.statistics, i.statistics_excluded, i.statistics_excluded_reason,
-                  i.retention_special, i.anonymized_at, i.version
+                  i.retention_special, i.anonymized_at, i.billing_released_at, i.billing_released_by, i.version
            from incidents.incident i
            where 1=1"#,
     );
@@ -644,7 +644,7 @@ async fn incident_value(auth: &AuthState, id: Uuid) -> ApiResult<Value> {
     let row = sqlx::query(
         r#"select id, dispatch_number, internal_number, alarm_keyword, alarm_message, alarmed_at,
                   location, created_via, chargeable, chargeable_reason, notes, statistics, statistics_excluded, statistics_excluded_reason,
-                  retention_special, anonymized_at, version
+                  retention_special, anonymized_at, billing_released_at, billing_released_by, version
            from incidents.incident where id = $1"#,
     )
     .bind(id)

@@ -244,12 +244,12 @@ describe('Parallel operation with MP-Feuer', () => {
 
   it('does not touch an incident a person released and announces no release for it', async () => {
     await put('/core/settings/incidents.general', { externalLeading: null, externalEventsFrom: '2025-01-01' }).expect(200);
-    const incident = await incidentOf('1260000001');
-    const before = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
-    if (before.billingReleasedAt) await post(`/incidents/incidents/${incident.id}/billing-unrelease`, { reason: 'Test' }).expect(200);
-    const { version } = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
-    await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: { mainType: 'fire', fireSize: 'small-a' }, version }).expect(200);
-    await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
+    const target = await incidentOf('1260000001');
+    const before = (await get(`/incidents/incidents/${target.id}`).expect(200)).body;
+    if (before.billingReleasedAt) await post(`/incidents/incidents/${target.id}/billing-unrelease`, { reason: 'Test' }).expect(200);
+    const { version } = (await get(`/incidents/incidents/${target.id}`).expect(200)).body;
+    await put(`/incidents/incidents/${target.id}/statistics`, { statistics: { mainType: 'fire', fireSize: 'small-a' }, version }).expect(200);
+    await post(`/incidents/incidents/${target.id}/billing-release`, {}).expect(200);
     const fire = await reportOf('1260000001');
     expect(fire).toMatchObject({ status: 'released-compensation', managedBy: null, locked: true });
 

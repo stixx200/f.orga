@@ -564,8 +564,8 @@ describe('Import of incident personnel (table)', () => {
 
     // An incident a person released is not touched by a re-import: nothing changes, the rows say so.
     const messagesOf = (body: { rows: { messages: { code: string }[] }[] }) => body.rows.flatMap((r) => r.messages.map((m) => m.code));
-    const released = await incidentOf('2025-662');
-    await post(`/incidents/incidents/${released.id}/billing-release`, {}).expect(200);
+    const humanReleased = await incidentOf('2025-662');
+    await post(`/incidents/incidents/${humanReleased.id}/billing-release`, {}).expect(200);
     expect((await reportOf('2025-662')).managedBy).toBeNull();
     const untouched = await runCsv(build((dispatch, text) => (dispatch === '2025-662' ? 'Entwurf' : text)));
     expect(messagesOf(untouched.body)).toContain('incidents.import.incidentReleased');
@@ -574,10 +574,10 @@ describe('Import of incident personnel (table)', () => {
     // It adds no report for another department to it either.
     const extra = `;Test Lena;22.10.2025 11:05;22.10.2025 11:50;Nein;Nein;Nein;;17;22.10.2025 11:05;22.10.2025 11:50;B3-MP;2025-662;Lage;;Text;Ja;Entwurf;Abt. Ahornfeld;;;;`;
     await runCsv(`${build((_d, text) => text)}\r\n${extra}`);
-    expect(((await get(`/incidents/incidents/${released.id}`)).body as { reports: unknown[] }).reports).toHaveLength(1);
+    expect(((await get(`/incidents/incidents/${humanReleased.id}`)).body as { reports: unknown[] }).reports).toHaveLength(1);
 
     // A person took the release back: the next import does not release the incident again.
-    await post(`/incidents/incidents/${released.id}/billing-unrelease`, { reason: 'Korrektur' }).expect(200);
+    await post(`/incidents/incidents/${humanReleased.id}/billing-unrelease`, { reason: 'Korrektur' }).expect(200);
     await runCsv(build((dispatch, text) => (dispatch === '2025-662' ? 'Freigabe Abrechnung' : text)));
     expect((await incidentOf('2025-662')).billingReleasedAt).toBeNull();
     expect(await reportOf('2025-662')).toMatchObject({ status: 'released-compensation' });
