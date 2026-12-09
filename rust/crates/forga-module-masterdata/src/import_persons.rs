@@ -369,6 +369,8 @@ struct PersonRec {
     driver_license: Value,
     /// Memberships: department, from, to.
     memberships: Vec<(Uuid, String, Option<String>)>,
+    /// Departments of the person's primary memberships.
+    primary_departments: Vec<Uuid>,
 }
 
 impl PersonRec {
@@ -640,14 +642,18 @@ async fn run_persons(
             status: r.get("status"),
             driver_license: r.get("driver_license"),
             memberships: vec![],
+            primary_departments: vec![],
         });
     }
-    for r in sqlx::query(r#"select person_id, department_id, "from"::text as m_from, "to"::text as m_to from masterdata.membership"#)
+    for r in sqlx::query(r#"select person_id, department_id, "primary", "from"::text as m_from, "to"::text as m_to from masterdata.membership"#)
         .fetch_all(&mut *tx)
         .await
         .map_err(internal)?
     {
         if let Some(&i) = index_by_id.get(&r.get::<Uuid, _>("person_id")) {
+            if r.get::<bool, _>("primary") {
+                persons[i].primary_departments.push(r.get("department_id"));
+            }
             persons[i].memberships.push((r.get("department_id"), r.get("m_from"), r.get("m_to")));
         }
     }
@@ -775,8 +781,12 @@ async fn run_persons(
         }
 
         // A further department of a person (e.g. the youth fire brigade before the move to the operational department):
-        // only a membership is added; the data of the person stay as the main row left them.
-        if get("additionalMembership") == "ja" {
+        // only a membership is added; the data of the person stay as the main row left them. The same happens for a
+        // main row whose unique match (personnel number, or name with no conflicting birth date) has no primary
+        // membership in the row's department, e.g. because the other archive carried a different or missing birth date.
+        let unknown_department = matches.len() == 1
+            && department.as_ref().is_some_and(|d| !persons[matches[0]].primary_departments.contains(&d.id));
+        if get("additionalMembership") == "ja" || unknown_department {
             let Some(department) = department else {
                 fail!("masterdata.import.departmentRequired");
             };
@@ -1038,6 +1048,7 @@ async fn run_persons(
             status: final_status,
             driver_license: license_json,
             memberships: vec![(department.id, from, to)],
+            primary_departments: vec![department.id],
         });
         results.push(row_result(row, "create", &label, messages));
     }
