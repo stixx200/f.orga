@@ -31,7 +31,7 @@ pub fn routes(auth: AuthState) -> Router {
         .with_state(auth)
 }
 
-async fn require_step_up(auth: &AuthState, user: &forga_core::auth::AuthedUser) -> ApiResult<()> {
+pub(crate) async fn require_step_up(auth: &AuthState, user: &forga_core::auth::AuthedUser) -> ApiResult<()> {
     if auth.security_settings().await?.mfa_enabled && user.elevated_until.is_none() {
         return Err(
             ForgaError::new(StatusCode::FORBIDDEN, "auth.stepUpRequired").with_enrolled(user.mfa_enrolled),
@@ -575,7 +575,7 @@ fn without_iban_names(detail: &Detail) -> HashSet<String> {
         .collect()
 }
 
-fn confirmed_person_ids(detail: &Detail) -> HashSet<String> {
+pub(crate) fn confirmed_person_ids(detail: &Detail) -> HashSet<String> {
     detail
         .run
         .manual_payouts
@@ -587,7 +587,8 @@ fn confirmed_person_ids(detail: &Detail) -> HashSet<String> {
         .collect()
 }
 
-async fn transfers(conn: &mut PgConnection, id: &str, purpose_template: &str) -> ApiResult<(Detail, Vec<TransferPayee>)> {
+/// A run whose payout files may be created: closed, and factually approved if the settings require it.
+pub(crate) async fn payable_detail(conn: &mut PgConnection, id: &str) -> ApiResult<Detail> {
     let detail = detail(conn, id).await?;
     if detail.run.status == "draft" {
         return Err(ForgaError::conflict("compensation.runNotClosed"));
@@ -596,6 +597,13 @@ async fn transfers(conn: &mut PgConnection, id: &str, purpose_template: &str) ->
     if config.factual_approval && detail.run.approved_at.is_none() {
         return Err(ForgaError::conflict("compensation.approvalMissing"));
     }
+    Ok(detail)
+}
+
+/// Payees of the SEPA files: persons with a bank account and employers; persons paid to a business partner account
+/// are left out (see `payout_export`).
+async fn transfers(conn: &mut PgConnection, id: &str, purpose_template: &str) -> ApiResult<(Detail, Vec<TransferPayee>)> {
+    let detail = payable_detail(conn, id).await?;
     let purpose = purpose_template.replace(
         "{period}",
         &format!("{}–{}", german_date(&detail.run.from), german_date(&detail.run.to)),
@@ -613,7 +621,8 @@ async fn transfers(conn: &mut PgConnection, id: &str, purpose_template: &str) ->
             (p, purpose)
         })
         .filter(|(p, _)| {
-            !p.person_ids.iter().any(|id| confirmed.contains(id))
+            !p.partner
+                && !p.person_ids.iter().any(|id| confirmed.contains(id))
                 && (valid_iban(&p.iban) || !without.contains(&p.name))
         })
         .map(|(p, purpose)| TransferPayee {
@@ -635,6 +644,19 @@ async fn transfers(conn: &mut PgConnection, id: &str, purpose_template: &str) ->
         })));
     }
     Ok((detail, payees))
+}
+
+/// Number of persons paid to a business partner account: not part of the SEPA files.
+fn partner_count(detail: &Detail) -> usize {
+    payees(detail).iter().filter(|p| p.partner).count()
+}
+
+/// `X-Forga-Left-Out`: how many persons the file leaves out (the UI tells the user).
+pub(crate) fn with_left_out(mut response: Response, count: usize) -> Response {
+    if let Ok(value) = axum::http::HeaderValue::from_str(&count.to_string()) {
+        response.headers_mut().insert("x-forga-left-out", value);
+    }
+    response
 }
 
 fn escape_csv(value: &str) -> String {
@@ -834,11 +856,14 @@ async fn transfer_xml(
         })
         .collect();
     let xml = sepa_credit_transfer(&config.payer, &list, &message_id, &execution_date, now);
-    Ok(documents::file_response(
-        xml.into_bytes(),
-        "application/xml; charset=utf-8",
-        &format!("SEPA_{}.xml", detail.run.number),
-        false,
+    Ok(with_left_out(
+        documents::file_response(
+            xml.into_bytes(),
+            "application/xml; charset=utf-8",
+            &format!("SEPA_{}.xml", detail.run.number),
+            false,
+        ),
+        partner_count(&detail),
     ))
 }
 
@@ -871,11 +896,14 @@ async fn transfer_csv(
         csv.push_str(&line);
         csv.push_str("\r\n");
     }
-    Ok(documents::file_response(
-        csv.into_bytes(),
-        "text/csv; charset=utf-8",
-        &format!("Ueberweisungen_{}.csv", detail.run.number),
-        false,
+    Ok(with_left_out(
+        documents::file_response(
+            csv.into_bytes(),
+            "text/csv; charset=utf-8",
+            &format!("Ueberweisungen_{}.csv", detail.run.number),
+            false,
+        ),
+        partner_count(&detail),
     ))
 }
 

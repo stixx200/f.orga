@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LocalizedText } from '@forga/core-contracts';
+import { DEFAULT_PAYOUT_EXPORT_PROFILES, PayoutExportProfile } from './payout-export.js';
 
 const date = z.iso.date();
 const money = z.number().multipleOf(0.01);
@@ -133,6 +134,8 @@ export const CompensationSettings = z.object({
   taxFreePerMonth: money.min(0).default(250),
   /** Purpose of the transfer; `{period}` is replaced. */
   transferPurpose: z.string().default('Entschädigung Feuerwehr {period}'),
+  /** Export profiles of a run (file for accounting, e.g. business partner accounts); the built-in profile until changed. */
+  exportProfiles: z.array(PayoutExportProfile).max(20).default(DEFAULT_PAYOUT_EXPORT_PROFILES),
   /** Account of the municipality the payouts are made from (SEPA file); empty until entered. */
   payer: z.object({ name: z.string().default(''), iban: z.string().default(''), bic: z.string().default('') }).default({ name: '', iban: '', bic: '' }),
 });
@@ -304,6 +307,8 @@ export const RunDetail = Run.extend({
   persons: z.array(PersonTotal),
   departments: z.array(z.object({ departmentId: z.uuid().nullable(), persons: z.number(), incidents: z.number(), amount: z.number() })),
   problems: z.array(Problem),
+  /** Persons paid to a business partner account: not part of the SEPA files, covered by the payout export. */
+  partnerPayees: z.array(z.string()).default([]),
 });
 export type RunDetail = z.infer<typeof RunDetail>;
 

@@ -7,6 +7,7 @@ mod digest;
 mod events;
 mod export;
 mod lists;
+mod payout_export;
 mod person_data;
 mod preview;
 mod runs;
@@ -79,6 +80,7 @@ pub fn routes(auth: AuthState) -> Router {
         .merge(write::routes(auth.clone()))
         .merge(runs::routes(auth.clone()))
         .merge(export::routes(auth.clone()))
+        .merge(payout_export::routes(auth.clone()))
         .merge(preview::routes(auth))
 }
 

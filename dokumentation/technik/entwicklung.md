@@ -281,6 +281,18 @@ Beispiel-ID `<m>`: englisch, Kleinbuchstaben, Bindestriche erlaubt.
 4. **Tags:** In jedem neuen Projekt `scope:module-<m>` und `type:contracts|web` setzen.
 5. **Abhängigkeiten:** Abhängigkeiten zwischen Workspace-Paketen in der jeweiligen `package.json` eintragen, danach `pnpm install` und `pnpm exec nx sync` ausführen.
 
+## Exportprofile für ein Modul
+
+Ein Modul, dessen Export die Verwaltung einstellen soll, wird Verbraucher der Engine (Beschreibung in der [Architektur](architektur.md#exportprofile)). Beispiel ist der Auszahlungsexport in `rust/crates/forga-module-compensation/src/payout_export.rs`.
+
+1. **Quellen und Vorgabe** im Core festlegen (damit die Prüfung der Einstellungen sie kennt): `&[SourceDef]` mit `data(…)` und `template(…)`, die erlaubten Schlüssel der Zuordnung und das Vorgabeprofil in `settings_defaults.rs`; die Prüfung des Abschnitts ruft `export_profiles::validate_profiles` und prüft die eigenen `options`, die Vorgabe `exportProfiles` kommt in die Standardwerte des Abschnitts.
+2. **Contracts:** `ExportProfile.extend({ options })`, die Quellen als `ExportSourceInfo[]`, Platzhalter, Vorgabeprofil und das Feld `exportProfiles` im Einstellungsschema des Moduls; Quellen und Vorgabe müssen zu Rust passen (ein Integrationstest vergleicht die Vorgabe mit der Antwort des Servers).
+3. **Zeilen:** Eine Funktion baut `Vec<Row>` (`cells` für Datenquellen, `placeholders`, `lookup`); Summen und Rundung kommen aus derselben Funktion wie bei anderen Ausgaben des Moduls. Die Engine liefert mit `render_file` Bytes, Content-Type und Dateiendung.
+4. **Endpunkte:** Datei, Vorschau (JSON mit `ExportPreview`) und, für die Einstellungen, die Vorschau eines ungespeicherten Profils; Rechte und Step-up wie bei den übrigen Ausgaben des Moduls, Audit ohne personenbezogene Daten.
+5. **Oberfläche:** In der Einstellungsseite `ExportProfileEditor` einbinden (Quellen mit übersetzten Namen, Platzhalter, Zuordnungsschlüssel, `defaults`, `renderOptions`, `preview`), im Export-Menü die Profile anbieten (`compensation-web/src/pages/ExportProfilesPanel.tsx` und `PayoutExportDialog.tsx`).
+6. **Quellen:** `data` ist Freitext (CSV-Formelschutz), `verbatim` wird unverändert geschrieben (Konten, Nummern), `template` ist der Text der Spalte; Platzhalter der Vorlagen werden bei der Prüfung der Einstellungen gegen die Liste des Verbrauchers geprüft. Vorschauen mit echten Daten brauchen dieselben Rechte und denselben Step-up wie die Datei und werden protokolliert; die Vorschau ungespeicherter Profile verwendet nur erfundene Zeilen.
+7. **Tests:** Die Engine hat eigene Tests (`export_profiles.rs`); der Verbraucher prüft Kopfzeile und eine Datenzeile des Vorgabeprofils, Rechte, Audit und die Prüfung der Einstellungen.
+
 ## Konventionen
 
 - **Sprache des Codes:** Englisch. Das gilt für Bezeichner, Kommentare, Datei- und Ordnernamen, API-Pfade, Datenbank-Schemas und -Tabellen, Berechtigungs-IDs und Testnamen. Die Zuordnung zu den deutschen Fachbegriffen steht im [Glossar](glossar.md).

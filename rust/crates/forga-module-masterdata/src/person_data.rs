@@ -257,6 +257,19 @@ async fn describe_person(pool: PgPool, person_id: String, ctx: DescribeContext) 
             let value = [Some(ctx.iban(Some(iban))), holder].into_iter().flatten().collect::<Vec<_>>().join(", ");
             add(ctx.t("Bankverbindung", "Bank account"), Some(value));
         }
+        let reference = |key: &str| bank.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+        let (partner, contract) = (reference("businessPartner"), reference("contractAccount"));
+        if partner.is_some() || contract.is_some() {
+            let value = [
+                partner.map(|p| ctx.t(&format!("Geschäftspartner {p}"), &format!("business partner {p}"))),
+                contract.map(|c| ctx.t(&format!("Vertragskonto {c}"), &format!("contract account {c}"))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
+            add(ctx.t("Geschäftspartnerkonto", "Business partner account"), Some(value));
+        }
     }
     add(ctx.t("Eintritt", "Joined"), Some(ctx.date(person.get::<Option<String>, _>("joined_on").as_deref())).filter(|s| s != "–"));
     add(ctx.t("Status", "Status"), Some(status(&ctx, &person.get::<String, _>("status"))));
@@ -563,7 +576,7 @@ async fn describe_person(pool: PgPool, person_id: String, ctx: DescribeContext) 
         categories: vec![
             ctx.t("Stammdaten", "Basic data"),
             ctx.t("Kontaktdaten", "Contact details"),
-            ctx.t("Bankverbindung und Arbeitgeber", "Bank account and employer"),
+            ctx.t("Bankverbindung oder Geschäftspartnerkonto und Arbeitgeber", "Bank account or business partner account and employer"),
             ctx.t("Mitgliedschaft und Laufbahn", "Membership and career"),
             ctx.t("Qualifikationen und Lehrgänge", "Qualifications and courses"),
             ctx.t("Ehrungen und Ämter", "Honours and offices"),

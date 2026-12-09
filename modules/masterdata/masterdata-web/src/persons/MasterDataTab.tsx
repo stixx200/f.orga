@@ -1,7 +1,7 @@
-import { Select, SimpleGrid, Text, Textarea, TextInput } from '@mantine/core';
+import { SegmentedControl, Select, SimpleGrid, Text, Textarea, TextInput } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
-import type { Dispatch, SetStateAction } from 'react';
-import { isValidIban, type Person } from '@forga/masterdata-contracts';
+import { useState, type Dispatch, type SetStateAction } from 'react';
+import { isValidIban, payoutAccountKind, type Person } from '@forga/masterdata-contracts';
 import { useTranslation } from '@forga/web-sdk';
 import { Notice, Panel, StatusBadge } from '@forga/web-ui';
 import { today, useDisabledFields } from '../api';
@@ -10,6 +10,12 @@ import type { PersonForm } from './PersonPage';
 
 /** Field error for an IBAN with wrong check digits; empty is allowed. */
 export const ibanError = (iban: string | undefined, message: string) => (iban?.trim() && !isValidIban(iban) ? message : undefined);
+
+/** Field error for a business partner number or contract account: starts with a letter or digit, then letters, digits, `-` and `/`, up to 20 characters. */
+export const accountRefError = (value: string | undefined, message: string) => (value && !/^[A-Za-z0-9][A-Za-z0-9/-]{0,19}$/.test(value.trim()) ? message : undefined);
+
+/** A contract account is only valid together with a business partner. */
+export const contractNeedsPartner = (bank: { businessPartner?: string; contractAccount?: string } | undefined) => Boolean(bank?.contractAccount?.trim() && !bank.businessPartner?.trim());
 
 const age = (birthDate: string) => {
   const birth = new Date(`${birthDate}T12:00:00Z`);
@@ -31,6 +37,12 @@ export function MasterDataTab({ person, form, setForm, disabled }: { person: Per
   const hidden = <Notice kind="info">{t(person.stepUpAvailable ? 'person.sensitiveStepUp' : 'person.sensitiveHidden')}</Notice>;
   const employer = { name: '', street: '', postalCode: '', city: '', phone: '', contact: '', iban: '', lossOfEarningsAssignedFrom: null, ...form.employer };
   const bank = form.bank ?? { iban: '', accountHolder: '' };
+  // Either a bank account or a business partner account; switching clears the fields of the other kind.
+  const [payoutKind, setPayoutKind] = useState<'bank' | 'business-partner'>(payoutAccountKind(bank));
+  const switchPayoutKind = (kind: 'bank' | 'business-partner') => {
+    setPayoutKind(kind);
+    set('bank', kind === 'bank' ? { ...bank, businessPartner: '', contractAccount: '' } : { ...bank, iban: '' });
+  };
 
   return (
     <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
@@ -110,10 +122,34 @@ export function MasterDataTab({ person, form, setForm, disabled }: { person: Per
       </Panel>}
       {!off.has('bank') && <Panel title={t('person.sections.bank')} aside={sensitiveBadge}>
         {person.sensitiveHidden ? hidden : (
-          <SimpleGrid cols={{ base: 1, sm: 2 }}>
-            <TextInput label={t('person.iban')} value={bank.iban} onChange={(e) => set('bank', { ...bank, iban: e.currentTarget.value })} disabled={disabled} error={ibanError(bank.iban, t('person.invalidIban'))} />
-            <TextInput label={t('person.accountHolder')} value={bank.accountHolder} onChange={(e) => set('bank', { ...bank, accountHolder: e.currentTarget.value })} disabled={disabled} />
-          </SimpleGrid>
+          <>
+            <SegmentedControl
+              fullWidth
+              mb="sm"
+              aria-label={t('person.payoutKind')}
+              value={payoutKind}
+              onChange={(v) => switchPayoutKind(v as 'bank' | 'business-partner')}
+              disabled={disabled}
+              data={[
+                { value: 'bank', label: t('person.payoutKinds.bank') },
+                { value: 'business-partner', label: t('person.payoutKinds.business-partner') },
+              ]}
+            />
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              {payoutKind === 'bank' ? (
+                <>
+                  <TextInput label={t('person.iban')} value={bank.iban} onChange={(e) => set('bank', { ...bank, iban: e.currentTarget.value })} disabled={disabled} error={ibanError(bank.iban, t('person.invalidIban'))} />
+                  <TextInput label={t('person.accountHolder')} value={bank.accountHolder} onChange={(e) => set('bank', { ...bank, accountHolder: e.currentTarget.value })} disabled={disabled} />
+                </>
+              ) : (
+                <>
+                  <TextInput label={t('person.businessPartner')} value={bank.businessPartner ?? ''} onChange={(e) => set('bank', { ...bank, businessPartner: e.currentTarget.value })} disabled={disabled} maxLength={20} error={accountRefError(bank.businessPartner, t('person.invalidAccountNumber')) ?? (contractNeedsPartner(bank) ? t('person.contractNeedsPartner') : undefined)} />
+                  <TextInput label={t('person.contractAccount')} value={bank.contractAccount ?? ''} onChange={(e) => set('bank', { ...bank, contractAccount: e.currentTarget.value })} disabled={disabled} maxLength={20} error={accountRefError(bank.contractAccount, t('person.invalidAccountNumber'))} />
+                </>
+              )}
+            </SimpleGrid>
+            {payoutKind === 'business-partner' && <Text size="xs" c="dimmed" mt="xs">{t('person.businessPartnerHint')}</Text>}
+          </>
         )}
       </Panel>}
       {!off.has('notes') && <Panel title={t('person.sections.notes')} aside={sensitiveBadge}>

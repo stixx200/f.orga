@@ -17,3 +17,4 @@ export * from './lib/consents.js';
 export * from './lib/impersonations.js';
 export * from './lib/third-parties.js';
 export * from './lib/erasure.js';
+export * from './lib/export-profile.js';

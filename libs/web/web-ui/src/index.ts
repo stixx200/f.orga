@@ -21,3 +21,4 @@ export * from './lib/components/RememberedMappings';
 export * from './lib/components/StepUpButton';
 export * from './lib/components/LanguageSwitch';
 export * from './lib/components/useRevealOnSelect';
+export * from './lib/components/ExportProfileEditor';

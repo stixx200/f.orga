@@ -226,6 +226,10 @@ pub(crate) struct Person {
     pub city: String,
     pub iban: String,
     pub account_holder: String,
+    pub personnel_number: String,
+    /// Business partner account (alternative to the bank account): business partner number and contract account.
+    pub business_partner: String,
+    pub contract_account: String,
     pub employer_name: String,
     pub employer_iban: String,
     pub assigned_from: Option<String>,
@@ -239,6 +243,9 @@ async fn payment_details(conn: &mut PgConnection, ids: &[String]) -> ApiResult<H
     let rows = sqlx::query(
         r#"select id::text as id, first_name, last_name, street, postal_code, city,
                   coalesce(bank->>'iban', '') as iban, coalesce(bank->>'accountHolder', '') as account_holder,
+                  coalesce(personnel_number, '') as personnel_number,
+                  coalesce(bank->>'businessPartner', '') as business_partner,
+                  coalesce(bank->>'contractAccount', '') as contract_account,
                   coalesce(employer->>'name', '') as employer_name, coalesce(employer->>'iban', '') as employer_iban,
                   nullif(employer->>'lossOfEarningsAssignedFrom', '') as assigned_from
            from masterdata.person where id = any($1)"#,
@@ -259,6 +266,9 @@ async fn payment_details(conn: &mut PgConnection, ids: &[String]) -> ApiResult<H
                     city: r.get("city"),
                     iban: r.get("iban"),
                     account_holder: r.get("account_holder"),
+                    personnel_number: r.get("personnel_number"),
+                    business_partner: r.get("business_partner"),
+                    contract_account: r.get("contract_account"),
                     employer_name: r.get("employer_name"),
                     employer_iban: r.get("employer_iban"),
                     assigned_from: r.get("assigned_from"),
@@ -266,6 +276,14 @@ async fn payment_details(conn: &mut PgConnection, ids: &[String]) -> ApiResult<H
             )
         })
         .collect())
+}
+
+impl Person {
+    /// The person is paid to a business partner account instead of a bank account: the business partner number is
+    /// the account (the contract account only goes along with it).
+    pub fn pays_by_partner(&self) -> bool {
+        !self.business_partner.trim().is_empty()
+    }
 }
 
 pub(crate) fn person_name(p: Option<&Person>) -> String {
@@ -404,7 +422,10 @@ fn problems(
         let total: f64 = list.iter().map(|i| amount_of(i)).sum();
         if total > 0.0 && other_payment.contains(person_id) {
             add("other-payment", list, String::new());
-        } else if total > 0.0 && !valid_iban(people.get(person_id).map_or("", |p| p.iban.as_str())) {
+        } else if total > 0.0
+            && !people.get(person_id).is_some_and(Person::pays_by_partner)
+            && !valid_iban(people.get(person_id).map_or("", |p| p.iban.as_str()))
+        {
             add("no-iban", list, String::new());
         }
         if total < 0.0 {
@@ -455,6 +476,10 @@ impl Detail {
                     "amount": p.amount,
                 }))
                 .collect::<Vec<_>>()),
+        );
+        map.insert(
+            "partnerPayees".into(),
+            json!(payees(self).iter().filter(|p| p.partner).map(|p| p.name.clone()).collect::<Vec<_>>()),
         );
         map.insert("departments".into(), json!(self.departments));
         map.insert("problems".into(), json!(self.problems.iter().map(Problem::to_json).collect::<Vec<_>>()));
@@ -688,24 +713,37 @@ pub(crate) struct Payee {
     pub iban: String,
     pub amount: f64,
     pub person_ids: Vec<String>,
+    /// Paid to the business partner account of the person (no IBAN, not in the SEPA file).
+    pub partner: bool,
+}
+
+/// Loss of earnings of a person that is assigned to the employer (items from the assignment date), paid to the employer.
+pub(crate) fn is_assigned_item(detail: &Detail, item: &ItemRec) -> bool {
+    item.kind == "loss-of-earnings"
+        && detail
+            .people
+            .get(&item.person_id)
+            .and_then(|p| p.assigned_from.as_deref())
+            .is_some_and(|from| item.date.as_str() >= from)
+}
+
+fn assigned_total(detail: &Detail, person_id: &str) -> f64 {
+    round2(
+        detail
+            .items
+            .iter()
+            .filter(|i| i.person_id == person_id && is_assigned_item(detail, i))
+            .map(|i| i.amount.unwrap_or(0.0))
+            .sum(),
+    )
 }
 
 /// Transfers of a run: one per person with a positive total, minus the loss of earnings assigned to the employer
 /// (items from the assignment date), which is paid to the employer, one transfer per employer account.
 pub(crate) fn payees(detail: &Detail) -> Vec<Payee> {
-    let assigned = |person_id: &str| -> f64 {
-        let Some(from) = detail.people.get(person_id).and_then(|p| p.assigned_from.as_deref()) else {
-            return 0.0;
-        };
-        round2(
-            detail
-                .items
-                .iter()
-                .filter(|i| i.person_id == person_id && i.kind == "loss-of-earnings" && i.date.as_str() >= from)
-                .map(|i| i.amount.unwrap_or(0.0))
-                .sum(),
-        )
-    };
+    let assigned = |person_id: &str| assigned_total(detail, person_id);
+    // Persons confirmed as paid another way at closing stay with that payout, whatever account they got later.
+    let confirmed = crate::export::confirmed_person_ids(detail);
     let mut result: Vec<Payee> = Vec::new();
     let mut employers: Vec<(String, Payee)> = Vec::new();
     for p in detail.persons.iter().filter(|p| p.amount > 0.0) {
@@ -723,6 +761,7 @@ pub(crate) fn payees(detail: &Detail) -> Vec<Payee> {
                 iban: details.map(|d| d.iban.clone()).unwrap_or_default(),
                 amount: own,
                 person_ids: vec![p.person_id.clone()],
+                partner: details.is_some_and(Person::pays_by_partner) && !confirmed.contains(&p.person_id),
             });
         }
         if to_employer > 0.0 {
@@ -743,6 +782,7 @@ pub(crate) fn payees(detail: &Detail) -> Vec<Payee> {
                             iban,
                             amount: 0.0,
                             person_ids: vec![],
+                            partner: false,
                         },
                     ));
                     employers.len() - 1
@@ -1113,7 +1153,7 @@ async fn close(
     if blocking > 0 {
         return Err(conflict("compensation.problemsOpen", json!({ "count": blocking })));
     }
-    let without_iban: Vec<Payee> = payees(&d).into_iter().filter(|p| !valid_iban(&p.iban)).collect();
+    let without_iban: Vec<Payee> = payees(&d).into_iter().filter(|p| !p.partner && !valid_iban(&p.iban)).collect();
     if !without_iban.is_empty() && !body.accept_missing_iban {
         return Err(conflict(
             "compensation.ibanMissing",

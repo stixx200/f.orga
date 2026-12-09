@@ -59,10 +59,35 @@ export const Employer = z.object({
 });
 export type Employer = z.infer<typeof Employer>;
 
-export const BankAccount = z.object({
-  iban: Iban,
-  accountHolder: text,
-});
+/** Business partner number or contract account of the payout account: starts with a letter or digit, then letters, digits, `-` and `/`, up to 20 characters. */
+export const AccountReference = z
+  .string()
+  .trim()
+  .max(20)
+  .refine((v) => /^([A-Za-z0-9][A-Za-z0-9/-]*)?$/.test(v), { message: 'Invalid account number', params: { code: 'masterdata.invalidAccountNumber' } })
+  .default('');
+
+/**
+ * Payout account of a person: either a bank account (`iban`) or a business partner account of the municipal accounting
+ * (`businessPartner` and `contractAccount`), not both. Sensitive like the rest of the bank data.
+ */
+export const BankAccount = z
+  .object({
+    iban: Iban,
+    accountHolder: text,
+    businessPartner: AccountReference,
+    contractAccount: AccountReference,
+  })
+  .refine((b) => !b.iban || (!b.businessPartner && !b.contractAccount), {
+    message: 'Either a bank account or a business partner account',
+    path: ['businessPartner'],
+    params: { code: 'masterdata.payoutAccountExclusive' },
+  })
+  .refine((b) => !b.contractAccount || b.businessPartner, {
+    message: 'A contract account needs a business partner',
+    path: ['businessPartner'],
+    params: { code: 'masterdata.contractAccountNeedsPartner' },
+  });
 export type BankAccount = z.infer<typeof BankAccount>;
 
 /**
@@ -308,3 +333,6 @@ export const SelfContactInput = z.object({
   bank: BankAccount.optional(),
 });
 export type SelfContactInput = z.input<typeof SelfContactInput>;
+
+/** How a person is paid: to a business partner account if a business partner is entered (the contract account goes along with it), else to the bank account. */
+export const payoutAccountKind = (bank: { businessPartner?: string } | undefined): 'business-partner' | 'bank' => (bank?.businessPartner?.trim() ? 'business-partner' : 'bank');
