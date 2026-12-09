@@ -34,7 +34,7 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset, Ti
 use chrono_tz::Europe::Berlin;
 use forga_core::events::EventContext;
 use forga_core::history::{self, HistoryActor, HistoryParent};
-use forga_core::import_normalize::normalize_heading;
+use forga_core::import_normalize::{name_key, normalize_heading, unique_by_name};
 use forga_core::import_run::{
     ImportProfileRunner, ImportRow, ImportRunError, ImportRunFuture, ImportRunInput, ImportRunResult,
     SharedRunner, ValueMappings,
@@ -180,14 +180,6 @@ fn normalize_name(text: &str) -> String {
         lower.as_str()
     };
     rest.trim_start().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, 'ä' | 'ö' | 'ü' | 'ß')).collect()
-}
-
-/// Matches "Nachname Vorname" in any order of the two parts.
-fn name_key(text: &str) -> String {
-    let lowered = text.to_lowercase();
-    let mut parts: Vec<&str> = lowered.split(|c: char| c.is_whitespace() || c == ',').filter(|p| !p.is_empty()).collect();
-    parts.sort_unstable();
-    parts.join(" ")
 }
 
 /// `Number.parseInt(text.trim(), 10)` as a non-negative kilometre count.
@@ -1355,7 +1347,7 @@ async fn run_personnel(
                 continue;
             }
 
-            // The person: by personnel number, else by name among the members on the day.
+            // The person: by personnel number, else by name among the members on the day, else by a unique name among all persons.
             let by_number = if get("personnelNumber").is_empty() {
                 None
             } else {
@@ -1371,7 +1363,15 @@ async fn run_personnel(
                     .map(|&i| &persons[i])
                     .filter(|p| name_key(&format!("{} {}", p.last_name, p.first_name)) == wanted)
                     .collect();
-                if matches.len() == 1 { Some(matches[0]) } else { None }
+                if matches.len() == 1 {
+                    return Some(matches[0]);
+                }
+                if !matches.is_empty() {
+                    return None;
+                }
+                // Nobody on that day: a name that is unique among all persons still counts (membership may start later).
+                let all = persons.iter().filter(|p| !p.periods.is_empty()).map(|p| (name_key(&format!("{} {}", p.last_name, p.first_name)), p));
+                unique_by_name(&wanted, all)
             });
             let Some(person) = person else {
                 let name = if !get("personName").is_empty() { get("personName") } else { get("personnelNumber") };
