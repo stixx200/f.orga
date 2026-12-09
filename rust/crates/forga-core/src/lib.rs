@@ -35,7 +35,7 @@ pub mod import_lookups;
 pub mod import_normalize;
 pub mod import_parse;
 pub mod import_run;
-pub mod import_schedule;
+pub mod saved_import;
 pub mod import_suggest;
 pub mod import_url_fetch;
 pub mod imports;

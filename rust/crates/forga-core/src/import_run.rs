@@ -207,6 +207,20 @@ pub type ImportRunError = (StatusCode, &'static str);
 pub type ImportRunFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ImportRunResult, ImportRunError>> + Send + 'a>>;
 
+/// An entry a saved import delivered earlier and that still exists (for the deletion of entries removed from the calendar).
+#[derive(Debug, Clone)]
+pub struct SyncEntry {
+    pub uid: String,
+    /// Begin of the entry.
+    pub from: chrono::DateTime<chrono::Utc>,
+    /// Human-readable identification (shown in the preview, never stored in the audit log).
+    pub label: String,
+    /// Version of the entry; an entry changed in f.orga after the import has another one.
+    pub version: i32,
+}
+
+pub type SyncFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ImportRunError>> + Send + 'a>>;
+
 pub trait ImportProfileRunner: Send + Sync {
     fn run<'a>(
         &'a self,
@@ -214,6 +228,28 @@ pub trait ImportProfileRunner: Send + Sync {
         rows: Vec<ImportRow>,
         input: ImportRunInput,
     ) -> ImportRunFuture<'a>;
+
+    /// The profile can delete entries that disappeared from the calendar. Needs the fields `uid` and `from` and entries
+    /// that carry the external UID (entries created by hand have none and are never touched).
+    fn supports_sync(&self) -> bool {
+        false
+    }
+
+    /// The entries with these external UIDs that exist.
+    fn sync_entries<'a>(&'a self, _pool: &'a PgPool, _uids: Vec<String>) -> SyncFuture<'a, Vec<SyncEntry>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Deletes the entries (UID and the version expected; an entry that has another version now is kept) in one
+    /// transaction with history and the change event. Returns the UIDs deleted.
+    fn delete_entries<'a>(
+        &'a self,
+        _pool: &'a PgPool,
+        _entries: Vec<(String, i32)>,
+        _input: ImportRunInput,
+    ) -> SyncFuture<'a, Vec<String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 pub type SharedRunner = Arc<dyn ImportProfileRunner>;

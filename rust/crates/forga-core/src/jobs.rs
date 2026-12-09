@@ -234,7 +234,7 @@ fn specs() -> Vec<JobSpec> {
             nest_file: "(Rust only, no Nest counterpart)",
             kind: JobKind::Real,
             schedule: Schedule::Interval { delay: MINUTE, every: HOUR },
-            handler: |c| Box::pin(import_schedules(c)),
+            handler: |c| Box::pin(saved_imports(c)),
             force_when: never,
         },
         JobSpec {
@@ -427,10 +427,10 @@ async fn digest_weekly(ctx: JobContext) -> anyhow::Result<String> {
     crate::digest::run(ctx).await
 }
 
-/// Scheduled calendar imports (body in [`crate::import_schedule`]): every schedule whose slot has passed loads its
+/// Scheduled calendar imports (body in [`crate::saved_import`]): every schedule whose slot has passed loads its
 /// address and applies the import; results and row errors are stored with the schedule.
-async fn import_schedules(ctx: JobContext) -> anyhow::Result<String> {
-    crate::import_schedule::run_due(&ctx.db, &ctx.config).await
+async fn saved_imports(ctx: JobContext) -> anyhow::Result<String> {
+    crate::saved_import::run_due(&ctx.db, &ctx.config).await
 }
 
 /// Nest: `EvidenceService.refresh()` without person IDs (traffic lights for fitness/status of all wearers).

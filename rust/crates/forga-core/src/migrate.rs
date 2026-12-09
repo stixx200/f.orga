@@ -27,6 +27,9 @@ pub const BASELINE_SQL: &str = include_str!("../migrations/0001_baseline.sql");
 /// Scheduled calendar imports (`core.import_schedule`).
 pub const IMPORT_SCHEDULE_SQL: &str = include_str!("../migrations/0002_import_schedule.sql");
 
+/// Saved imports with schedule and optional deletion (`core.saved_import`, `core.saved_import_entry`).
+pub const SAVED_IMPORT_SQL: &str = include_str!("../migrations/0003_saved_import.sql");
+
 /// A numbered migration file.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -39,6 +42,7 @@ pub struct Migration {
 pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 1, name: "baseline", sql: BASELINE_SQL },
     Migration { version: 2, name: "import_schedule", sql: IMPORT_SCHEDULE_SQL },
+    Migration { version: 3, name: "saved_import", sql: SAVED_IMPORT_SQL },
 ];
 
 /// The schemas of core and modules (schema name = module ID with `_`).

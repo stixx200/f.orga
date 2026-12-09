@@ -1,14 +1,16 @@
-//! Scheduled calendar imports: per import profile that a calendar (.ics) can fill, an address is loaded at a regular
-//! time and the import is applied (job `import-schedules`, hourly due check).
+//! Saved calendar imports: a profile with column mapping, options and a calendar address, kept by name. A saved import
+//! can run on a schedule (job `import-schedules`, hourly due check), can be previewed and run by hand, and can delete
+//! the entries that disappeared from the calendar.
 //!
 //! - The address may carry a secret token: it is stored encrypted (`FORGA_SECRET_KEY`), never sent back (only
 //!   scheme and host as `display`), never logged and never part of audit entries or error lists.
 //! - The right to configure and to run is the right of the profile (`import_lookups::profile_permission`), held
-//!   without a pending step-up when configuring. A scheduled run acts as the user who saved the schedule last and checks at
+//!   without a pending step-up when configuring. A scheduled run acts as the user who saved the import last and checks at
 //!   every run that the user is active and still holds the right through a role (a step-up cannot be given unattended).
 //! - Row errors (unknown or ambiguous person, invalid date) never stop the other rows; they are recorded with the run
-//!   (`last_errors`, at most [`MAX_ERRORS`]) and shown to the administrators. The import only creates and updates; events
-//!   removed from the calendar stay in f.orga.
+//!   (`last_errors`, at most [`MAX_ERRORS`]) and shown to the administrators.
+//! - Deletion of removed entries (`delete_missing`, off by default) only ever touches entries this saved import delivered
+//!   itself (`core.saved_import_entry`), see [`plan_deletions`] for the safety rules.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -33,20 +35,26 @@ use crate::error::{ApiResult, ForgaError};
 use crate::events::EventContext;
 use crate::guard;
 use crate::import_lookups;
-use crate::import_parse::{parse_ics, ICS_HEADERS};
-use crate::import_run::{ImportRow, ImportRunInput, ImportRunners, ImportSource};
+use crate::import_parse::{calendar_time, parse_ics, ICS_HEADERS};
+use crate::import_run::{ImportRow, ImportRunInput, ImportRunners, ImportSource, SyncEntry};
 use crate::import_suggest::suggest_mapping;
-use crate::import_url_fetch::{display_url, fetch_calendar};
+use crate::import_url_fetch::{calendar_url, display_url, fetch_calendar};
 
 const PROFILES_JSON: &str = include_str!("import_profiles.json");
 /// Row errors kept per run.
 pub const MAX_ERRORS: usize = 50;
 /// A failed run is tried again every hour for this long after its slot.
 const RETRY_HOURS: i64 = 6;
+/// Deletions that are always allowed in one run, however few entries there are.
+pub const MIN_DELETE_LIMIT: usize = 5;
+/// Share of the tracked entries (percent) a run may delete without confirmation.
+pub const DELETE_SHARE_PERCENT: usize = 25;
+/// Deleted UIDs listed in the audit entry.
+const MAX_AUDITED_DELETIONS: usize = 50;
 
 static RUNNERS: OnceLock<ImportRunners> = OnceLock::new();
 
-/// The server registers its import runners once at start (the job and the "run now" route use them).
+/// The server registers its import runners once at start (the job and the routes use them).
 pub fn register_runners(runners: ImportRunners) {
     let _ = RUNNERS.set(runners);
 }
@@ -55,7 +63,7 @@ fn catalog() -> Vec<Value> {
     serde_json::from_str::<Value>(PROFILES_JSON).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
 }
 
-/// The column mapping for a calendar table, if the profile's required fields are all covered by the calendar columns.
+/// The default column mapping for a calendar table, if the profile's required fields are all covered by the calendar columns.
 pub fn calendar_mapping(profile: &Value) -> Option<HashMap<String, Option<String>>> {
     let headers: Vec<String> = ICS_HEADERS.iter().map(|h| (*h).to_string()).collect();
     let suggested = suggest_mapping(profile, &headers);
@@ -76,6 +84,99 @@ pub fn calendar_mapping(profile: &Value) -> Option<HashMap<String, Option<String
 pub fn calendar_profiles() -> Vec<Value> {
     catalog().into_iter().filter(|p| calendar_mapping(p).is_some()).collect()
 }
+
+// ----- Deletion of entries removed from the calendar -----
+
+/// Why a run does not delete although entries disappeared (or could not be judged).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// No event with a readable begin in the feed (empty, broken or not a calendar).
+    EmptyFeed,
+    /// The feed contains recurring events (`RRULE`, `RECURRENCE-ID`), which are not expanded: the UID list is incomplete.
+    RecurringEvents,
+    /// More entries would be deleted than allowed without confirmation.
+    TooMany { count: usize, limit: usize },
+}
+
+impl Refusal {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::EmptyFeed => "imports.sync.emptyFeed",
+            Self::RecurringEvents => "imports.sync.recurringEvents",
+            Self::TooMany { .. } => "imports.sync.tooManyDeletions",
+        }
+    }
+
+    pub fn params(&self) -> Value {
+        match self {
+            Self::TooMany { count, limit } => json!({ "count": count, "limit": limit }),
+            _ => json!({}),
+        }
+    }
+}
+
+/// What a run would delete.
+#[derive(Debug, Clone, Default)]
+pub struct DeletionPlan {
+    pub candidates: Vec<SyncEntry>,
+    pub refusal: Option<Refusal>,
+}
+
+impl DeletionPlan {
+    /// The entries to delete now (none when refused).
+    pub fn to_delete(&self) -> &[SyncEntry] {
+        if self.refusal.is_some() {
+            &[]
+        } else {
+            &self.candidates
+        }
+    }
+}
+
+/// The deletion safety rules. `tracked` are the entries this saved import delivered earlier, still exist, are not claimed
+/// by another saved import and have not been changed in f.orga since the import. `feed_uids` holds EVERY UID of the feed
+/// (also of rows with errors, so a row problem never deletes). `earliest` is the earliest readable begin in the feed.
+///
+/// 1. No readable event in the feed: nothing is deleted (not overridable).
+/// 2. Recurring events in the feed: nothing is deleted (not overridable).
+/// 3. Only entries that begin in the future and not before the earliest event of the feed are considered (feeds omit
+///    old events; past duties are history).
+/// 4. At most max(5, 25 %) of those entries (and never all of them when there are several) are deleted; more is refused
+///    unless `confirmed` (manual run after the preview).
+pub fn plan_deletions(
+    tracked: &[SyncEntry],
+    feed_uids: &HashSet<String>,
+    earliest: Option<DateTime<Utc>>,
+    recurring: bool,
+    now: DateTime<Utc>,
+    confirmed: bool,
+) -> DeletionPlan {
+    let Some(earliest) = earliest.filter(|_| !feed_uids.is_empty()) else {
+        return DeletionPlan { candidates: vec![], refusal: Some(Refusal::EmptyFeed) };
+    };
+    if recurring {
+        return DeletionPlan { candidates: vec![], refusal: Some(Refusal::RecurringEvents) };
+    }
+    let floor = earliest.max(now);
+    let in_window: Vec<&SyncEntry> = tracked.iter().filter(|e| e.from >= floor).collect();
+    let candidates: Vec<SyncEntry> = in_window.iter().filter(|e| !feed_uids.contains(&e.uid)).map(|e| (*e).clone()).collect();
+    let total = in_window.len();
+    let mut limit = MIN_DELETE_LIMIT.max((total * DELETE_SHARE_PERCENT).div_ceil(100));
+    if total > 1 {
+        limit = limit.min(total - 1);
+    }
+    let refusal = (candidates.len() > limit && !confirmed).then(|| Refusal::TooMany { count: candidates.len(), limit });
+    DeletionPlan { candidates, refusal }
+}
+
+/// Whether the feed has recurring events (the parser reads every VEVENT once and ignores the rules).
+pub fn has_recurring_events(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim_start().to_uppercase();
+        l.starts_with("RRULE") || l.starts_with("RECURRENCE-ID")
+    })
+}
+
 
 // ----- Time slots -----
 
@@ -177,21 +278,350 @@ pub fn is_due(state: &DueState, now: DateTime<Utc>) -> bool {
     }
 }
 
+
 // ----- Run -----
 
-/// Result of one run, as stored.
+/// Result of one run, as stored (and, for a preview or a manual run, shown).
 #[derive(Debug, Clone)]
 pub struct Outcome {
-    /// `ok`, `partial` (row errors) or `failed` (nothing imported).
+    /// `ok`, `partial` (row errors, refused deletion) or `failed` (nothing imported).
     pub status: &'static str,
     pub counts: Value,
     pub errors: Vec<Value>,
+    /// The import result with rows (`ImportResult`), plus `sample` and `sync`; `None` when the run failed.
+    pub result: Option<Value>,
 }
 
 impl Outcome {
     fn failed(code: &str) -> Self {
-        Self { status: "failed", counts: json!({}), errors: vec![json!({ "code": code })] }
+        Self { status: "failed", counts: json!({}), errors: vec![json!({ "code": code })], result: None }
     }
+}
+
+/// A saved import as loaded for a run.
+#[derive(Debug, Clone)]
+pub struct Saved {
+    pub id: Uuid,
+    pub profile: String,
+    pub mapping: HashMap<String, Option<String>>,
+    pub options: HashMap<String, bool>,
+    pub url: String,
+    pub delete_missing: bool,
+}
+
+/// How a run is done.
+#[derive(Debug, Clone, Copy)]
+pub struct RunFlags {
+    pub dry_run: bool,
+    /// Delete the entries removed from the calendar (the saved setting or the choice of a manual run).
+    pub delete_missing: bool,
+    /// A manual run confirms a deletion above the limit; a scheduled run never does.
+    pub confirm: bool,
+    pub scheduled: bool,
+}
+
+fn map_of<T: serde::de::DeserializeOwned>(value: Value) -> HashMap<String, T> {
+    serde_json::from_value(value).unwrap_or_default()
+}
+
+fn saved_of(row: &sqlx::postgres::PgRow) -> Saved {
+    Saved {
+        id: row.get("id"),
+        profile: row.get("profile"),
+        mapping: map_of(row.get::<Value, _>("mapping")),
+        options: map_of(row.get::<Value, _>("options")),
+        url: row.get("url"),
+        delete_missing: row.get("delete_missing"),
+    }
+}
+
+/// Loads the calendar and runs the saved import acting as `actor`.
+pub async fn execute(db: &Db, config: &Config, runners: &ImportRunners, saved: &Saved, flags: RunFlags, actor: AuthedUser) -> Outcome {
+    let profile_id = saved.profile.as_str();
+    let Some(profile) = catalog().into_iter().find(|p| p.get("id").and_then(Value::as_str) == Some(profile_id)) else {
+        return Outcome::failed("imports.unknownProfile");
+    };
+    let permission = import_lookups::profile_permission(profile_id);
+    if permission.map(|p| !actor.permissions.contains_key(p)).unwrap_or(true) {
+        return Outcome::failed("imports.schedule.permissionLost");
+    }
+    if profile.get("lockedInTestStage").and_then(Value::as_bool).unwrap_or(false) && config.stage == "test" {
+        return Outcome::failed("imports.lockedInTestStage");
+    }
+    let Some(runner) = runners.get(profile_id) else {
+        return Outcome::failed("imports.unknownProfile");
+    };
+    let Some(address) = server_key(config.secret_key.as_deref()).and_then(|key| decrypt_secret(&saved.url, &key)) else {
+        return Outcome::failed("imports.schedule.addressUnreadable");
+    };
+    // Runs of one saved import never interleave (manual and scheduled runs, several instances): the lock lives as long as this transaction.
+    let _lock = if flags.dry_run {
+        None
+    } else {
+        let Ok(mut tx) = db.pool.begin().await else { return Outcome::failed("imports.schedule.failed") };
+        if sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))").bind(saved.id.to_string()).execute(&mut *tx).await.is_err() {
+            return Outcome::failed("imports.schedule.failed");
+        }
+        Some(tx)
+    };
+    // Of a fetch error only the code and the host or status are kept: nothing of the path or query (the token).
+    let fetched = match fetch_calendar(&address).await {
+        Ok(f) => f,
+        Err(e) => {
+            let mut outcome = Outcome::failed(e.code);
+            if let Some(params) = e.params.as_ref().and_then(Value::as_object) {
+                let kept: serde_json::Map<String, Value> =
+                    params.iter().filter(|(k, _)| matches!(k.as_str(), "host" | "status")).map(|(k, v)| (k.clone(), v.clone())).collect();
+                if !kept.is_empty() {
+                    outcome.errors[0]["params"] = Value::Object(kept);
+                }
+            }
+            return outcome;
+        }
+    };
+    let table = parse_ics(&fetched.text);
+    let recurring = has_recurring_events(&fetched.text);
+    let columns: Vec<(String, usize)> = saved
+        .mapping
+        .iter()
+        .filter_map(|(key, column)| {
+            let column = column.as_ref()?;
+            Some((key.clone(), table.headers.iter().position(|h| h == column)?))
+        })
+        .collect();
+    let rows: Vec<ImportRow> = table
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(index, cells)| ImportRow {
+            row: index as u32 + 2,
+            values: columns.iter().map(|(key, i)| (key.clone(), cells.get(*i).cloned().unwrap_or_default())).collect(),
+        })
+        .collect();
+    let sample: Vec<Value> = table
+        .rows
+        .iter()
+        .take(3)
+        .map(|cells| Value::Object(table.headers.iter().zip(cells).map(|(h, c)| (h.clone(), json!(c))).collect()))
+        .collect();
+    let uid_of = |row: &ImportRow| row.values.get("uid").map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+    let feed_uids: HashSet<String> = rows.iter().filter_map(uid_of).collect();
+    let uid_by_row: HashMap<u32, String> = rows.iter().filter_map(|r| uid_of(r).map(|u| (r.row, u))).collect();
+    let earliest = rows.iter().filter_map(|r| calendar_time(r.values.get("from")?)).min();
+
+    let remembered = match import_lookups::active_remembered(&db.pool, "core.import_mapping").await {
+        Ok(r) => r,
+        Err(_) => return Outcome::failed("imports.schedule.failed"),
+    };
+    let input = ImportRunInput {
+        dry_run: flags.dry_run,
+        options: saved.options.clone(),
+        mappings: HashMap::new(),
+        demo_data: false,
+        user: actor.clone(),
+        source: ImportSource::core(),
+        remembered: Some(remembered),
+        events: EventContext::new(db.clone(), std::sync::Arc::new(config.clone())),
+    };
+    let mut result = match runner.run(&db.pool, rows, input.clone()).await {
+        Ok(result) => result,
+        Err((_, code)) => return Outcome::failed(code),
+    };
+    let mut errors = errors_of(&result.rows);
+    let mut error_count = result.counts.get("error").copied().unwrap_or(0);
+    let mut sync = json!({ "supported": runner.supports_sync(), "enabled": false, "refused": null, "candidates": [] });
+    let mut deleted_uids: Vec<String> = Vec::new();
+
+    if runner.supports_sync() {
+        let imported: Vec<String> = result
+            .rows
+            .iter()
+            .filter(|r| matches!(r.get("action").and_then(Value::as_str), Some("create" | "update" | "unchanged")))
+            .filter_map(|r| uid_by_row.get(&(r.get("row").and_then(Value::as_u64).unwrap_or(0) as u32)).cloned())
+            .collect();
+        let sync_result: Result<(), &'static str> = async {
+            let tracked_before = tracked_versions(&db.pool, saved.id).await.map_err(|_| "imports.schedule.failed")?;
+            // Remember what this run delivered, also while deleting is off, so that switching it on later works.
+            if !flags.dry_run && !imported.is_empty() {
+                let entries = runner.sync_entries(&db.pool, imported).await.map_err(|(_, c)| c)?;
+                track(&db.pool, saved.id, &entries).await.map_err(|_| "imports.schedule.failed")?;
+            }
+            if flags.delete_missing {
+                sync["enabled"] = json!(true);
+                let uids: Vec<String> = tracked_before.keys().cloned().collect();
+                let claimed = claimed_by_others(&db.pool, saved, &uids).await.map_err(|_| "imports.schedule.failed")?;
+                let existing = runner.sync_entries(&db.pool, uids).await.map_err(|(_, c)| c)?;
+                let existing_uids: HashSet<&str> = existing.iter().map(|e| e.uid.as_str()).collect();
+                if !flags.dry_run {
+                    // Entries that no longer exist need no tracking.
+                    let gone: Vec<String> = tracked_before.keys().filter(|u| !existing_uids.contains(u.as_str())).cloned().collect();
+                    untrack(&db.pool, saved.id, &gone).await.map_err(|_| "imports.schedule.failed")?;
+                }
+                let tracked: Vec<SyncEntry> = existing
+                    .into_iter()
+                    .filter(|e| !claimed.contains(&e.uid) && tracked_before.get(&e.uid) == Some(&Some(e.version)))
+                    .collect();
+                let plan = plan_deletions(&tracked, &feed_uids, earliest, recurring, Utc::now(), flags.confirm);
+                sync["candidates"] = json!(plan
+                    .candidates
+                    .iter()
+                    .map(|e| json!({ "uid": e.uid, "label": e.label, "from": iso(e.from) }))
+                    .collect::<Vec<_>>());
+                if let Some(refusal) = &plan.refusal {
+                    sync["refused"] = json!({ "code": refusal.code(), "params": refusal.params() });
+                    errors.push(json!({ "code": refusal.code(), "params": refusal.params() }));
+                    error_count += 1;
+                }
+                let doomed = plan.to_delete();
+                if !doomed.is_empty() {
+                    if !flags.dry_run {
+                        let entries: Vec<(String, i32)> = doomed.iter().map(|e| (e.uid.clone(), e.version)).collect();
+                        deleted_uids = runner.delete_entries(&db.pool, entries, input.clone()).await.map_err(|(_, c)| c)?;
+                        untrack(&db.pool, saved.id, &deleted_uids).await.map_err(|_| "imports.schedule.failed")?;
+                    }
+                    let shown: Vec<&SyncEntry> =
+                        doomed.iter().filter(|e| flags.dry_run || deleted_uids.contains(&e.uid)).collect();
+                    for e in &shown {
+                        result.rows.push(json!({ "row": 0, "action": "delete", "label": e.label, "messages": [] }));
+                    }
+                    result.counts.insert("delete".into(), shown.len() as i64);
+                }
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(code) = sync_result {
+            errors.push(json!({ "code": code }));
+            error_count += 1;
+        }
+    }
+
+    let mut json = result.to_json();
+    let counts = json.get("counts").cloned().unwrap_or(json!({}));
+    json["sync"] = sync;
+    json["sample"] = json!(sample);
+    json["eventCount"] = json!(table.rows.len());
+    if !flags.dry_run {
+        let listed: Vec<&String> = deleted_uids.iter().take(MAX_AUDITED_DELETIONS).collect();
+        let _ = sqlx::query(
+            r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
+               values ($1, now(), $2, $3, 'imports.applied', $4)"#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(actor.id.to_string())
+        .bind(actor.impersonator_id())
+        .bind(json!({ "profile": profile_id, "source": { "module": "core" }, "scheduled": flags.scheduled, "savedImport": saved.id.to_string(), "counts": counts, "deleted": listed }))
+        .execute(&db.pool)
+        .await;
+    }
+    Outcome { status: status_of(error_count), counts, errors, result: Some(json) }
+}
+
+/// UID -> version the entry had right after the import (`None`: unknown, never deleted).
+async fn tracked_versions(pool: &PgPool, id: Uuid) -> Result<HashMap<String, Option<i32>>, sqlx::Error> {
+    let rows = sqlx::query("select uid, entry_version from core.saved_import_entry where saved_import_id = $1").bind(id).fetch_all(pool).await?;
+    Ok(rows.into_iter().map(|r| (r.get::<String, _>("uid"), r.get::<Option<i32>, _>("entry_version"))).collect())
+}
+
+async fn track(pool: &PgPool, id: Uuid, entries: &[SyncEntry]) -> Result<(), sqlx::Error> {
+    for e in entries {
+        sqlx::query(
+            r#"insert into core.saved_import_entry (saved_import_id, uid, seen_at, entry_version) values ($1, $2, now(), $3)
+               on conflict (saved_import_id, uid) do update set seen_at = now(), entry_version = $3"#,
+        )
+        .bind(id)
+        .bind(&e.uid)
+        .bind(e.version)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn untrack(pool: &PgPool, id: Uuid, uids: &[String]) -> Result<(), sqlx::Error> {
+    if uids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("delete from core.saved_import_entry where saved_import_id = $1 and uid = any($2)").bind(id).bind(uids).execute(pool).await?;
+    Ok(())
+}
+
+/// UIDs that another saved import of the same profile has delivered too: their source is ambiguous, they are never deleted.
+async fn claimed_by_others(pool: &PgPool, saved: &Saved, uids: &[String]) -> Result<HashSet<String>, sqlx::Error> {
+    let rows = sqlx::query(
+        r#"select e.uid from core.saved_import_entry e join core.saved_import s on s.id = e.saved_import_id
+           where s.profile = $1 and s.id <> $2 and e.uid = any($3)"#,
+    )
+    .bind(&saved.profile)
+    .bind(saved.id)
+    .bind(uids)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.get("uid")).collect())
+}
+
+async fn store_outcome(pool: &PgPool, id: Uuid, trigger: &str, outcome: &Outcome) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"update core.saved_import
+           set last_run_at = now(), last_trigger = $2, last_status = $3, last_counts = $4, last_errors = $5
+           where id = $1"#,
+    )
+    .bind(id)
+    .bind(trigger)
+    .bind(outcome.status)
+    .bind(&outcome.counts)
+    .bind(Value::Array(outcome.errors.clone()))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The job body: every due schedule, one after the other; a saved import that fails does not stop the others.
+pub async fn run_due(db: &Db, config: &Config) -> anyhow::Result<String> {
+    let Some(runners) = RUNNERS.get() else {
+        return Ok("import schedules: no runners registered".into());
+    };
+    let rows = sqlx::query(
+        r#"select id, profile, mapping, options, url, delete_missing, schedule_enabled, rhythm, weekday, hour, configured_by,
+                  updated_at, last_run_at, last_status, last_trigger
+           from core.saved_import where schedule_enabled"#,
+    )
+    .fetch_all(&db.pool)
+    .await?;
+    let now = Utc::now();
+    let (mut ran, mut failed) = (0, 0);
+    for row in rows {
+        let saved = saved_of(&row);
+        let state = DueState {
+            enabled: true,
+            rhythm: Rhythm::parse(&row.get::<String, _>("rhythm")).unwrap_or(Rhythm::Weekly),
+            weekday: row.get::<i16, _>("weekday") as u32,
+            hour: row.get::<i16, _>("hour") as u32,
+            updated_at: row.get("updated_at"),
+            last_run_at: row.get("last_run_at"),
+            last_status: row.get("last_status"),
+            last_trigger: row.get("last_trigger"),
+        };
+        if !is_due(&state, now) {
+            continue;
+        }
+        let Some(_guard) = RunGuard::acquire(&saved.id.to_string()) else { continue };
+        let configured_by: String = row.get("configured_by");
+        let flags = RunFlags { dry_run: false, delete_missing: saved.delete_missing, confirm: false, scheduled: true };
+        let outcome = match load_actor(&db.pool, &configured_by).await {
+            Some(actor) => execute(db, config, runners, &saved, flags, actor).await,
+            None => Outcome::failed("imports.schedule.permissionLost"),
+        };
+        if let Err(e) = store_outcome(&db.pool, saved.id, "schedule", &outcome).await {
+            tracing::error!(saved_import = %saved.id, error = %e, "could not store the result of a scheduled import");
+        }
+        ran += 1;
+        if outcome.status == "failed" {
+            failed += 1;
+        }
+        tracing::info!(saved_import = %saved.id, profile = %saved.profile, status = outcome.status, counts = %outcome.counts, "scheduled import");
+    }
+    Ok(format!("import schedules: {ran} run, {failed} failed"))
 }
 
 fn limit_text(text: &str) -> String {
@@ -292,156 +722,6 @@ async fn load_actor(pool: &PgPool, user_id: &str) -> Option<AuthedUser> {
     })
 }
 
-/// Loads the calendar and applies the import for the stored schedule of `profile`, acting as `actor`.
-async fn run_import(db: &Db, config: &Config, runners: &ImportRunners, profile_id: &str, encrypted: &str, actor: AuthedUser) -> Outcome {
-    let Some(profile) = catalog().into_iter().find(|p| p.get("id").and_then(Value::as_str) == Some(profile_id)) else {
-        return Outcome::failed("imports.unknownProfile");
-    };
-    let Some(mapping) = calendar_mapping(&profile) else {
-        return Outcome::failed("imports.unknownProfile");
-    };
-    let permission = import_lookups::profile_permission(profile_id);
-    if permission.map(|p| !actor.permissions.contains_key(p)).unwrap_or(true) {
-        return Outcome::failed("imports.schedule.permissionLost");
-    }
-    if profile.get("lockedInTestStage").and_then(Value::as_bool).unwrap_or(false) && config.stage == "test" {
-        return Outcome::failed("imports.lockedInTestStage");
-    }
-    let Some(runner) = runners.get(profile_id) else {
-        return Outcome::failed("imports.unknownProfile");
-    };
-    let Some(address) = server_key(config.secret_key.as_deref()).and_then(|key| decrypt_secret(encrypted, &key)) else {
-        return Outcome::failed("imports.schedule.addressUnreadable");
-    };
-    // Of a fetch error only the code and the host or status are kept: nothing of the path or query (the token).
-    let fetched = match fetch_calendar(&address).await {
-        Ok(f) => f,
-        Err(e) => {
-            let mut outcome = Outcome::failed(e.code);
-            if let Some(params) = e.params.as_ref().and_then(Value::as_object) {
-                let kept: serde_json::Map<String, Value> =
-                    params.iter().filter(|(k, _)| matches!(k.as_str(), "host" | "status")).map(|(k, v)| (k.clone(), v.clone())).collect();
-                if !kept.is_empty() {
-                    outcome.errors[0]["params"] = Value::Object(kept);
-                }
-            }
-            return outcome;
-        }
-    };
-    let table = parse_ics(&fetched.text);
-    let columns: Vec<(String, usize)> = mapping
-        .iter()
-        .filter_map(|(key, column)| {
-            let column = column.as_ref()?;
-            Some((key.clone(), table.headers.iter().position(|h| h == column)?))
-        })
-        .collect();
-    let rows: Vec<ImportRow> = table
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(index, cells)| ImportRow {
-            row: index as u32 + 2,
-            values: columns.iter().map(|(key, i)| (key.clone(), cells.get(*i).cloned().unwrap_or_default())).collect(),
-        })
-        .collect();
-    let remembered = match import_lookups::active_remembered(&db.pool, "core.import_mapping").await {
-        Ok(r) => r,
-        Err(_) => return Outcome::failed("imports.schedule.failed"),
-    };
-    let input = ImportRunInput {
-        dry_run: false,
-        options: HashMap::new(),
-        mappings: HashMap::new(),
-        demo_data: false,
-        user: actor.clone(),
-        source: ImportSource::core(),
-        remembered: Some(remembered),
-        events: EventContext::new(db.clone(), std::sync::Arc::new(config.clone())),
-    };
-    match runner.run(&db.pool, rows, input).await {
-        Ok(result) => {
-            let json = result.to_json();
-            let errors = errors_of(&result.rows);
-            let error_count = result.counts.get("error").copied().unwrap_or(0);
-            let counts = json.get("counts").cloned().unwrap_or(json!({}));
-            let _ = sqlx::query(
-                r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-                   values ($1, now(), $2, null, 'imports.applied', $3)"#,
-            )
-            .bind(Uuid::now_v7())
-            .bind(actor.id.to_string())
-            .bind(json!({ "profile": profile_id, "source": { "module": "core" }, "scheduled": true, "counts": counts }))
-            .execute(&db.pool)
-            .await;
-            Outcome { status: status_of(error_count), counts, errors }
-        }
-        Err((_, code)) => Outcome::failed(code),
-    }
-}
-
-async fn store_outcome(pool: &PgPool, profile: &str, trigger: &str, outcome: &Outcome) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        r#"update core.import_schedule
-           set last_run_at = now(), last_trigger = $2, last_status = $3, last_counts = $4, last_errors = $5
-           where profile = $1"#,
-    )
-    .bind(profile)
-    .bind(trigger)
-    .bind(outcome.status)
-    .bind(&outcome.counts)
-    .bind(Value::Array(outcome.errors.clone()))
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-/// The job body: every due schedule, one after the other; a schedule that fails does not stop the others.
-pub async fn run_due(db: &Db, config: &Config) -> anyhow::Result<String> {
-    let Some(runners) = RUNNERS.get() else {
-        return Ok("import schedules: no runners registered".into());
-    };
-    let rows = sqlx::query(
-        r#"select profile, enabled, rhythm, weekday, hour, url, configured_by, updated_at, last_run_at, last_status, last_trigger
-           from core.import_schedule where enabled"#,
-    )
-    .fetch_all(&db.pool)
-    .await?;
-    let now = Utc::now();
-    let (mut ran, mut failed) = (0, 0);
-    for row in rows {
-        let profile: String = row.get("profile");
-        let state = DueState {
-            enabled: true,
-            rhythm: Rhythm::parse(&row.get::<String, _>("rhythm")).unwrap_or(Rhythm::Weekly),
-            weekday: row.get::<i16, _>("weekday") as u32,
-            hour: row.get::<i16, _>("hour") as u32,
-            updated_at: row.get("updated_at"),
-            last_run_at: row.get("last_run_at"),
-            last_status: row.get("last_status"),
-            last_trigger: row.get("last_trigger"),
-        };
-        if !is_due(&state, now) {
-            continue;
-        }
-        let Some(_guard) = RunGuard::acquire(&profile) else { continue };
-        let url: String = row.get("url");
-        let configured_by: String = row.get("configured_by");
-        let outcome = match load_actor(&db.pool, &configured_by).await {
-            Some(actor) => run_import(db, config, runners, &profile, &url, actor).await,
-            None => Outcome::failed("imports.schedule.permissionLost"),
-        };
-        if let Err(e) = store_outcome(&db.pool, &profile, "schedule", &outcome).await {
-            tracing::error!(profile = %profile, error = %e, "could not store the result of a scheduled import");
-        }
-        ran += 1;
-        if outcome.status == "failed" {
-            failed += 1;
-        }
-        tracing::info!(profile = %profile, status = outcome.status, counts = %outcome.counts, "scheduled import");
-    }
-    Ok(format!("import schedules: {ran} run, {failed} failed"))
-}
 
 // ----- Routes -----
 
@@ -452,9 +732,10 @@ struct State_ {
 
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
-        .route("/api/core/imports/schedules", get(list))
-        .route("/api/core/imports/schedules/{profile}", axum::routing::put(save).delete(remove))
-        .route("/api/core/imports/schedules/{profile}/run", post(run_now))
+        .route("/api/core/imports/saved", get(list).post(create))
+        .route("/api/core/imports/saved/{id}", axum::routing::put(update).delete(remove))
+        .route("/api/core/imports/saved/{id}/preview", post(preview))
+        .route("/api/core/imports/saved/{id}/run", post(run_now))
         .with_state(State_ { auth })
 }
 
@@ -482,32 +763,42 @@ fn iso(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-async fn item(pool: &PgPool, profile: &Value, test_stage: bool) -> ApiResult<Value> {
-    let id = profile.get("id").and_then(Value::as_str).unwrap_or("");
-    let locked = profile.get("lockedInTestStage").and_then(Value::as_bool).unwrap_or(false) && test_stage;
-    let row = sqlx::query(
-        r#"select s.enabled, s.rhythm, s.weekday, s.hour, s.display, s.updated_at, s.last_run_at, s.last_trigger,
-                  s.last_status, s.last_counts, s.last_errors, u.display_name as configured_by
-           from core.import_schedule s left join core."user" u on u.id::text = s.configured_by
-           where s.profile = $1"#,
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
-    let mut out = json!({ "profile": id, "name": profile.get("name").cloned().unwrap_or(Value::Null), "lockedInTestStage": locked, "schedule": null, "lastRun": null });
-    let Some(row) = row else { return Ok(out) };
+const SELECT: &str = r#"select s.id, s.name, s.profile, s.mapping, s.options, s.url, s.display, s.delete_missing, s.schedule_enabled,
+       s.rhythm, s.weekday, s.hour, s.created_at, s.updated_at, s.last_run_at, s.last_trigger, s.last_status, s.last_counts,
+       s.last_errors, u.display_name as configured_by,
+       (select count(*) from core.saved_import_entry e where e.saved_import_id = s.id) as tracked
+       from core.saved_import s left join core."user" u on u.id::text = s.configured_by"#;
+
+fn supports_sync(profile: &str) -> bool {
+    RUNNERS.get().and_then(|r| r.get(profile)).map(|r| r.supports_sync()).unwrap_or(false)
+}
+
+fn item(row: &sqlx::postgres::PgRow, test_stage: bool) -> Value {
+    let id: String = row.get("profile");
+    let profile = catalog().into_iter().find(|p| p.get("id").and_then(Value::as_str) == Some(id.as_str()));
+    let locked = profile.as_ref().and_then(|p| p.get("lockedInTestStage").and_then(Value::as_bool)).unwrap_or(false) && test_stage;
     let rhythm = Rhythm::parse(&row.get::<String, _>("rhythm")).unwrap_or(Rhythm::Weekly);
     let (weekday, hour) = (row.get::<i16, _>("weekday") as u32, row.get::<i16, _>("hour") as u32);
-    let enabled: bool = row.get("enabled");
-    out["schedule"] = json!({
-        "enabled": enabled,
-        "rhythm": rhythm.as_str(),
-        "weekday": weekday,
-        "hour": hour,
+    let enabled: bool = row.get("schedule_enabled");
+    let mut out = json!({
+        "id": row.get::<Uuid, _>("id").to_string(),
+        "name": row.get::<String, _>("name"),
+        "profile": id,
+        "profileName": profile.as_ref().and_then(|p| p.get("name").cloned()).unwrap_or(Value::Null),
+        "lockedInTestStage": locked,
+        "supportsDeletion": supports_sync(&row.get::<String, _>("profile")),
+        "mapping": row.get::<Value, _>("mapping"),
+        "options": row.get::<Value, _>("options"),
+        "deleteMissing": row.get::<bool, _>("delete_missing"),
+        // Scheme and host only: the full address may contain a secret token.
         "display": row.get::<String, _>("display"),
         "configuredBy": row.get::<Option<String>, _>("configured_by"),
+        "createdAt": iso(row.get("created_at")),
         "updatedAt": iso(row.get("updated_at")),
-        "nextRunAt": enabled.then(|| iso(next_slot(Utc::now(), rhythm, weekday, hour))),
+        "trackedEntries": row.get::<i64, _>("tracked"),
+        "schedule": { "enabled": enabled, "rhythm": rhythm.as_str(), "weekday": weekday, "hour": hour,
+                      "nextRunAt": enabled.then(|| iso(next_slot(Utc::now(), rhythm, weekday, hour))) },
+        "lastRun": null,
     });
     if let Some(at) = row.get::<Option<DateTime<Utc>>, _>("last_run_at") {
         out["lastRun"] = json!({
@@ -518,33 +809,81 @@ async fn item(pool: &PgPool, profile: &Value, test_stage: bool) -> ApiResult<Val
             "errors": row.get::<Value, _>("last_errors"),
         });
     }
-    Ok(out)
+    out
+}
+
+async fn load_item(pool: &PgPool, id: Uuid, test_stage: bool) -> ApiResult<Value> {
+    let row = sqlx::query(&format!("{SELECT} where s.id = $1")).bind(id).fetch_optional(pool).await?;
+    row.map(|r| item(&r, test_stage)).ok_or_else(|| ForgaError::new(StatusCode::NOT_FOUND, "imports.saved.notFound"))
+}
+
+/// A saved import the user may manage (its profile right is held), or 404.
+async fn load_owned(state: &State_, user: &AuthedUser, id: Uuid) -> ApiResult<(sqlx::postgres::PgRow, Value)> {
+    let row = sqlx::query(&format!("{SELECT} where s.id = $1"))
+        .bind(id)
+        .fetch_optional(&state.auth.db.pool)
+        .await?
+        .ok_or_else(|| ForgaError::new(StatusCode::NOT_FOUND, "imports.saved.notFound"))?;
+    let profile = check_profile(user, &row.get::<String, _>("profile")).map_err(|e| if e.status == StatusCode::NOT_FOUND { ForgaError::new(StatusCode::NOT_FOUND, "imports.saved.notFound") } else { e })?;
+    Ok((row, profile))
 }
 
 async fn list(State(state): State<State_>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let user = guard::require_user(&state.auth, &jar, &headers).await?;
     let test_stage = state.auth.config.stage == "test";
-    let mut items = Vec::new();
-    for profile in calendar_profiles() {
-        let id = profile.get("id").and_then(Value::as_str).unwrap_or("");
-        if import_lookups::profile_permission(id).map(|p| import_lookups::holds(&user, p)).unwrap_or(false) {
-            items.push(item(&state.auth.db.pool, &profile, test_stage).await?);
-        }
-    }
-    if items.is_empty() {
+    let held: Vec<Value> = calendar_profiles()
+        .into_iter()
+        .filter(|p| {
+            let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+            import_lookups::profile_permission(id).map(|perm| import_lookups::holds(&user, perm)).unwrap_or(false)
+        })
+        .collect();
+    if held.is_empty() {
         return Err(unknown());
     }
-    Ok(Json(json!({ "canStore": server_key(state.auth.config.secret_key.as_deref()).is_some(), "items": items })))
+    let ids: Vec<String> = held.iter().filter_map(|p| p.get("id").and_then(Value::as_str).map(str::to_string)).collect();
+    let rows = sqlx::query(&format!("{SELECT} where s.profile = any($1) order by lower(s.name)")).bind(&ids).fetch_all(&state.auth.db.pool).await?;
+    let profiles: Vec<Value> = held
+        .iter()
+        .map(|p| {
+            let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+            json!({ "profile": id, "defaultMapping": calendar_mapping(p), "supportsDeletion": supports_sync(id) })
+        })
+        .collect();
+    Ok(Json(json!({
+        "canStore": server_key(state.auth.config.secret_key.as_deref()).is_some(),
+        "calendarColumns": ICS_HEADERS,
+        "profiles": profiles,
+        "items": rows.iter().map(|r| item(r, test_stage)).collect::<Vec<_>>(),
+    })))
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SaveBody {
-    url: Option<String>,
+struct ScheduleBody {
     enabled: bool,
     rhythm: String,
     weekday: i16,
     hour: i16,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedBody {
+    name: String,
+    /// Only when creating.
+    profile: Option<String>,
+    mapping: HashMap<String, Option<String>>,
+    #[serde(default)]
+    options: HashMap<String, bool>,
+    /// A new address; without one the stored address stays (required when creating, unless `remembered_address`).
+    url: Option<String>,
+    /// Take the address the user remembered for the table import.
+    #[serde(default)]
+    remembered_address: bool,
+    #[serde(default)]
+    delete_missing: bool,
+    schedule: Option<ScheduleBody>,
 }
 
 async fn audit(pool: &PgPool, user: &AuthedUser, action: &str, details: Value) -> ApiResult<()> {
@@ -562,121 +901,255 @@ async fn audit(pool: &PgPool, user: &AuthedUser, action: &str, details: Value) -
     Ok(())
 }
 
-async fn save(
-    State(state): State<State_>,
-    jar: CookieJar,
-    headers: HeaderMap,
-    Path(profile_id): Path<String>,
-    Json(body): Json<SaveBody>,
-) -> ApiResult<Json<Value>> {
-    let user = guard::require_user(&state.auth, &jar, &headers).await?;
-    guard::require_csrf_for(&user, &headers)?;
-    let profile = check_profile(&user, &profile_id)?;
-    let rhythm = Rhythm::parse(&body.rhythm).ok_or_else(|| ForgaError::bad_request("imports.schedule.invalid"))?;
-    if !(1..=7).contains(&body.weekday) || !(0..=23).contains(&body.hour) {
+/// The mapping (only fields of the profile, only calendar columns, required fields mapped) and the options (only known).
+fn clean_definition(profile: &Value, body: &SavedBody) -> ApiResult<(HashMap<String, Option<String>>, HashMap<String, bool>)> {
+    let fields = profile.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut mapping = HashMap::new();
+    for field in &fields {
+        let key = field.get("key").and_then(Value::as_str).unwrap_or("");
+        let column = body.mapping.get(key).cloned().flatten().filter(|c| !c.is_empty());
+        if let Some(column) = &column {
+            if !ICS_HEADERS.contains(&column.as_str()) {
+                return Err(ForgaError::bad_request("imports.unknownColumn"));
+            }
+        } else if field.get("required").and_then(Value::as_bool).unwrap_or(false) {
+            return Err(ForgaError::bad_request("imports.requiredFieldUnmapped"));
+        }
+        mapping.insert(key.to_string(), column);
+    }
+    let known: HashSet<&str> = profile.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(|o| o.get("key").and_then(Value::as_str)).collect();
+    let options = body.options.iter().filter(|(k, _)| known.contains(k.as_str())).map(|(k, v)| (k.clone(), *v)).collect();
+    Ok((mapping, options))
+}
+
+fn clean_schedule(body: &SavedBody) -> ApiResult<(bool, Rhythm, i16, i16)> {
+    let Some(s) = &body.schedule else { return Ok((false, Rhythm::Weekly, 1, 6)) };
+    let rhythm = Rhythm::parse(&s.rhythm).ok_or_else(|| ForgaError::bad_request("imports.schedule.invalid"))?;
+    if !(1..=7).contains(&s.weekday) || !(0..=23).contains(&s.hour) {
         return Err(ForgaError::bad_request("imports.schedule.invalid"));
     }
-    let pool = &state.auth.db.pool;
-    let existing: Option<String> = sqlx::query_scalar("select url from core.import_schedule where profile = $1")
-        .bind(&profile_id)
-        .fetch_optional(pool)
-        .await?;
-    let new_url = body.url.as_deref().map(str::trim).filter(|u| !u.is_empty());
-    let (encrypted, display) = match (new_url, existing) {
-        (Some(address), _) => {
-            let key = server_key(state.auth.config.secret_key.as_deref())
-                .ok_or_else(|| ForgaError::bad_request("imports.schedule.cannotStore"))?;
-            let display = display_url(address).map_err(|e| ForgaError::bad_request(e.code))?;
-            let encrypted = encrypt_secret(address, &key)
-                .ok_or_else(|| ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal.error"))?;
-            (Some(encrypted), Some(display))
-        }
-        (None, Some(_)) => (None, None),
-        (None, None) => return Err(ForgaError::bad_request("imports.schedule.addressRequired")),
-    };
-    // Every save starts the schedule anew (`updated_at`): a slot that has passed is not made up for.
-    let changed = encrypted.is_some();
-    if let (Some(encrypted), Some(display)) = (encrypted, display) {
-        sqlx::query(
-            r#"insert into core.import_schedule (profile, enabled, rhythm, weekday, hour, url, display, configured_by, updated_at)
-               values ($1, $2, $3, $4, $5, $6, $7, $8, now())
-               on conflict (profile) do update set enabled = $2, rhythm = $3, weekday = $4, hour = $5, url = $6,
-                 display = $7, configured_by = $8, updated_at = now()"#,
-        )
-        .bind(&profile_id)
-        .bind(body.enabled)
-        .bind(rhythm.as_str())
-        .bind(body.weekday)
-        .bind(body.hour)
-        .bind(encrypted)
-        .bind(display)
-        .bind(user.id.to_string())
-        .execute(pool)
-        .await?;
-    } else {
-        sqlx::query(
-            r#"update core.import_schedule set enabled = $2, rhythm = $3, weekday = $4, hour = $5, configured_by = $6, updated_at = now()
-               where profile = $1"#,
-        )
-        .bind(&profile_id)
-        .bind(body.enabled)
-        .bind(rhythm.as_str())
-        .bind(body.weekday)
-        .bind(body.hour)
-        .bind(user.id.to_string())
-        .execute(pool)
-        .await?;
+    Ok((s.enabled, rhythm, s.weekday, s.hour))
+}
+
+fn clean_name(body: &SavedBody) -> ApiResult<String> {
+    let name = body.name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 120 {
+        return Err(ForgaError::bad_request("imports.saved.invalidName"));
     }
+    Ok(name)
+}
+
+/// New address (encrypted, display) from the body, from the remembered address of the user, or `None` to keep the stored one.
+async fn address_of(state: &State_, user: &AuthedUser, body: &SavedBody) -> ApiResult<Option<(String, String)>> {
+    let key = || server_key(state.auth.config.secret_key.as_deref()).ok_or_else(|| ForgaError::bad_request("imports.schedule.cannotStore"));
+    if let Some(address) = body.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        let display = display_url(address).map_err(|e| ForgaError::bad_request(e.code))?;
+        calendar_url(address).map_err(|e| ForgaError::bad_request(e.code))?;
+        let encrypted = encrypt_secret(address, &key()?).ok_or_else(|| ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal.error"))?;
+        return Ok(Some((encrypted, display)));
+    }
+    if body.remembered_address {
+        key()?;
+        let row = sqlx::query("select url, display from core.import_url where user_id = $1")
+            .bind(user.id.to_string())
+            .fetch_optional(&state.auth.db.pool)
+            .await?
+            .ok_or_else(|| ForgaError::new(StatusCode::NOT_FOUND, "imports.urlNotRemembered"))?;
+        return Ok(Some((row.get("url"), row.get("display"))));
+    }
+    Ok(None)
+}
+
+async fn name_taken(pool: &PgPool, name: &str, except: Option<Uuid>) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar::<_, bool>("select exists (select 1 from core.saved_import where lower(name) = lower($1) and ($2::uuid is null or id <> $2))")
+        .bind(name)
+        .bind(except)
+        .fetch_one(pool)
+        .await?)
+}
+
+fn check_deletion_allowed(profile: &str, delete_missing: bool) -> ApiResult<()> {
+    if delete_missing && !supports_sync(profile) {
+        return Err(ForgaError::bad_request("imports.saved.deletionUnsupported"));
+    }
+    Ok(())
+}
+
+async fn create(State(state): State<State_>, jar: CookieJar, headers: HeaderMap, Json(body): Json<SavedBody>) -> ApiResult<(StatusCode, Json<Value>)> {
+    let user = guard::require_user(&state.auth, &jar, &headers).await?;
+    guard::require_csrf_for(&user, &headers)?;
+    let profile_id = body.profile.clone().ok_or_else(unknown)?;
+    let profile = check_profile(&user, &profile_id)?;
+    let name = clean_name(&body)?;
+    let (mapping, options) = clean_definition(&profile, &body)?;
+    let (enabled, rhythm, weekday, hour) = clean_schedule(&body)?;
+    check_deletion_allowed(&profile_id, body.delete_missing)?;
+    let (encrypted, display) = address_of(&state, &user, &body).await?.ok_or_else(|| ForgaError::bad_request("imports.schedule.addressRequired"))?;
+    let pool = &state.auth.db.pool;
+    if name_taken(pool, &name, None).await? {
+        return Err(ForgaError::new(StatusCode::CONFLICT, "imports.saved.nameTaken"));
+    }
+    let id = Uuid::now_v7();
+    sqlx::query(
+        r#"insert into core.saved_import (id, name, profile, mapping, options, url, display, delete_missing, schedule_enabled,
+                                          rhythm, weekday, hour, configured_by, created_at, updated_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now())"#,
+    )
+    .bind(id)
+    .bind(&name)
+    .bind(&profile_id)
+    .bind(json!(mapping))
+    .bind(json!(options))
+    .bind(encrypted)
+    .bind(display)
+    .bind(body.delete_missing)
+    .bind(enabled)
+    .bind(rhythm.as_str())
+    .bind(weekday)
+    .bind(hour)
+    .bind(user.id.to_string())
+    .execute(pool)
+    .await?;
     audit(
         pool,
         &user,
-        "imports.schedule-saved",
-        json!({ "profile": profile_id, "enabled": body.enabled, "rhythm": rhythm.as_str(), "weekday": body.weekday, "hour": body.hour, "addressChanged": changed, "configuredBy": user.id.to_string() }),
+        "imports.saved-import-created",
+        json!({ "id": id.to_string(), "name": name, "profile": profile_id, "deleteMissing": body.delete_missing, "scheduleEnabled": enabled, "rhythm": rhythm.as_str(), "weekday": weekday, "hour": hour }),
     )
     .await?;
-    Ok(Json(item(pool, &profile, state.auth.config.stage == "test").await?))
+    Ok((StatusCode::CREATED, Json(load_item(pool, id, state.auth.config.stage == "test").await?)))
 }
 
-async fn remove(
+async fn update(
     State(state): State<State_>,
     jar: CookieJar,
     headers: HeaderMap,
-    Path(profile_id): Path<String>,
-) -> ApiResult<StatusCode> {
+    Path(id): Path<Uuid>,
+    Json(body): Json<SavedBody>,
+) -> ApiResult<Json<Value>> {
     let user = guard::require_user(&state.auth, &jar, &headers).await?;
     guard::require_csrf_for(&user, &headers)?;
-    check_profile(&user, &profile_id)?;
+    let (row, profile) = load_owned(&state, &user, id).await?;
+    let profile_id: String = row.get("profile");
+    let name = clean_name(&body)?;
+    let (mapping, options) = clean_definition(&profile, &body)?;
+    let (enabled, rhythm, weekday, hour) = clean_schedule(&body)?;
+    check_deletion_allowed(&profile_id, body.delete_missing)?;
+    let address = address_of(&state, &user, &body).await?;
     let pool = &state.auth.db.pool;
-    let n = sqlx::query("delete from core.import_schedule where profile = $1").bind(&profile_id).execute(pool).await?.rows_affected();
-    if n > 0 {
-        audit(pool, &user, "imports.schedule-removed", json!({ "profile": profile_id })).await?;
+    if name_taken(pool, &name, Some(id)).await? {
+        return Err(ForgaError::new(StatusCode::CONFLICT, "imports.saved.nameTaken"));
     }
+    // A changed mapping or address means another calendar view: what was delivered before no longer says what is gone now.
+    let reset = address.is_some() || row.get::<Value, _>("mapping") != json!(mapping);
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        r#"update core.saved_import set name = $2, mapping = $3, options = $4, delete_missing = $5, schedule_enabled = $6,
+               rhythm = $7, weekday = $8, hour = $9, configured_by = $10, updated_at = now() where id = $1"#,
+    )
+    .bind(id)
+    .bind(&name)
+    .bind(json!(mapping))
+    .bind(json!(options))
+    .bind(body.delete_missing)
+    .bind(enabled)
+    .bind(rhythm.as_str())
+    .bind(weekday)
+    .bind(hour)
+    .bind(user.id.to_string())
+    .execute(&mut *tx)
+    .await?;
+    let changed = address.is_some();
+    if let Some((encrypted, display)) = address {
+        sqlx::query("update core.saved_import set url = $2, display = $3 where id = $1").bind(id).bind(encrypted).bind(display).execute(&mut *tx).await?;
+    }
+    if reset {
+        sqlx::query("delete from core.saved_import_entry where saved_import_id = $1").bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    audit(
+        pool,
+        &user,
+        "imports.saved-import-updated",
+        json!({ "id": id.to_string(), "name": name, "profile": profile_id, "deleteMissing": body.delete_missing, "scheduleEnabled": enabled, "rhythm": rhythm.as_str(), "weekday": weekday, "hour": hour, "addressChanged": changed, "mappingChanged": reset }),
+    )
+    .await?;
+    Ok(Json(load_item(pool, id, state.auth.config.stage == "test").await?))
+}
+
+async fn remove(State(state): State<State_>, jar: CookieJar, headers: HeaderMap, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let user = guard::require_user(&state.auth, &jar, &headers).await?;
+    guard::require_csrf_for(&user, &headers)?;
+    let (row, _) = load_owned(&state, &user, id).await?;
+    sqlx::query("delete from core.saved_import where id = $1").bind(id).execute(&state.auth.db.pool).await?;
+    audit(&state.auth.db.pool, &user, "imports.saved-import-removed", json!({ "id": id.to_string(), "name": row.get::<String, _>("name"), "profile": row.get::<String, _>("profile") })).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunBody {
+    /// Delete removed entries in this run, whatever the saved setting says.
+    delete_missing: Option<bool>,
+    /// Confirm a deletion above the limit (only after the preview showed it).
+    #[serde(default)]
+    confirm_deletions: bool,
+}
+
+async fn preview(
+    State(state): State<State_>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    body: Option<Json<RunBody>>,
+) -> ApiResult<Json<Value>> {
+    let user = guard::require_user(&state.auth, &jar, &headers).await?;
+    guard::require_csrf_for(&user, &headers)?;
+    let (row, _) = load_owned(&state, &user, id).await?;
+    let outcome = run_manual(&state, &user, &row, body.map(|b| b.0).unwrap_or_default(), true).await?;
+    outcome.result.clone().map(Json).ok_or_else(|| failure(&outcome))
+}
+
+fn failure(outcome: &Outcome) -> ForgaError {
+    let first = outcome.errors.first();
+    let code = first.and_then(|e| e.get("code")).and_then(Value::as_str).unwrap_or("imports.schedule.failed").to_string();
+    let error = ForgaError::bad_request(&code);
+    match first.and_then(|e| e.get("params")) {
+        Some(params) => error.with_params(params.clone()),
+        None => error,
+    }
+}
+
+async fn run_manual(state: &State_, user: &AuthedUser, row: &sqlx::postgres::PgRow, body: RunBody, dry_run: bool) -> ApiResult<Outcome> {
+    let saved = saved_of(row);
+    let runners = RUNNERS.get().ok_or_else(unknown)?;
+    let delete_missing = body.delete_missing.unwrap_or(saved.delete_missing);
+    check_deletion_allowed(&saved.profile, delete_missing)?;
+    let _guard = RunGuard::acquire(&saved.id.to_string()).ok_or_else(|| ForgaError::new(StatusCode::CONFLICT, "imports.schedule.running"))?;
+    let flags = RunFlags { dry_run, delete_missing, confirm: body.confirm_deletions, scheduled: false };
+    let outcome = execute(&state.auth.db, &state.auth.config, runners, &saved, flags, user.clone()).await;
+    if !dry_run {
+        if let Err(e) = store_outcome(&state.auth.db.pool, saved.id, "manual", &outcome).await {
+            tracing::error!(saved_import = %saved.id, error = %e, "could not store the result of a manual import run");
+        }
+    }
+    Ok(outcome)
 }
 
 async fn run_now(
     State(state): State<State_>,
     jar: CookieJar,
     headers: HeaderMap,
-    Path(profile_id): Path<String>,
+    Path(id): Path<Uuid>,
+    body: Option<Json<RunBody>>,
 ) -> ApiResult<Json<Value>> {
     let user = guard::require_user(&state.auth, &jar, &headers).await?;
     guard::require_csrf_for(&user, &headers)?;
-    let profile = check_profile(&user, &profile_id)?;
-    let pool = &state.auth.db.pool;
-    let url: String = sqlx::query_scalar("select url from core.import_schedule where profile = $1")
-        .bind(&profile_id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| ForgaError::new(StatusCode::NOT_FOUND, "imports.schedule.notFound"))?;
-    let runners = RUNNERS.get().ok_or_else(unknown)?;
-    let _guard = RunGuard::acquire(&profile_id).ok_or_else(|| ForgaError::new(StatusCode::CONFLICT, "imports.schedule.running"))?;
-    let outcome = run_import(&state.auth.db, &state.auth.config, runners, &profile_id, &url, user).await;
-    if let Err(e) = store_outcome(pool, &profile_id, "manual", &outcome).await {
-        tracing::error!(profile = %profile_id, error = %e, "could not store the result of a manual import run");
-    }
-    Ok(Json(item(pool, &profile, state.auth.config.stage == "test").await?))
+    let (row, _) = load_owned(&state, &user, id).await?;
+    run_manual(&state, &user, &row, body.map(|b| b.0).unwrap_or_default(), false).await?;
+    Ok(Json(load_item(&state.auth.db.pool, id, state.auth.config.stage == "test").await?))
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -776,5 +1249,108 @@ mod tests {
         assert_eq!(errors[0]["params"]["title"].as_str().unwrap().chars().count(), 200);
         assert_eq!(status_of(3), "partial");
         assert_eq!(status_of(0), "ok");
+    }
+
+    fn entry(uid: &str, from: DateTime<Utc>) -> SyncEntry {
+        SyncEntry { uid: uid.into(), from, label: uid.into(), version: 1 }
+    }
+
+    fn uids(list: &[&str]) -> HashSet<String> {
+        list.iter().map(|u| u.to_string()).collect()
+    }
+
+    const NOW: fn() -> DateTime<Utc> = || Utc.with_ymd_and_hms(2026, 12, 9, 12, 0, 0).unwrap();
+
+    fn future(day: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2027, 1, day, 6, 0, 0).unwrap()
+    }
+
+    fn tracked(n: u32) -> Vec<SyncEntry> {
+        (1..=n).map(|i| entry(&format!("e{i}"), future(i))).collect()
+    }
+
+    fn all_but(n: u32, missing: &[u32]) -> HashSet<String> {
+        (1..=n).filter(|i| !missing.contains(i)).map(|i| format!("e{i}")).collect()
+    }
+
+    #[test]
+    fn deletes_what_the_tracked_entries_lack_in_the_feed() {
+        let plan = plan_deletions(&tracked(20), &all_but(20, &[3]), Some(future(1)), false, NOW(), false);
+        assert_eq!(plan.refusal, None);
+        assert_eq!(plan.to_delete().iter().map(|e| e.uid.as_str()).collect::<Vec<_>>(), vec!["e3"]);
+    }
+
+    #[test]
+    fn an_empty_or_unreadable_feed_never_deletes_not_even_with_confirmation() {
+        for confirmed in [false, true] {
+            let plan = plan_deletions(&tracked(20), &HashSet::new(), None, false, NOW(), confirmed);
+            assert_eq!(plan.refusal, Some(Refusal::EmptyFeed));
+            assert!(plan.to_delete().is_empty());
+            // Events without a readable begin: no window.
+            let plan = plan_deletions(&tracked(20), &uids(&["e1"]), None, false, NOW(), confirmed);
+            assert_eq!(plan.refusal, Some(Refusal::EmptyFeed));
+        }
+    }
+
+    #[test]
+    fn recurring_events_in_the_feed_stop_the_deletion() {
+        let plan = plan_deletions(&tracked(20), &all_but(20, &[3]), Some(future(1)), true, NOW(), true);
+        assert_eq!(plan.refusal, Some(Refusal::RecurringEvents));
+        assert!(plan.to_delete().is_empty());
+        assert!(has_recurring_events("BEGIN:VEVENT\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT"));
+        assert!(has_recurring_events("RECURRENCE-ID:20270101T060000Z"));
+        assert!(!has_recurring_events("BEGIN:VEVENT\r\nSUMMARY:Probe RRULE\r\nEND:VEVENT"));
+    }
+
+    #[test]
+    fn entries_before_the_earliest_event_of_the_feed_and_past_entries_stay() {
+        let mut list = tracked(20);
+        list.push(entry("old", Utc.with_ymd_and_hms(2026, 6, 1, 6, 0, 0).unwrap()));
+        list.push(entry("before-feed", future(1) - Duration::days(30)));
+        // The feed starts on 2027-01-05: e1..e4 are before it and are kept although missing.
+        let feed: HashSet<String> = (5..=20).map(|i| format!("e{i}")).collect();
+        let plan = plan_deletions(&list, &feed, Some(future(5)), false, NOW(), false);
+        assert_eq!(plan.refusal, None);
+        assert!(plan.candidates.is_empty());
+        // A feed that starts long ago does not make past entries deletable.
+        let plan = plan_deletions(&list, &feed, Some(Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()), false, NOW(), false);
+        assert!(plan.candidates.iter().all(|e| e.uid != "old" && e.uid != "before-feed"));
+    }
+
+    #[test]
+    fn a_feed_that_drops_too_many_is_refused_unless_a_person_confirms() {
+        // 20 tracked: limit max(5, 25 % = 5) = 5; six missing is too many.
+        let feed = all_but(20, &[1, 2, 3, 4, 5, 6]);
+        let plan = plan_deletions(&tracked(20), &feed, Some(future(7)), false, NOW(), false);
+        // e1..e6 begin before the earliest feed event (2027-01-07), so nothing is a candidate.
+        assert!(plan.candidates.is_empty());
+        let plan = plan_deletions(&tracked(20), &feed, Some(future(1)), false, NOW(), false);
+        assert_eq!(plan.refusal, Some(Refusal::TooMany { count: 6, limit: 5 }));
+        assert!(plan.to_delete().is_empty());
+        assert_eq!(plan.candidates.len(), 6);
+        let plan = plan_deletions(&tracked(20), &feed, Some(future(1)), false, NOW(), true);
+        assert_eq!(plan.refusal, None);
+        assert_eq!(plan.to_delete().len(), 6);
+    }
+
+    #[test]
+    fn a_small_roster_is_never_deleted_completely_without_confirmation() {
+        // 8 entries: limit min(max(5, 2), 7) = 5; a feed with a single survivor would delete 7.
+        let plan = plan_deletions(&tracked(8), &all_but(8, &[1, 2, 3, 4, 5, 6, 7]), Some(future(1)), false, NOW(), false);
+        assert_eq!(plan.refusal, Some(Refusal::TooMany { count: 7, limit: 5 }));
+        // Two entries: at most one.
+        let plan = plan_deletions(&tracked(2), &uids(&["x"]), Some(future(1)), false, NOW(), false);
+        assert_eq!(plan.refusal, Some(Refusal::TooMany { count: 2, limit: 1 }));
+        // A single entry may go.
+        let plan = plan_deletions(&tracked(1), &uids(&["x"]), Some(future(1)), false, NOW(), false);
+        assert_eq!(plan.refusal, None);
+        assert_eq!(plan.to_delete().len(), 1);
+    }
+
+    #[test]
+    fn uids_of_rows_with_errors_are_in_the_feed_set_and_keep_their_entries() {
+        // The caller puts every UID of the feed into the set, whatever happened to the row.
+        let plan = plan_deletions(&tracked(20), &all_but(20, &[]), Some(future(1)), false, NOW(), false);
+        assert!(plan.candidates.is_empty());
     }
 }
