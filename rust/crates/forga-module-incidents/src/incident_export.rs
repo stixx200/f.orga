@@ -31,47 +31,39 @@ const EXPORT_ACCESS_AREA: &str = "incidents.export";
 
 struct ExportText {
     redacted_title: fn(&str) -> String,
-    redacted_note: &'static str,
     summary_title: fn(&str) -> String,
-    summary_note: &'static str,
     insurance_title: &'static str,
     date_only: &'static str,
     crew: &'static str,
-    crew_columns: [&'static str; 4],
+    crew_columns: [&'static str; 2],
+    crew_unassigned: &'static str,
     parties_only: &'static str,
-    narrative_note: &'static str,
-    narrative_omitted: &'static str,
     redacted_mark: &'static str,
     injured_counts: fn(i64, i64) -> String,
     insurance_intro: fn(&str, &str, &str, &str, &str, &str) -> String,
     insurance_end: fn(&str) -> String,
     insurance_end_other: fn(&str) -> String,
-    insurance_vehicles: &'static str,
-    insurance_for: &'static str,
-    insurance_no_details: &'static str,
-    place_date: &'static str,
     signer: &'static str,
     brigade_fallback: &'static str,
-    issued: fn(&str) -> String,
+    salutation: &'static str,
+    subject: fn(&str) -> String,
+    vehicles_used: fn(&str) -> String,
+    closing: &'static str,
     section_report: fn(&str) -> String,
     full_title: fn(&str) -> String,
-    full_note: fn(usize) -> String,
 }
 
 fn export_text(language: &str) -> ExportText {
     if language == "en" {
         ExportText {
             redacted_title: |d| format!("Incident report {d} (redacted)"),
-            redacted_note: "Extract without names, personal times and addresses of persons (data protection).",
             summary_title: |d| format!("Summary of incident {d}"),
-            summary_note: "Summary without personnel, times and details about persons.",
             insurance_title: "Confirmation of operation",
             date_only: "Date",
-            crew: "Crew (without names)",
-            crew_columns: ["No.", "Vehicle / standby", "Function", "BA"],
+            crew: "Personnel",
+            crew_columns: ["Vehicle / standby", "Persons"],
+            crew_unassigned: "Not assigned",
             parties_only: "Involved parties (roles only)",
-            narrative_note: "The free texts were cleaned automatically (names, addresses, phone numbers, e-mail addresses, plates). Please check before passing on.",
-            narrative_omitted: "The free texts (situation, actions, cause) are not part of this version.",
             redacted_mark: "[redacted]",
             injured_counts: |i, k| format!("Own forces injured: {i}, killed: {k}"),
             insurance_intro: |brigade, date, time, keyword, place, number| {
@@ -79,30 +71,25 @@ fn export_text(language: &str) -> ExportText {
             },
             insurance_end: |t| format!("The operation ended on the same day at {t}."),
             insurance_end_other: |d| format!("The operation ended on {d}."),
-            insurance_vehicles: "Vehicles used",
-            insurance_for: "This confirmation is issued for",
-            insurance_no_details: "The confirmation contains no details about persons and no description of the course of the operation.",
-            place_date: "Place, date",
             signer: "Commander",
             brigade_fallback: "Fire brigade",
-            issued: |d| format!("Issued on {d}"),
+            salutation: "Dear Sir or Madam,",
+            subject: |n| format!("Confirmation of operation – incident no. {n}"),
+            vehicles_used: |list| format!("The following vehicles were used: {list}."),
+            closing: "Yours faithfully,",
             section_report: |n| format!("Report {n}"),
             full_title: |d| format!("Incident {d}: full export"),
-            full_note: |n| format!("Contains {n} report(s) with all details (personnel, times, parties). Handle confidentially."),
         }
     } else {
         ExportText {
             redacted_title: |d| format!("Einsatzbericht {d} (geschwärzt)"),
-            redacted_note: "Auszug ohne Namen, personenbezogene Zeiten und Anschriften von Personen (Datenschutz).",
             summary_title: |d| format!("Kurzbericht Einsatz {d}"),
-            summary_note: "Kurzbericht ohne Personal, Zeiten und Angaben zu Personen.",
             insurance_title: "Einsatzbestätigung",
             date_only: "Datum",
-            crew: "Besatzung (ohne Namen)",
-            crew_columns: ["Nr.", "Fahrzeug / Bereitschaft", "Funktion", "AS"],
+            crew: "Einsatzkräfte",
+            crew_columns: ["Fahrzeug / Bereitschaft", "Personen"],
+            crew_unassigned: "Ohne Zuordnung",
             parties_only: "Beteiligte (nur Rollen)",
-            narrative_note: "Die Freitexte wurden automatisch bereinigt (Namen, Anschriften, Telefonnummern, E-Mail-Adressen, Kennzeichen). Bitte vor der Weitergabe prüfen.",
-            narrative_omitted: "Die Freitexte (Lage, Maßnahmen, Ursache) sind in dieser Fassung nicht enthalten.",
             redacted_mark: "[geschwärzt]",
             injured_counts: |i, k| format!("Verletzte Einsatzkräfte: {i}, getötete: {k}"),
             insurance_intro: |brigade, date, time, keyword, place, number| {
@@ -110,16 +97,14 @@ fn export_text(language: &str) -> ExportText {
             },
             insurance_end: |t| format!("Der Einsatz endete am selben Tag um {t} Uhr."),
             insurance_end_other: |d| format!("Der Einsatz endete am {d}."),
-            insurance_vehicles: "Eingesetzte Fahrzeuge",
-            insurance_for: "Diese Bestätigung wird ausgestellt für",
-            insurance_no_details: "Die Bestätigung enthält keine Angaben zu Personen und keine Beschreibung des Einsatzverlaufs.",
-            place_date: "Ort, Datum",
             signer: "Kommandant/in",
             brigade_fallback: "Feuerwehr",
-            issued: |d| format!("Ausgestellt am {d}"),
+            salutation: "Sehr geehrte Damen und Herren,",
+            subject: |n| format!("Einsatzbestätigung – Einsatz Nr. {n}"),
+            vehicles_used: |list| format!("Eingesetzt waren folgende Fahrzeuge: {list}."),
+            closing: "Mit freundlichen Grüßen",
             section_report: |n| format!("Bericht {n}"),
             full_title: |d| format!("Einsatz {d}: Vollständiger Export"),
-            full_note: |n| format!("Enthält {n} Bericht(e) mit allen Angaben (Personal, Zeiten, Beteiligte). Vertraulich behandeln."),
         }
     }
 }
@@ -428,12 +413,31 @@ fn owner_status(report: &ExportReport, t: &Texts<'_>) -> String {
     join_nonempty(&[report.owner.clone(), (if report.primary { t.primary } else { t.secondary }).to_string()], " · ")
 }
 
+/// Persons per vehicle or standby for the redacted export: vehicles of the report first (also those without persons), then the
+/// standby places, persons without a place last. No names, no times.
+fn crew_by_unit(report: &ExportReport, unassigned: &str) -> Vec<(String, usize)> {
+    let mut units: Vec<(String, usize)> = report.vehicles.iter().filter(|v| !v.is_empty()).map(|v| (v.clone(), 0)).collect();
+    let mut without_place = 0;
+    for person in &report.personnel {
+        if person.place.is_empty() {
+            without_place += 1;
+        } else if let Some(unit) = units.iter_mut().find(|(name, _)| *name == person.place) {
+            unit.1 += 1;
+        } else {
+            units.push((person.place.clone(), 1));
+        }
+    }
+    if without_place > 0 {
+        units.push((unassigned.to_string(), without_place));
+    }
+    units
+}
+
 fn redacted_content(incident: &ExportIncident, reports: &[ExportReport], language: &str, with_narrative: bool) -> Vec<Block> {
     let t = texts(language);
     let x = export_text(language);
     let mut blocks = vec![
         Block::Title((x.redacted_title)(&incident.dispatch_number)),
-        Block::Small(x.redacted_note.to_string()),
         Block::Heading(t.incident.to_string()),
         incident_facts(incident, language, coarse_location(&incident.location), true, &t, &x),
     ];
@@ -446,30 +450,15 @@ fn redacted_content(incident: &ExportIncident, reports: &[ExportReport], languag
             fact(t.alarmed_at, time(&report.alarmed_at), t.none),
             fact(t.ended_at, report.ended_at.as_deref().map(time).unwrap_or_default(), t.none),
         ]));
-        if !report.personnel.is_empty() {
+        let units = crew_by_unit(report, x.crew_unassigned);
+        if !units.is_empty() {
             blocks.push(Block::Heading(format!("{} ({})", x.crew, report.personnel.len())));
             blocks.push(Block::Table {
                 headers: x.crew_columns.iter().map(|c| c.to_string()).collect(),
-                rows: report
-                    .personnel
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        vec![
-                            (i + 1).to_string(),
-                            p.place.clone(),
-                            if p.function.is_empty() && p.guest { t.guest.to_string() } else { p.function.clone() },
-                            if p.breathing_apparatus { t.yes.to_string() } else { String::new() },
-                        ]
-                    })
-                    .collect(),
+                rows: units.into_iter().map(|(unit, persons)| vec![unit, persons.to_string()]).collect(),
             });
         }
         let ex = extra(language);
-        if !report.vehicles.is_empty() {
-            blocks.push(Block::Heading(ex.vehicles.to_string()));
-            blocks.push(Block::Bullets(report.vehicles.iter().filter(|v| !v.is_empty()).cloned().collect()));
-        }
         if !report.parties.is_empty() {
             blocks.push(Block::Heading(x.parties_only.to_string()));
             blocks.push(Block::Bullets(report.parties.iter().map(|p| role_label(&ex, &p.role).to_string()).collect()));
@@ -477,12 +466,9 @@ fn redacted_content(incident: &ExportIncident, reports: &[ExportReport], languag
         if report.injured > 0 || report.killed > 0 {
             blocks.push(Block::Paragraph((x.injured_counts)(report.injured, report.killed)));
         }
-        blocks.push(Block::Heading(t.narrative.to_string()));
         if with_narrative {
-            blocks.push(Block::Small(x.narrative_note.to_string()));
+            blocks.push(Block::Heading(t.narrative.to_string()));
             narrative(&mut blocks, report, &t, &clean);
-        } else {
-            blocks.push(Block::Paragraph(x.narrative_omitted.to_string()));
         }
         if report.primary {
             blocks.push(Block::Heading(t.statistics.to_string()));
@@ -501,7 +487,6 @@ fn summary_content(incident: &ExportIncident, report: &ExportReport, language: &
     let mut blocks = vec![
         Block::Title((x.summary_title)(&incident.dispatch_number)),
         Block::Small(owner_status(report, &t)),
-        Block::Small(x.summary_note.to_string()),
         Block::Heading(t.incident.to_string()),
         incident_facts(incident, language, full_location(&incident.location), false, &t, &x),
     ];
@@ -510,7 +495,6 @@ fn summary_content(incident: &ExportIncident, report: &ExportReport, language: &
         blocks.push(Block::Bullets(report.vehicles.iter().filter(|v| !v.is_empty()).cloned().collect()));
     }
     blocks.push(Block::Heading(t.narrative.to_string()));
-    blocks.push(Block::Small(x.narrative_note.to_string()));
     narrative(&mut blocks, report, &t, &|text| clean_text(text, &names, mark));
     blocks.push(Block::Heading(t.statistics.to_string()));
     blocks.push(statistics_block(incident.statistics.as_ref(), &t));
@@ -557,19 +541,23 @@ fn insurance_content(incident: &ExportIncident, reports: &[ExportReport], brigad
         let p = full_location(&incident.location);
         if p.is_empty() { t.none.to_string() } else { p }
     };
-    let mut blocks = vec![
-        Block::Title(x.insurance_title.to_string()),
-        Block::Small((x.issued)(&date(&now.to_rfc3339(), language))),
-        Block::Spacer(8.0),
-        Block::Paragraph((x.insurance_intro)(
-            if brigade.is_empty() { x.brigade_fallback } else { brigade },
-            &date(&incident.alarmed_at, language),
-            &time(&incident.alarmed_at),
-            &keyword,
-            &place,
-            &incident.dispatch_number,
-        )),
-    ];
+    let brigade_name = if brigade.is_empty() { x.brigade_fallback } else { brigade };
+    let mut blocks = vec![Block::Right(date(&now.to_rfc3339(), language)), Block::Spacer(14.0)];
+    if !recipient.is_empty() {
+        blocks.push(Block::Lines(recipient.lines().map(str::to_string).collect()));
+        blocks.push(Block::Spacer(14.0));
+    }
+    blocks.push(Block::BoldParagraph((x.subject)(&incident.dispatch_number)));
+    blocks.push(Block::Spacer(6.0));
+    blocks.push(Block::Paragraph(x.salutation.to_string()));
+    blocks.push(Block::Paragraph((x.insurance_intro)(
+        brigade_name,
+        &date(&incident.alarmed_at, language),
+        &time(&incident.alarmed_at),
+        &keyword,
+        &place,
+        &incident.dispatch_number,
+    )));
     if let Some(end) = ends.last() {
         blocks.push(Block::Paragraph(if day_of(end) == day_of(&incident.alarmed_at) {
             (x.insurance_end)(&time(end))
@@ -581,20 +569,14 @@ fn insurance_content(incident: &ExportIncident, reports: &[ExportReport], brigad
         blocks.push(Block::Paragraph(format!("{}: {}", ex.department, owners.join(", "))));
     }
     if !vehicles.is_empty() {
-        blocks.push(Block::BoldParagraph(x.insurance_vehicles.to_string()));
-        blocks.push(Block::Bullets(vehicles));
-    }
-    if !recipient.is_empty() {
-        blocks.push(Block::Spacer(8.0));
-        blocks.push(Block::Paragraph(format!("{}: {recipient}", x.insurance_for)));
+        blocks.push(Block::Paragraph((x.vehicles_used)(&vehicles.join(", "))));
     }
     blocks.push(Block::Spacer(8.0));
-    blocks.push(Block::Small(x.insurance_no_details.to_string()));
-    blocks.push(Block::Spacer(50.0));
-    blocks.push(Block::Small(x.place_date.to_string()));
-    blocks.push(Block::Spacer(20.0));
+    blocks.push(Block::Paragraph(x.closing.to_string()));
+    blocks.push(Block::Spacer(46.0));
     blocks.push(Block::Paragraph("______________________________".to_string()));
-    blocks.push(Block::Small(x.signer.to_string()));
+    blocks.push(Block::Paragraph(x.signer.to_string()));
+    blocks.push(Block::Small(brigade_name.to_string()));
     blocks
 }
 
@@ -1034,8 +1016,7 @@ pub async fn export_incident(
         } else {
             let mut blocks = vec![
                 Block::Title((x.full_title)(&dispatch)),
-                Block::Small((x.full_note)(exported.len())),
-                Block::Heading(t.incident.to_string()),
+                        Block::Heading(t.incident.to_string()),
                 incident_facts(&incident, language, full_location(&incident.location), true, &t, &x),
             ];
             for (index, (report, dto)) in exported.iter().enumerate() {
@@ -1235,6 +1216,32 @@ mod tests {
     }
 
     #[test]
+    fn redacted_export_groups_personnel_by_vehicle_without_internal_notes() {
+        let content = text_of(&redacted_content(&incident(), &[report()], "de", true));
+        assert!(!content.contains("automatisch bereinigt"));
+        assert!(!content.contains("Auszug ohne Namen"));
+        assert!(!content.contains("Funktion"));
+    }
+
+    #[test]
+    fn crew_by_unit_counts_persons_per_vehicle_and_standby() {
+        let mut r = report();
+        r.vehicles = vec!["Erbach 1/44".into(), "Erbach 1/45".into()];
+        let person = |place: &str| ExportPerson { name: "Keller, Jonas".into(), guest: false, place: place.into(), function: String::new(), breathing_apparatus: false };
+        r.personnel = vec![person("Erbach 1/44"), person("Erbach 1/44"), person("Bereitschaft Feuerwehrhaus Erbach"), person("")];
+        let rows = crew_by_unit(&r, "Ohne Zuordnung");
+        assert_eq!(
+            rows,
+            vec![
+                ("Erbach 1/44".to_string(), 2),
+                ("Erbach 1/45".to_string(), 0),
+                ("Bereitschaft Feuerwehrhaus Erbach".to_string(), 1),
+                ("Ohne Zuordnung".to_string(), 1),
+            ]
+        );
+    }
+
+    #[test]
     fn redacted_export_has_no_names_personal_times_or_addresses() {
         let content = text_of(&redacted_content(&incident(), &[report()], "de", false));
         assert_absent(&content, &["Keller", "Jonas", "Max Gast", "Kommandeur", "Autorin", "Mustermann", "Hauptstraße 12", "Lagerhalle", "13:12", "13:20", "14:12", "14:20"]);
@@ -1243,15 +1250,15 @@ mod tests {
     #[test]
     fn redacted_export_shows_crew_as_numbers_party_roles_and_coarse_location() {
         let content = text_of(&redacted_content(&incident(), &[report()], "de", false));
-        assert_present(&content, &["Maschinist", "Eigentümer/in", "Hauptstraße, Mitte"]);
+        assert_present(&content, &["LF 16/12", "Eigentümer/in", "Hauptstraße, Mitte"]);
+        assert_absent(&content, &["Maschinist"]);
         assert_eq!(coarse_location(&location()), "Hauptstraße, Mitte");
     }
 
     #[test]
     fn redacted_export_leaves_out_free_texts_unless_asked_for_then_cleaned() {
         let content = text_of(&redacted_content(&incident(), &[report()], "de", false));
-        assert_absent(&content, &["Rauch gemeldet"]);
-        assert_present(&content, &["nicht enthalten"]);
+        assert_absent(&content, &["Rauch gemeldet", "nicht enthalten"]);
         let with_narrative = text_of(&redacted_content(&incident(), &[report()], "de", true));
         assert_present(&with_narrative, &["Brandbekämpfung durch [geschwärzt]"]);
         assert_absent(&with_narrative, &["Keller", "Mustermann", "erika@example.org", "0731", "MU-XY"]);
@@ -1270,7 +1277,8 @@ mod tests {
     fn insurance_confirms_date_place_keyword_number_and_vehicles() {
         let now = DateTime::parse_from_rfc3339("2026-03-12T08:00:00Z").unwrap().with_timezone(&Utc);
         let content = text_of(&insurance_content(&incident(), &[report()], "Freiwillige Feuerwehr Musterstadt", "Muster Versicherung AG", "de", now));
-        assert_present(&content, &["Freiwillige Feuerwehr Musterstadt", "Hauptstraße 12", "B3 – Gebäudebrand", "2026-4711", "LF 16/12", "Muster Versicherung AG", "Kommandant/in"]);
+        assert_present(&content, &["Freiwillige Feuerwehr Musterstadt", "Hauptstraße 12", "B3 – Gebäudebrand", "2026-4711", "LF 16/12", "Muster Versicherung AG", "Kommandant/in", "Sehr geehrte Damen und Herren", "Mit freundlichen Grüßen"]);
+        assert_absent(&content, &["enthält keine Angaben", "Ausgestellt am"]);
     }
 
     #[test]
