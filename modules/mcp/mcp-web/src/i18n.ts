@@ -32,8 +32,8 @@ export const translations: Translations = {
     ok: 'ok',
     failed: 'abgelehnt oder fehlgeschlagen',
     audit: {
-      actions: { 'mcp.tool-called': 'Werkzeug des MCP-Servers aufgerufen' },
-      keys: { tool: 'Werkzeug', tokenId: 'Token', ok: 'Erfolgreich', status: 'Status', source: 'Quelle' },
+      actions: { 'mcp.tool-called': 'Werkzeug des MCP-Servers aufgerufen', 'mcp.session': 'MCP-Sitzung (Verbindung, Werkzeugliste)' },
+      keys: { tool: 'Werkzeug', method: 'Methode', tokenId: 'Token', ok: 'Erfolgreich', status: 'Status', reason: 'Grund', source: 'Quelle' },
     },
   },
   en: {
@@ -67,8 +67,8 @@ export const translations: Translations = {
     ok: 'ok',
     failed: 'rejected or failed',
     audit: {
-      actions: { 'mcp.tool-called': 'MCP server tool called' },
-      keys: { tool: 'Tool', tokenId: 'Token', ok: 'Successful', status: 'Status', source: 'Source' },
+      actions: { 'mcp.tool-called': 'MCP server tool called', 'mcp.session': 'MCP session (connection, tool list)' },
+      keys: { tool: 'Tool', method: 'Method', tokenId: 'Token', ok: 'Successful', status: 'Status', reason: 'Reason', source: 'Source' },
     },
   },
 };

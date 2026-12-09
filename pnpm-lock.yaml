@@ -1214,12 +1214,12 @@ importers:
 
   modules/mcp/mcp-web:
     dependencies:
-      '@forga/mcp-contracts':
-        specifier: workspace:*
-        version: link:../mcp-contracts
       '@forga/core-contracts':
         specifier: workspace:*
         version: link:../../../libs/core/core-contracts
+      '@forga/mcp-contracts':
+        specifier: workspace:*
+        version: link:../mcp-contracts
       '@forga/web-sdk':
         specifier: workspace:*
         version: link:../../../libs/web/web-sdk

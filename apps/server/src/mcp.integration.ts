@@ -62,6 +62,17 @@ describe('the module is off until an administrator activates it', () => {
   });
 });
 
+describe('defaults of a restored database', () => {
+  it('treats a missing module row as inactive', async () => {
+    await clean();
+    const { token } = await makeToken(await login('alice'), ['mcp.use']);
+    await test.sql(`delete from core.module where id = 'mcp'`);
+    expect((await rpc(token, 'ping').expect(404)).body.code).toBe('modules.inactive');
+    await put('/core/modules/mcp', { active: true }).expect(200);
+    await rpc(token, 'ping').expect(200);
+  });
+});
+
 describe('protocol', () => {
   it('negotiates the version, lists only the tools within the scopes and answers ping', async () => {
     await clean();
@@ -103,7 +114,17 @@ describe('protocol', () => {
     expect((await post('/core/me/tokens', { name: 'X', scopes: ['mcp.use'] }, bob).expect(403)).body.code).toBe('tokens.scopesWider');
     // A page in a browser from another origin is refused.
     const good = await makeToken(cookie, ['mcp.use']);
-    await test.http.post('/api/mcp').set('Authorization', `Bearer ${good.token}`).set('Origin', 'https://evil.example.com').send({ jsonrpc: '2.0', id: 1, method: 'ping' }).expect(403);
+    const ping = (origin: string, host?: string) => {
+      const request = test.http.post('/api/mcp').set('Authorization', `Bearer ${good.token}`).set('Origin', origin);
+      return (host ? request.set('Host', host) : request).send({ jsonrpc: '2.0', id: 1, method: 'ping' });
+    };
+    await ping('https://evil.example.com').expect(403);
+    // Without a configured address no browser page is accepted; the Host header of the request does not count.
+    await ping('https://forga.example.org').expect(403);
+    await test.sql(`update core.setting set value = value || '{"publicUrl": "https://forga.example.org"}'::jsonb where section = 'brigade'`);
+    await ping('https://forga.example.org').expect(200);
+    await ping('https://evil.example.com', 'evil.example.com').expect(403);
+    await ping('https://forga.example.org.evil.com').expect(403);
   });
 });
 
@@ -170,6 +191,15 @@ describe('tools', () => {
     expect(info.readScopes).toContain('mcp.use');
     await get('/mcp/info', await login('bob')).expect(403);
     expect((await test.http.get('/api/mcp/info').set('Authorization', `Bearer ${token}`).expect(403)).body.code).toBe('auth.sessionRequired');
+    // Refused calls and the connection are audited, too; the audit holds no text of the client.
+    await rpc(token, 'tools/call', { name: 'delete_everything <script>', arguments: {} }).expect(200);
+    await rpc(token, 'initialize', { protocolVersion: '2025-06-18' }).expect(200);
+    const refused = await test.sql<{ details: Record<string, unknown> }>(`select details from core.audit where action = 'mcp.tool-called' and details->>'ok' = 'false' order by "timestamp" desc limit 1`);
+    expect(refused[0].details.tool).toBe('unknown');
+    expect(refused[0].details.reason).toBe('invalid');
+    expect(JSON.stringify(refused[0].details)).not.toContain('script');
+    expect((await test.sql(`select 1 from core.audit where action = 'mcp.session' and details->>'method' = 'initialize'`)).length).toBeGreaterThan(0);
+    // A tool call counts once against the limit of the token: 60 calls fit into 300 requests, so the 61st is limited by MCP.
     // 60 calls per minute and token.
     let last = 200;
     for (let i = 0; i < 65 && last === 200; i++) last = (await rpc(token, 'tools/call', { name: 'list_my_tasks', arguments: {} })).status;
