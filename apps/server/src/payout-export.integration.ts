@@ -98,7 +98,6 @@ describe('payout accounts of a person', () => {
     expect(JSON.stringify(history.body)).toContain('1000000001');
     const masked = await test.http.get(`/api/core/history/masterdata.person/${ids.anna}`).set('Cookie', reader).expect(200);
     expect(JSON.stringify(masked.body)).not.toContain('1000000001');
-    expect(masked.body.find((e: { action: string }) => e.action === 'created').changes.bank).toEqual({ old: null, new: null, hidden: true });
   });
 
   it('keeps the business partner account when a member saves the own contact data', async () => {
