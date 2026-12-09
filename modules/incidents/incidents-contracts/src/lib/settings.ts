@@ -122,11 +122,6 @@ export const IncidentSettings = z.object({
    * The release of an incident with a counted keyword needs the statistics features of the
    * incident (`incidents.statisticsMissing`). Off: it is released without them. Settings stored without the key keep `true`.
    */
-  compensationRelease: z.boolean().default(true),
-  /**
-   * The release of the primary report of an incident with a counted keyword needs the statistics features of the
-   * incident (`incidents.statisticsMissing`). Off: it is released without them. Settings stored without the key keep `true`.
-   */
   statisticsRequired: z.boolean().default(true),
   /** Assignments during working hours (for the employer, usually the municipality) are compensated too; otherwise they get nothing. */
   compensateDuringWorkingHours: z.boolean().default(false),

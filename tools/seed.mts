@@ -1228,7 +1228,7 @@ async function costRecovery(): Promise<void> {
     if ((await call<{ status: string }>('GET', `incidents/reports/${primary.id}`)).status === 'draft') await call('POST', `incidents/reports/${primary.id}/submit`, { acknowledgements });
     await call('POST', `incidents/reports/${primary.id}/release`, {});
     // Only possible once every report of the incident is released; the demo incident has the one report.
-    await call('POST', `incidents/incidents/${incident.id}/billing-release`, {}).catch(() => undefined);
+    await call('POST', `incidents/incidents/${incident.id}/billing-release`, {});
     // Costs apply to the whole incident.
     await call('PUT', `incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Fehlalarm der Brandmeldeanlage', notes: 'Betreiber über Kostenpflicht informiert' });
   }

@@ -889,6 +889,32 @@ async fn touch_incident(conn: &mut PgConnection, actor: &HistoryActor, id: Uuid,
     Ok(false)
 }
 
+/// A notice of the cost recovery for the incident (reference `number`) that is not ended: with `issued_only` only one
+/// that was already issued (issued, handed over, paid, objection), else any (drafts and notices in review count).
+async fn live_notice(conn: &mut PgConnection, incident_id: Uuid, issued_only: bool) -> ApiResult<Option<String>> {
+    let excluded: &[&str] = if issued_only { &["draft", "review", "cancelled", "amended", "discarded"] } else { &["cancelled", "amended", "discarded"] };
+    let number: Option<String> = sqlx::query_scalar(
+        "select number from cost_recovery.notice where incident_id = $1 and status <> all($2) order by created_at limit 1",
+    )
+    .bind(incident_id.to_string())
+    .bind(excluded)
+    .fetch_optional(conn)
+    .await?;
+    Ok(number)
+}
+
+/// Locks the incident of a report before the report itself, the order of `add_report` and of the incident release
+/// (no deadlock, and a release of the incident cannot slip in between a check and an unlock).
+async fn lock_incident_of_report(conn: &mut PgConnection, report_id: &str) -> ApiResult<()> {
+    if let Ok(id) = Uuid::parse_str(report_id) {
+        sqlx::query("select i.id from incidents.incident i join incidents.report r on r.incident_id = i.id where r.id = $1 for update of i")
+            .bind(id)
+            .fetch_optional(conn)
+            .await?;
+    }
+    Ok(())
+}
+
 /// While the incident is released for billing, no report of it changes (no report is unlocked or added): the release
 /// of the incident is taken back first.
 async fn assert_billing_open(conn: &mut PgConnection, incident_id: Uuid) -> ApiResult<()> {
@@ -1163,6 +1189,12 @@ async fn update_statistics(
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
     let (incident, reports) = load_incident(&mut tx, &user, &id).await?;
+    // The statistics feed the calculation of the notice: while the incident is released and a notice exists, they stay.
+    if incident.billing_released_at.is_some() {
+        if let Some(number) = live_notice(&mut tx, incident.id, false).await? {
+            return Err(conflict("incidents.billingNoticeExists", json!({ "number": number })));
+        }
+    }
     let tuples: Vec<_> = reports
         .iter()
         .map(|r| (r.department_id.clone(), r.unit.clone(), r.status.clone(), r.locked))
@@ -2071,25 +2103,6 @@ async fn release_report(auth: &AuthState, user: &AuthedUser, id: &str) -> ApiRes
     if !blocking.is_empty() {
         return Err(bad("incidents.findingsOpen", json!({ "findings": blocking })));
     }
-    // The statistics belong to the incident, not to a report: they are no finding, but the release of the primary report
-    // of an incident with a counted keyword waits for them.
-    if report.primary && statistics_required(&config) {
-        let row = sqlx::query(
-            r#"select i.statistics is null and not i.statistics_excluded and k.main_type is not null as missing, i.alarmed_at
-               from incidents.incident i left join incidents.alarm_keyword k on k.key = i.alarm_keyword where i.id = $1"#,
-        )
-        .bind(report.incident_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        // Once the annual statistics of the year are closed nobody can set them any more: the release must not wait.
-        let closed: bool = sqlx::query_scalar("select exists(select 1 from incidents.statistics_year where year = $1 and closed_at is not null)")
-            .bind(berlin_year(row.get("alarmed_at")))
-            .fetch_one(&mut *tx)
-            .await?;
-        if row.get::<bool, _>("missing") && !closed {
-            return Err(bad("incidents.statisticsMissing", json!({})));
-        }
-    }
     let open: Vec<(String, Option<String>, String)> = findings
         .iter()
         .filter(|f| text_of(f, "level") == "warning" && f.get("acknowledged").and_then(Value::as_bool) != Some(true))
@@ -2282,14 +2295,19 @@ async fn assert_statistics_present(conn: &mut PgConnection, pool: &sqlx::PgPool,
     if !statistics_required(&settings(pool).await?) {
         return Ok(());
     }
-    let missing: bool = sqlx::query_scalar(
-        r#"select i.statistics is null and not i.statistics_excluded and k.main_type is not null
+    let row = sqlx::query(
+        r#"select i.statistics is null and not i.statistics_excluded and k.main_type is not null as missing, i.alarmed_at
            from incidents.incident i left join incidents.alarm_keyword k on k.key = i.alarm_keyword where i.id = $1"#,
     )
     .bind(incident_id)
-    .fetch_one(conn)
+    .fetch_one(&mut *conn)
     .await?;
-    if missing {
+    // Once the annual statistics of the year are closed nobody can set them any more: the release must not wait.
+    let closed: bool = sqlx::query_scalar("select exists(select 1 from incidents.statistics_year where year = $1 and closed_at is not null)")
+        .bind(berlin_year(row.get("alarmed_at")))
+        .fetch_one(&mut *conn)
+        .await?;
+    if row.get::<bool, _>("missing") && !closed {
         return Err(bad("incidents.statisticsMissing", json!({})));
     }
     Ok(())
@@ -2309,8 +2327,10 @@ async fn release_incident_billing(
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
     let (incident, reports) = load_incident(&mut tx, &user, &id).await?;
+    // Repeating the release changes nothing (and publishes nothing).
     if incident.billing_released_at.is_some() {
-        return Err(conflict("incidents.incidentBillingReleased", json!({})));
+        tx.rollback().await?;
+        return ok(incident_response(&auth, &user, incident.id).await?);
     }
     let open: Vec<Value> = reports
         .iter()
@@ -2328,10 +2348,13 @@ async fn release_incident_billing(
         .execute(&mut *tx)
         .await?;
     touch_incident(&mut tx, &actor, incident.id, &before).await?;
-    // Locked like every released report, reports released earlier without a lock included.
-    for report in reports.iter().filter(|r| !r.locked) {
+    // Locked like every released report, reports released earlier without a lock included. A person acted on the
+    // reports: an import no longer touches them (`managed_by`), like after `release_report`.
+    for report in reports.iter().filter(|r| !r.locked || r.managed_by.is_some()) {
         let before = history::load_fields(&mut tx, REPORT, report.id, REPORT_RENAMES, &[]).await?.unwrap_or_default();
-        sqlx::query("update incidents.report set locked = true, locked_by = $2, locked_at = now() where id = $1")
+        sqlx::query(
+            "update incidents.report set locked_by = case when locked then locked_by else $2 end, locked_at = case when locked then locked_at else now() end, locked = true, managed_by = null where id = $1",
+        )
             .bind(report.id)
             .bind(&user.display_name)
             .execute(&mut *tx)
@@ -2364,9 +2387,15 @@ async fn unrelease_incident_billing(
     let reason = require_text(&body, "reason")?;
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
-    let (incident, _) = load_incident(&mut tx, &user, &id).await?;
+    let (incident, reports) = load_incident(&mut tx, &user, &id).await?;
+    // Repeating the un-release changes nothing (and publishes nothing).
     if incident.billing_released_at.is_none() {
-        return Err(conflict("incidents.incidentNotBillingReleased", json!({})));
+        tx.rollback().await?;
+        return ok(incident_response(&auth, &user, incident.id).await?);
+    }
+    // An issued notice rests on the release: the notice is cancelled in the cost recovery first.
+    if let Some(number) = live_notice(&mut tx, incident.id, true).await? {
+        return Err(conflict("incidents.billingNoticeIssued", json!({ "number": number })));
     }
     let before = history::load_fields(&mut tx, INCIDENT, incident.id, &[], &[]).await?.unwrap_or_default();
     sqlx::query("update incidents.incident set billing_released_at = null, billing_released_by = null where id = $1")
@@ -2374,6 +2403,15 @@ async fn unrelease_incident_billing(
         .execute(&mut *tx)
         .await?;
     touch_incident(&mut tx, &actor, incident.id, &before).await?;
+    // A person took the release back: an import must not release the incident again.
+    for report in reports.iter().filter(|r| r.managed_by.is_some()) {
+        let before = history::load_fields(&mut tx, REPORT, report.id, REPORT_RENAMES, &[]).await?.unwrap_or_default();
+        sqlx::query("update incidents.report set managed_by = null where id = $1")
+            .bind(report.id)
+            .execute(&mut *tx)
+            .await?;
+        touch_report(&mut tx, &actor, report.id, &before).await?;
+    }
     tx.commit().await?;
     audit(
         &auth,
@@ -2403,6 +2441,7 @@ async fn unlock(
     };
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
+    lock_incident_of_report(&mut tx, &id).await?;
     let report = load_report(&mut tx, &user, &id).await?;
     if !report.locked && !report.released() {
         return Err(conflict("incidents.notLocked", json!({})));

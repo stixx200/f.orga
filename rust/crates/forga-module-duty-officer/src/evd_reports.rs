@@ -267,6 +267,16 @@ async fn create_unit_report(
     let makes_primary = !has_primary && !any_department;
 
     let mut tx = pool.begin().await?;
+    // No report is added to an incident that is released for billing (the release is taken back first).
+    let released: Option<DateTime<Utc>> = sqlx::query_scalar("select billing_released_at from incidents.incident where id = $1 for update")
+        .bind(incident_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+    if released.is_some() {
+        tx.rollback().await.ok();
+        return Err(ForgaError::conflict("incidents.incidentBillingReleased"));
+    }
     let id = Uuid::now_v7();
     let insert = sqlx::query(
         r#"insert into incidents.report

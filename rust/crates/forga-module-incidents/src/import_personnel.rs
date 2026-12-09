@@ -319,7 +319,6 @@ fn statistics_of(values: &HashMap<String, String>) -> (Option<Value>, Option<Val
 /// Release status of the SOURCE from a code (`draft`, `released-compensation`, `released-billing`) or its name; other
 /// texts by their words ("… zur Abrechnung freigegeben", "Entschädigung …"), else a draft. The report gets
 /// [`report_status`] of it; `released-billing` additionally feeds the release of the incident.
-
 fn status_of(text: &str) -> &'static str {
     let value = text.trim();
     for code in ["draft", "released-compensation", "released-billing"] {
@@ -1019,6 +1018,21 @@ async fn run_personnel(
             })
             .collect();
 
+        // An incident released by a person (or by the data migration) is not touched: no report is replaced or added.
+        // A release made by this import itself follows the source (see `sync_incident_billing`).
+        let (released_at, released_by): (Option<DateTime<Utc>>, Option<String>) =
+            sqlx::query_as("select billing_released_at, billing_released_by from incidents.incident where id = $1")
+                .bind(incident_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(internal)?;
+        if released_at.is_some() && !matches!(released_by.as_deref(), Some("MP-Feuer") | Some("Import")) {
+            for r in group {
+                results.push(row_result(r.row, "unchanged", &label, vec![json!({ "code": "incidents.import.incidentReleased" })]));
+            }
+            continue;
+        }
+
         let department_id = department.map(|d| d.id.to_string());
         let mut at = reports.iter().position(|r| match unit {
             Some(u) => r.unit.as_deref() == Some(u.key),
@@ -1674,7 +1688,13 @@ async fn sync_incident_billing(
         .fetch_all(&mut *tx)
         .await
         .map_err(internal)?;
-    let want = all_billing && !statuses.is_empty() && statuses.iter().all(|s| s == "released-compensation");
+    // Only reports that no person touched count: a person who released or took back the incident cleared `managed_by`.
+    let untouched: bool = sqlx::query_scalar("select coalesce(bool_and(managed_by is not null), false) from incidents.report where incident_id = $1")
+        .bind(incident_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let want = all_billing && untouched && !statuses.is_empty() && statuses.iter().all(|s| s == "released-compensation");
     let change = match (want, current.is_some()) {
         (true, false) => true,
         (false, true) => matches!(by.as_deref(), Some("MP-Feuer") | Some("Import")),

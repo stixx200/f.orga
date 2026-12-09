@@ -154,6 +154,11 @@ describe('cost recovery', () => {
     const pdf = await get(`/cost-recovery/notices/${ids.notice}/pdf`).buffer(true).expect(200);
     expect(pdf.headers['content-type']).toBe('application/pdf');
     expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF');
+    // The issued notice rests on the release of the incident: it cannot be taken back, and the statistics stay.
+    const unrelease = await post(`/incidents/incidents/${ids.incident}/billing-unrelease`, { reason: 'Korrektur' }).expect(409);
+    expect(unrelease.body).toMatchObject({ code: 'incidents.billingNoticeIssued', number: issued.number });
+    const { version: incidentVersion } = (await get(`/incidents/incidents/${ids.incident}`).expect(200)).body;
+    expect((await put(`/incidents/incidents/${ids.incident}/statistics`, { statistics: null, version: incidentVersion }).expect(409)).body).toMatchObject({ code: 'incidents.billingNoticeExists', number: issued.number });
     // Issued notices cannot be edited any more, nor discarded.
     await put(`/cost-recovery/notices/${ids.notice}`, body(issued)).expect(409);
     await post(`/cost-recovery/notices/${ids.notice}/discard`, {}).expect(409);

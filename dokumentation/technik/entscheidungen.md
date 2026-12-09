@@ -163,6 +163,7 @@ Getroffene Architektur- und Produktentscheidungen. Offene Entscheidungen werden 
 - **Frage**: Welche Freigabe ist der Normalfall?
 - **Entscheidung**: Der Kommandant prüft den Bericht und gibt den Bericht frei; darauf beruht die Entschädigung. Sind alle Berichte eines Einsatzes freigegeben, gibt er den Einsatz frei (nicht den Bericht); erst das ermöglicht Kostenersatz und Abrechnung. Vor der Auszahlung wird geprüft, ob Berichte des Zeitraums noch Probleme beim Personal haben (kein Personal, kein Betrag, keine oder ungültige Zeit, kein Fahrzeug, Doppelungen) oder nicht freigegeben sind.
 - **Konsequenz**: umgesetzt als Freigabe des Berichts (`released-compensation`) und des Einsatzes (`billingReleasedAt`) und Prüfung `GET /api/incidents/compensation/check`; das Blatt „Hinweise“ des Abrechnungsexports zeigt dieselben Probleme.
+- **Rechte**: Berichte und Einsatz gibt nur frei, wer `incidents.reports.release` hat. Die Sperre eines Berichts (`unlock`) und die Freigabe eines Einsatzes (`billing-unrelease`) heben Inhaber von `incidents.reports.unlock` oder `incidents.reports.release` auf. Wer nur entsperren darf, gibt weder Berichte noch Einsätze frei. Ein erlassener Bescheid verhindert das Zurücknehmen der Einsatzfreigabe, bis er storniert ist; mit Bescheid ändert niemand die Statistik des Einsatzes.
 - **Status**: entschieden
 
 ## E17 Primärfarbe und Formen

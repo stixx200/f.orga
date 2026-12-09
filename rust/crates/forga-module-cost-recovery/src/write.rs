@@ -531,12 +531,13 @@ async fn transition(
 
 // ----- incidents (read directly) -----
 
-/// The incident for billing: still marked chargeable, released for billing as an incident (Nest `incidentState`).
+/// The incident for billing: still marked chargeable, released for billing as an incident (Nest `incidentState`). The
+/// row is share-locked: a concurrent un-release of the incident waits for the notice to be issued (and is then refused).
 async fn incident_state(conn: &mut PgConnection, incident_id: &str) -> ApiResult<(bool, bool)> {
     let unknown = || not_found_with("cost-recovery.unknownIncident");
     let id = Uuid::parse_str(incident_id).map_err(|_| unknown())?;
     let row: Option<(bool, Option<DateTime<Utc>>)> =
-        sqlx::query_as("select chargeable, billing_released_at from incidents.incident where id = $1")
+        sqlx::query_as("select chargeable, billing_released_at from incidents.incident where id = $1 for share")
             .bind(id)
             .fetch_optional(&mut *conn)
             .await?;

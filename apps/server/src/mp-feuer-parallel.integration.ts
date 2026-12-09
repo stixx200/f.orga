@@ -105,7 +105,7 @@ async function importIncidents(archive: Buffer) {
   return { counts: applied.datasets.find((d) => d.profile === 'incidents.personnel')!.counts!, report: await mp.report(run.id) };
 }
 
-type IncidentSummary = { id: string; dispatchNumber: string; alarmKeyword: string; location: { street: string }; reports: { id: string; status: string; managedBy: string | null }[] };
+type IncidentSummary = { id: string; dispatchNumber: string; alarmKeyword: string; location: { street: string }; billingReleasedAt: string | null; billingReleasedBy: string | null; reports: { id: string; status: string; managedBy: string | null }[] };
 const incidentOf = async (dispatchNumber: string) =>
   ((await get('/incidents/incidents?from=2025-01-01&to=2026-12-31').expect(200)).body as IncidentSummary[]).find((i) => i.dispatchNumber === dispatchNumber)!;
 const reportOf = async (dispatchNumber: string) => (await get(`/incidents/reports/${(await incidentOf(dispatchNumber)).reports[0].id}`).expect(200)).body;
@@ -218,7 +218,9 @@ describe('Parallel operation with MP-Feuer', () => {
     // The report continued in f.orga follows the usual workflow; the incident release (here made by the import) is
     // taken back first.
     const stormIncident = (await get(`/incidents/incidents/${storm.incidentId}`).expect(200)).body;
-    if (stormIncident.billingReleasedAt) await post(`/incidents/incidents/${storm.incidentId}/billing-unrelease`, { reason: 'Korrektur' }).expect(200);
+    // The import released the incident (the source says "billing"); it is the import's own release.
+    expect(stormIncident.billingReleasedAt).not.toBeNull();
+    await post(`/incidents/incidents/${storm.incidentId}/billing-unrelease`, { reason: 'Korrektur' }).expect(200);
     await post(`/incidents/reports/${storm.id}/unlock`, { reason: 'Korrektur', toStatus: 'draft' }).expect(200);
   });
 
@@ -238,5 +240,24 @@ describe('Parallel operation with MP-Feuer', () => {
     // MP-Feuer still says "not yet": the release of f.orga stays.
     await importIncidents(fourth);
     expect(await reportOf('1260000001')).toMatchObject({ status: 'released-compensation', managedBy: null });
+  });
+
+  it('does not touch an incident a person released and announces no release for it', async () => {
+    await put('/core/settings/incidents.general', { externalLeading: null, externalEventsFrom: '2025-01-01' }).expect(200);
+    const incident = await incidentOf('1260000001');
+    const before = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
+    if (before.billingReleasedAt) await post(`/incidents/incidents/${incident.id}/billing-unrelease`, { reason: 'Test' }).expect(200);
+    const { version } = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
+    await put(`/incidents/incidents/${incident.id}/statistics`, { statistics: { mainType: 'fire', fireSize: 'small-a' }, version }).expect(200);
+    await post(`/incidents/incidents/${incident.id}/billing-release`, {}).expect(200);
+    const fire = await reportOf('1260000001');
+    expect(fire).toMatchObject({ status: 'released-compensation', managedBy: null, locked: true });
+
+    released.length = 0;
+    await importIncidents(fourth);
+    await importIncidents(fourth);
+    expect(released).toEqual([]);
+    expect(await reportOf('1260000001')).toMatchObject({ status: 'released-compensation', managedBy: null, locked: true });
+    expect(await incidentOf('1260000001')).toMatchObject({ billingReleasedBy: 'Admin' });
   });
 });

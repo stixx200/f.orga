@@ -1,10 +1,9 @@
 import { Button, Group, Radio, Stack, Text } from '@mantine/core';
 import { type ReactNode, useState } from 'react';
-import { Link } from 'react-router';
 import type { Report } from '@forga/incidents-contracts';
 import { can, formatMoney, send, useSession, useTranslation } from '@forga/web-sdk';
-import { ConfirmDialog, Notice, Panel, useAction } from '@forga/web-ui';
-import { keys, ledByMpFeuer, RELEASE, UNLOCK, useIncident, useNames, useReportAccess, useSettings } from './api';
+import { ConfirmDialog, Panel, useAction } from '@forga/web-ui';
+import { keys, ledByMpFeuer, RELEASE, UNLOCK, useNames, useReportAccess, useSettings } from './api';
 
 /** Long labels wrap in narrow panels instead of being cut off. */
 const WRAP = { root: { height: 'auto', minHeight: 36, paddingBlock: 8 }, label: { whiteSpace: 'normal' as const } };
@@ -22,9 +21,6 @@ export function WorkflowActions({ report, onDone, framed }: { report: Report; on
   const names = useNames();
   const access = useReportAccess();
   const { data: settings } = useSettings();
-  const { data: incident } = useIncident(report.incidentId);
-  // The statistics belong to the incident; the release of the primary report waits for them.
-  const statisticsMissing = report.primary && Boolean(incident?.statisticsMissing);
   const [dialog, setDialog] = useState<Dialog>(null);
   // A locked draft was never submitted: it can only go back to the author.
   const [toStatus, setToStatus] = useState<'review' | 'draft'>(report.status === 'draft' ? 'draft' : 'review');
@@ -91,14 +87,6 @@ export function WorkflowActions({ report, onDone, framed }: { report: Report; on
           onConfirm={() => release.mutate(undefined)}
         >
           <Text size="sm" fw={700} mt="xs">{summary}</Text>
-          {statisticsMissing && (
-            <Notice
-              kind="warning"
-              action={incident?.statisticsEditable && <Button component={Link} to={`/incidents/incidents/${report.incidentId}`} variant="subtle" size="xs">{t('workflow.toStatistics')}</Button>}
-            >
-              {t('errors.incidents.statisticsMissing')}
-            </Notice>
-          )}
         </ConfirmDialog>
       )}
       {dialog === 'return' && (
