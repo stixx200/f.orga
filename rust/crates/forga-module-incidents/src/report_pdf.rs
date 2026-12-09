@@ -166,6 +166,13 @@ pub async fn report_pdf(
         ]),
     ];
 
+    // Imported reports have no author: the row is left out instead of showing an empty value.
+    for block in &mut blocks {
+        if let Block::KeyValue(rows) = block {
+            rows.retain(|(label, value)| !(label == t.author && value.trim().is_empty()));
+        }
+    }
+
     let personnel = dto.get("personnel").and_then(Value::as_array).cloned().unwrap_or_default();
     blocks.push(Block::Heading(format!("{} ({})", t.personnel, personnel.len())));
     if personnel.is_empty() {

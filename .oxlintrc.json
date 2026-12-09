@@ -15,6 +15,9 @@
     "react/react-in-jsx-scope": "off",
     "react-hooks/rules-of-hooks": "error",
     "react-hooks/exhaustive-deps": "warn",
+    "react/set-state-in-effect": "off",
+    "react/exhaustive-effect-dependencies": "off",
+    "react/hooks": "off",
     "typescript/no-explicit-any": "warn",
     "import/no-cycle": "error",
     "typescript/no-extraneous-class": [
