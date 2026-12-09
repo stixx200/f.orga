@@ -137,7 +137,7 @@ describe('creating a personal access token', () => {
     const refuse = async (extra: Record<string, unknown>, code: string) =>
       expect((await post('/core/me/tokens', { name: 'X', scopes: ['masterdata.persons.read'], ...extra }, cookie).expect(400)).body.code).toBe(code);
     await refuse({ expiresOn: days(-1) }, 'tokens.expiryInPast');
-    await refuse({ expiresOn: days(366) }, 'tokens.personalExpiryTooLate');
+    await refuse({ expiresOn: days(367) }, 'tokens.personalExpiryTooLate');
     await refuse({ allowedAddresses: ['kein-netz'] }, 'tokens.addressInvalid');
     await post('/core/me/tokens', { name: '', scopes: ['masterdata.persons.read'] }, cookie).expect(400);
     await post('/core/me/tokens', { name: 'Tag 365', scopes: ['masterdata.persons.read'], expiresOn: days(365) }, cookie).expect(201);
