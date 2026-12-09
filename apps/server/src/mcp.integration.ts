@@ -68,6 +68,10 @@ describe('defaults of a restored database', () => {
     const { token } = await makeToken(await login('alice'), ['mcp.use']);
     await test.sql(`delete from core.module where id = 'mcp'`);
     expect((await rpc(token, 'ping').expect(404)).body.code).toBe('modules.inactive');
+    // Toggling any module creates the missing rows with the default of the module: `mcp` stays off.
+    await put('/core/modules/cost-recovery', { active: true }).expect(200);
+    expect(await test.sql(`select active from core.module where id = 'mcp'`)).toEqual([{ active: false }]);
+    await rpc(token, 'ping').expect(404);
     await put('/core/modules/mcp', { active: true }).expect(200);
     await rpc(token, 'ping').expect(200);
   });
@@ -125,6 +129,8 @@ describe('protocol', () => {
     await ping('https://forga.example.org').expect(200);
     await ping('https://evil.example.com', 'evil.example.com').expect(403);
     await ping('https://forga.example.org.evil.com').expect(403);
+    // An `Origin` that is no plain text is refused, not treated as missing.
+    await ping('https://forga.exämple.org').expect(403);
   });
 });
 
@@ -200,6 +206,11 @@ describe('tools', () => {
     expect(JSON.stringify(refused[0].details)).not.toContain('script');
     expect((await test.sql(`select 1 from core.audit where action = 'mcp.session' and details->>'method' = 'initialize'`)).length).toBeGreaterThan(0);
     // A tool call counts once against the limit of the token: 60 calls fit into 300 requests, so the 61st is limited by MCP.
+    // Unknown tools and invalid arguments count against the limit, too.
+    const limited = await makeToken(cookie, ['mcp.use']);
+    let invalidStatus = 200;
+    for (let i = 0; i < 65 && invalidStatus === 200; i++) invalidStatus = (await rpc(limited.token, 'tools/call', { name: 'nope', arguments: {} })).status;
+    expect(invalidStatus).toBe(429);
     // 60 calls per minute and token.
     let last = 200;
     for (let i = 0; i < 65 && last === 200; i++) last = (await rpc(token, 'tools/call', { name: 'list_my_tasks', arguments: {} })).status;
