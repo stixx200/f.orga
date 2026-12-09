@@ -50,12 +50,14 @@ test('payout run, manual item and function allowances', async ({ browser }) => {
   await page.getByRole('row').filter({ hasText: label }).getByRole('button', { name: 'Löschen' }).click();
   await expect(page.getByText('Posten gelöscht')).toBeVisible();
 
-  // Function allowances and annual totals.
+  // Function allowances: the holders of one year with their payout.
   await page.goto('/compensation/functions');
   await expect(page.getByRole('heading', { name: 'Funktionspauschalen', level: 1 })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'Kommandant', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Pauschalen erzeugen' }).click();
   await expect(page.getByText(/Posten erzeugt bzw. aktualisiert/)).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Auszahlung' })).toBeVisible();
+  await expect(page.getByText('Hinweis Steuer')).toHaveCount(0);
 });
 
 /** The hourly incident rates are set in the compensation settings; the incident reports settings point there. */

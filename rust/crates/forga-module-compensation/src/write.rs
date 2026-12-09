@@ -9,9 +9,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{post, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -46,6 +46,7 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/compensation/items/{id}", axum::routing::delete(remove_item))
         .route("/api/compensation/functions", post(create_holder))
         .route("/api/compensation/functions/generate", post(generate))
+        .route("/api/compensation/functions/year", get(year_rows))
         .route(
             "/api/compensation/functions/{id}",
             put(update_holder).delete(remove_holder),
@@ -1110,27 +1111,38 @@ async fn remove_holder(
 
 // ----- generating the allowances of a year -----
 
-/// Share of an annual allowance for a holder in a year: by full and started months held, or the full amount for the
-/// holder on 31 December (Nest `allowanceShare`).
-pub(crate) fn allowance_share(amount: f64, year: i32, from: &str, to: Option<&str>, split: &str) -> f64 {
+/// First and last month (1–12) a holding covers in the year; `None` when it does not touch the year.
+fn held_span(year: i32, from: &str, to: Option<&str>) -> Option<(i64, i64)> {
     let start = format!("{year}-01-01");
     let end = format!("{year}-12-31");
     if from > end.as_str() || to.is_some_and(|t| t < start.as_str()) {
-        return 0.0;
+        return None;
     }
-    if split == "holder-at-year-end" {
-        return if to.is_none_or(|t| t >= end.as_str()) { amount } else { 0.0 };
-    }
-    let month = |date: &str| date.get(5..7).and_then(|m| m.parse::<f64>().ok()).unwrap_or(1.0);
-    let first = if from < start.as_str() { 1.0 } else { month(from) };
+    let month = |date: &str| date.get(5..7).and_then(|m| m.parse::<i64>().ok()).unwrap_or(1);
+    let first = if from < start.as_str() { 1 } else { month(from) };
     let last = match to {
         Some(t) if t <= end.as_str() => month(t),
-        _ => 12.0,
+        _ => 12,
     };
-    round2(amount * (last - first + 1.0) / 12.0)
+    Some((first, last))
+}
+
+/// Share of an annual allowance for a holder in a year: by full and started months held, or the full amount for the
+/// holder on 31 December (Nest `allowanceShare`).
+pub(crate) fn allowance_share(amount: f64, year: i32, from: &str, to: Option<&str>, split: &str) -> f64 {
+    let Some((first, last)) = held_span(year, from, to) else {
+        return 0.0;
+    };
+    if split == "holder-at-year-end" {
+        let end = format!("{year}-12-31");
+        return if to.is_none_or(|t| t >= end.as_str()) { amount } else { 0.0 };
+    }
+    round2(amount * (last - first + 1) as f64 / 12.0)
 }
 
 struct Holder {
+    /// The ID of the holder kept in this module (none for holders from the offices of the person files).
+    id: Option<Uuid>,
     person_id: String,
     function_key: String,
     from: String,
@@ -1146,7 +1158,7 @@ async fn all_holders(pool: &PgPool, conn: &mut PgConnection, config: &Config) ->
         .map(|f| f.key.as_str())
         .collect();
     let stored = sqlx::query(
-        r#"select person_id, function_key, "from", "to" from compensation.function_holder
+        r#"select id, person_id, function_key, "from", "to" from compensation.function_holder
            order by function_key asc, "from" asc"#,
     )
     .fetch_all(&mut *conn)
@@ -1161,6 +1173,7 @@ async fn all_holders(pool: &PgPool, conn: &mut PgConnection, config: &Config) ->
     let mut out: Vec<Holder> = stored
         .iter()
         .map(|r| Holder {
+            id: Some(r.get("id")),
             person_id: r.get("person_id"),
             function_key: r.get("function_key"),
             from: r.get("from"),
@@ -1202,6 +1215,7 @@ async fn all_holders(pool: &PgPool, conn: &mut PgConnection, config: &Config) ->
                     continue;
                 }
                 out.push(Holder {
+                    id: None,
                     person_id: h.get("person_id"),
                     function_key: f.key.clone(),
                     from: h.get("from"),
@@ -1212,6 +1226,144 @@ async fn all_holders(pool: &PgPool, conn: &mut PgConnection, config: &Config) ->
     }
     out.sort_by(|a, b| a.function_key.cmp(&b.function_key).then(a.from.cmp(&b.from)));
     Ok(out)
+}
+
+/// One person's allowance of a function in a year: what the generation pays and the preview shows.
+struct PlannedAllowance {
+    function_key: String,
+    person_id: String,
+    /// Holding period clipped to the year.
+    from: String,
+    to: String,
+    /// Full and started months held in the year (at most 12).
+    months: i64,
+    amount: f64,
+    holder_ids: Vec<Uuid>,
+    from_offices: bool,
+}
+
+/// The allowances of a year per function (in the order of the settings) and person (in the order of their first
+/// holding) from the holders overlapping the year. The single place the amounts come from.
+fn plan_allowances(holders: &[Holder], config: &Config, year: i32) -> Vec<PlannedAllowance> {
+    let year_start = format!("{year}-01-01");
+    let year_end = format!("{year}-12-31");
+    let mut out = Vec::new();
+    for allowance in &config.function_allowances {
+        let mut planned: Vec<PlannedAllowance> = Vec::new();
+        for h in holders.iter().filter(|h| h.function_key == allowance.key) {
+            let Some((first, last)) = held_span(year, &h.from, h.to.as_deref()) else {
+                continue;
+            };
+            let share = allowance_share(allowance.amount, year, &h.from, h.to.as_deref(), &config.function_split);
+            let from = if h.from < year_start { year_start.clone() } else { h.from.clone() };
+            let to = h.to.clone().filter(|t| *t < year_end).unwrap_or_else(|| year_end.clone());
+            match planned.iter_mut().find(|p| p.person_id == h.person_id) {
+                Some(p) => {
+                    p.amount += share;
+                    p.months = (p.months + last - first + 1).min(12);
+                    p.from = p.from.clone().min(from);
+                    p.to = p.to.clone().max(to);
+                    p.holder_ids.extend(h.id);
+                    p.from_offices |= h.id.is_none();
+                }
+                None => planned.push(PlannedAllowance {
+                    function_key: allowance.key.clone(),
+                    person_id: h.person_id.clone(),
+                    from,
+                    to,
+                    months: last - first + 1,
+                    amount: share,
+                    holder_ids: h.id.into_iter().collect(),
+                    from_offices: h.id.is_none(),
+                }),
+            }
+        }
+        for p in &mut planned {
+            p.amount = round2(p.amount).min(allowance.amount);
+        }
+        out.extend(planned);
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct YearQuery {
+    year: Option<i32>,
+}
+
+/// `GET /api/compensation/functions/year?year` (`compensation.runs`): the holders of the year with their holding period
+/// in the year, months, the allowance the generation pays, and whether items were generated (their sum, and paid out
+/// already). Several holdings of one person and function are merged into one row listing all `holderIds`.
+async fn year_rows(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap, Query(q): Query<YearQuery>) -> Reply {
+    let user = require_user(&auth, &jar, &headers).await?;
+    require_permission(&auth, &user, RUNS).await?;
+    let year = q.year.unwrap_or_else(|| berlin_today()[..4].parse().unwrap_or(2026));
+    if !(2000..=2100).contains(&year) {
+        return Err(invalid("year", "Expected a whole number between 2000 and 2100"));
+    }
+    let mut conn = auth.db.pool.acquire().await?;
+    let config = load_config(&mut conn).await?;
+    let year_start = format!("{year}-01-01");
+    let year_end = format!("{year}-12-31");
+    let holders: Vec<Holder> = all_holders(&auth.db.pool, &mut conn, &config)
+        .await?
+        .into_iter()
+        .filter(|h| h.from <= year_end && h.to.as_deref().is_none_or(|t| t >= year_start.as_str()))
+        .collect();
+    let plan = plan_allowances(&holders, &config, year);
+    let person_ids: Vec<Uuid> = plan.iter().filter_map(|p| Uuid::parse_str(&p.person_id).ok()).collect();
+    let names: HashMap<String, (String, String)> = sqlx::query(
+        "select id::text as id, last_name, first_name from masterdata.person where id = any($1)",
+    )
+    .bind(&person_ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(|r| (r.get("id"), (r.get("last_name"), r.get("first_name"))))
+    .collect();
+    let items = sqlx::query(
+        r#"select i.source_id, i.person_id, bool_or(i.run_id is not null and r.status <> 'draft') as locked,
+                  coalesce(sum(i.amount), 0)::float8 as amount
+           from compensation.item i left join compensation.run r on r.id = i.run_id
+           where i.source = 'function' and i.source_id like $1
+           group by i.source_id, i.person_id"#,
+    )
+    .bind(format!("{year}:%"))
+    .fetch_all(&mut *conn)
+    .await?;
+    let generated: HashMap<(String, String), (bool, f64)> = items
+        .iter()
+        .map(|r| {
+            let source_id: String = r.get("source_id");
+            let key = source_id.split_once(':').map(|(_, k)| k.to_string()).unwrap_or_default();
+            ((key, r.get("person_id")), (r.get::<bool, _>("locked"), round2(r.get::<f64, _>("amount"))))
+        })
+        .collect();
+    let mut rows: Vec<(usize, String, Value)> = plan
+        .iter()
+        .map(|p| {
+            let order = config.function_allowances.iter().position(|f| f.key == p.function_key).unwrap_or(usize::MAX);
+            let name = names.get(&p.person_id).map(|(l, f)| format!("{l}, {f}")).unwrap_or_else(|| "–".into());
+            let state = generated.get(&(p.function_key.clone(), p.person_id.clone()));
+            let value = json!({
+                "functionKey": p.function_key,
+                "personId": p.person_id,
+                "personName": name,
+                "from": p.from,
+                "to": p.to,
+                "months": p.months,
+                "amount": p.amount,
+                "generated": state.is_some(),
+                "generatedAmount": state.map(|s| s.1),
+                "paid": state.is_some_and(|s| s.0),
+                "source": if p.from_offices { "masterdata" } else { "module" },
+                "holderIds": p.holder_ids.iter().map(Uuid::to_string).collect::<Vec<_>>(),
+            });
+            (order, name.to_lowercase(), value)
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok((StatusCode::OK, Json(Value::Array(rows.into_iter().map(|r| r.2).collect()))))
 }
 
 #[derive(Deserialize)]
@@ -1245,26 +1397,17 @@ async fn generate(State(auth): State<AuthState>, jar: CookieJar, headers: Header
         .into_iter()
         .collect();
     let departments = primary_departments(&mut tx, &person_ids).await?;
+    let plan = plan_allowances(&holders, &config, year);
     let mut count = 0;
     let mut exceeded = Vec::new();
     for allowance in &config.function_allowances {
-        let own: Vec<&Holder> = holders.iter().filter(|h| h.function_key == allowance.key).collect();
-        // Persons in the order of their first holding.
-        let mut by_person: Vec<(String, f64)> = Vec::new();
-        for h in &own {
-            let share = allowance_share(allowance.amount, year, &h.from, h.to.as_deref(), &config.function_split);
-            match by_person.iter_mut().find(|(p, _)| p == &h.person_id) {
-                Some((_, sum)) => *sum += share,
-                None => by_person.push((h.person_id.clone(), share)),
-            }
-        }
         let name_de = allowance.name.get("de").and_then(Value::as_str).unwrap_or("");
-        let rows: Vec<Desired> = by_person
-            .into_iter()
-            .filter(|(_, amount)| *amount > 0.0)
-            .map(|(person_id, amount)| Desired {
-                department_id: departments.get(&person_id).cloned(),
-                person_id,
+        let rows: Vec<Desired> = plan
+            .iter()
+            .filter(|p| p.function_key == allowance.key && p.amount > 0.0)
+            .map(|p| Desired {
+                department_id: departments.get(&p.person_id).cloned(),
+                person_id: p.person_id.clone(),
                 kind: "flat-rate".into(),
                 label: format!("{name_de} {year}"),
                 date: year_end.clone(),
@@ -1272,13 +1415,14 @@ async fn generate(State(auth): State<AuthState>, jar: CookieJar, headers: Header
                 to: None,
                 hours: None,
                 rate: None,
-                amount: Some(amount.min(allowance.amount)),
+                amount: Some(p.amount),
                 working_hours: false,
             })
             .collect();
         apply_items(&mut tx, &actor, "function", &format!("{year}:{}", allowance.key), &rows).await?;
         count += rows.len();
         // Holders at the same time: the maximum over the days where holders change.
+        let own: Vec<&Holder> = holders.iter().filter(|h| h.function_key == allowance.key).collect();
         let days: HashSet<&str> = own
             .iter()
             .map(|h| if h.from < year_start { year_start.as_str() } else { h.from.as_str() })
@@ -1319,6 +1463,52 @@ mod tests {
     fn allowance_share_holder_at_year_end() {
         assert_eq!(allowance_share(500.0, 2026, "2026-05-01", None, "holder-at-year-end"), 500.0);
         assert_eq!(allowance_share(500.0, 2026, "2026-05-01", Some("2026-10-01"), "holder-at-year-end"), 0.0);
+    }
+
+    #[test]
+    fn plan_clips_holdings_to_the_year_and_sums_per_person() {
+        let config = Config {
+            function_allowances: vec![Allowance { key: "leader".into(), amount: 1200.0, ..Allowance::default() }],
+            ..Config::default()
+        };
+        let holder = |person: &str, from: &str, to: Option<&str>| Holder {
+            id: Some(Uuid::nil()),
+            person_id: person.into(),
+            function_key: "leader".into(),
+            from: from.into(),
+            to: to.map(String::from),
+        };
+        let holders = [
+            holder("a", "2020-01-01", Some("2026-03-31")),
+            holder("b", "2026-04-01", None),
+            holder("c", "2020-01-01", Some("2025-12-31")),
+        ];
+        let plan = plan_allowances(&holders, &config, 2026);
+        assert_eq!(plan.len(), 2);
+        assert_eq!((plan[0].person_id.as_str(), plan[0].from.as_str(), plan[0].to.as_str(), plan[0].months, plan[0].amount), ("a", "2026-01-01", "2026-03-31", 3, 300.0));
+        assert_eq!((plan[1].person_id.as_str(), plan[1].from.as_str(), plan[1].to.as_str(), plan[1].months, plan[1].amount), ("b", "2026-04-01", "2026-12-31", 9, 900.0));
+    }
+
+    #[test]
+    fn plan_merges_holdings_and_handles_the_last_day() {
+        let config = Config {
+            function_allowances: vec![Allowance { key: "leader".into(), amount: 1200.0, ..Allowance::default() }],
+            ..Config::default()
+        };
+        let holder = |from: &str, to: Option<&str>| Holder {
+            id: Some(Uuid::from_u128(1)),
+            person_id: "a".into(),
+            function_key: "leader".into(),
+            from: from.into(),
+            to: to.map(String::from),
+        };
+        let merged = plan_allowances(&[holder("2026-01-01", Some("2026-02-28")), holder("2026-02-01", Some("2026-05-31"))], &config, 2026);
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].months, merged[0].amount, merged[0].holder_ids.len()), (6, 600.0, 2));
+        assert_eq!((merged[0].from.as_str(), merged[0].to.as_str()), ("2026-01-01", "2026-05-31"));
+        let last_day = plan_allowances(&[holder("2026-12-31", None)], &config, 2026);
+        assert_eq!((last_day[0].months, last_day[0].amount), (1, 100.0));
+        assert!(plan_allowances(&[holder("2027-01-01", None)], &config, 2026).is_empty());
     }
 
     #[test]
