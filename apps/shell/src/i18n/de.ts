@@ -490,7 +490,7 @@ export const de = {
       users: 'Konten mit Active-Directory-Anmeldung',
       usersHint: 'Der Benutzername in f.orga muss dem Anmeldenamen im Active Directory entsprechen. Das ist dieselbe Einstellung wie der Schalter „Konto kommt aus dem Active Directory“ im Benutzer.',
       allHint: 'Alle aktiven Konten außer Administrator-Konten (derzeit bis zu {{number}}) melden sich über das Active Directory an. Ihr lokales Passwort gilt dann nicht mehr.',
-      adminRights: 'Administrator-Konten sind Konten mit allen Rechten oder mit einem Recht zur Verwaltung von f.orga („Kern“); sie bleiben immer lokal. Kommandanten und Modulverwalter können sich über das Active Directory anmelden.',
+      adminRights: 'Administrator-Konten sind Konten mit allen Rechten oder mit einem Recht aus den Gruppen „Verwaltung“, „Datenschutz“ oder „Datensicherung“, das mit dem zweiten Faktor bestätigt wird; sie bleiben immer lokal. Alle anderen Rollen, z. B. Mitglieder, Atemschutzbeauftragte, Abteilungskommandanten und Modulverwalter, können sich über das Active Directory anmelden.',
       testFirst: 'Prüfen Sie vorher mit „Verbindung testen“, ob die Verbindung funktioniert. Wer sich dann nicht anmelden kann, braucht den Administrator.',
       confirmAllTitle: 'Alle Konten über das Active Directory anmelden?',
       confirmAll: 'Ja, speichern',
