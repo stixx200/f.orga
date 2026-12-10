@@ -812,6 +812,7 @@ const texts: Translations = {
       },
     },
     organization: {
+      tabs: { structure: 'Struktur' },
       structureHint: 'Typ, Zuordnung, Sonderaufgaben, Einwohner und Statistik ändert, wer die Organisation der Gesamtwehr bearbeiten darf.',
       title: 'Organisation',
       brigade: 'Gesamtwehr',
@@ -1715,6 +1716,7 @@ const texts: Translations = {
       },
     },
     organization: {
+      tabs: { structure: 'Structure' },
       structureHint: 'Type, parent, special tasks, population and statistics are changed by those who manage the organization of the whole brigade.',
       title: 'Organization',
       brigade: 'Whole brigade',

@@ -216,7 +216,7 @@ export function GeneratorDialog({ offices, departments, onGenerate, onClose }: {
           <Text fw={600} size="sm" mb={4}>{t('orgChart.generator.departments')}</Text>
           <Group gap="md">
             {columnCandidates.map((d) => (
-              <Checkbox key={d.id} label={d.name} checked={selectedDepartments.has(d.id)} onChange={(e) => setSelectedDepartments((s) => { const n = new Set(s); if (e.currentTarget.checked) n.add(d.id); else n.delete(d.id); return n; })} />
+              <Checkbox key={d.id} label={d.name} checked={selectedDepartments.has(d.id)} onChange={(e) => { const checked = e.currentTarget.checked; setSelectedDepartments((s) => { const n = new Set(s); if (checked) n.add(d.id); else n.delete(d.id); return n; }); }} />
             ))}
           </Group>
         </div>

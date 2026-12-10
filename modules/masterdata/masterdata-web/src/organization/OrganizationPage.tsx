@@ -1,12 +1,13 @@
-import { ActionIcon, Button, Grid, Group, NavLink, Select, SimpleGrid, Stack, Text } from '@mantine/core';
+import { ActionIcon, Button, Grid, Group, NavLink, Select, SimpleGrid, Stack, Tabs, Text } from '@mantine/core';
 import { IconPencil, IconTrash, IconUserMinus } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import type { BrigadeSettings } from '@forga/core-contracts';
 import type { Department, DepartmentGroup, MembershipInput, Station } from '@forga/masterdata-contracts';
 import { api, can, extensionsOf, send, useSession, useTranslation } from '@forga/web-sdk';
 import { ConfirmDialog, DataTable, EmptyState, KpiTile, PageHeader, Panel, PhotoThumb, StatusBadge, useAction, usePhotoIndex, useRevealOnSelect } from '@forga/web-ui';
+import { OrganizationChartPage } from '../chart/OrganizationChartPage';
 import { keys, loadPerson, MANAGE, PERSONS_WRITE, personName, READ, useDepartments, useGroups, usePersons, useStations, useVehicles } from '../api';
 import { DeleteDepartment, DepartmentDialog, GroupDialog, StationDialog, VehicleDialog } from './dialogs';
 
@@ -304,14 +305,25 @@ export function OrganizationPage() {
   const current = departments.find((d) => d.id === selected) ?? departments.find((d) => !d.parentId);
   const createAllowed = session?.permissions[MANAGE] === 'brigade';
 
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'chart' ? 'chart' : 'structure';
+
   return (
     <Stack gap="lg">
       <PageHeader
         breadcrumbs={[{ label: t('module') }, { label: t('organization.title') }]}
         title={t('organization.title')}
-        actions={createAllowed && <Button onClick={() => setEditing({ kind: 'department', parentId: null })}>{t('organization.create')}</Button>}
+        actions={tab === 'structure' && createAllowed && <Button onClick={() => setEditing({ kind: 'department', parentId: null })}>{t('organization.create')}</Button>}
       />
-      {!isLoading && !departments.length ? (
+      <Tabs value={tab} onChange={(value) => setParams(value === 'chart' ? { tab: 'chart' } : {}, { replace: true })} keepMounted={false}>
+        <Tabs.List>
+          <Tabs.Tab value="structure">{t('organization.tabs.structure')}</Tabs.Tab>
+          <Tabs.Tab value="chart">{t('orgChart.title')}</Tabs.Tab>
+        </Tabs.List>
+      </Tabs>
+      {tab === 'chart' ? (
+        <OrganizationChartPage embedded />
+      ) : !isLoading && !departments.length ? (
         <EmptyState title={t('organization.empty')} />
       ) : (
         <Grid gap="lg">

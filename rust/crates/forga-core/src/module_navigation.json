@@ -324,14 +324,6 @@
     },
     {
       "label": {
-        "de": "Organigramm",
-        "en": "Organization chart"
-      },
-      "path": "organization-chart",
-      "icon": "sitemap"
-    },
-    {
-      "label": {
         "de": "Fahrzeuge",
         "en": "Vehicles"
       },
@@ -395,6 +387,18 @@
       "permission": "masterdata.settings.manage",
       "icon": "user",
       "section": "settings"
+    }
+  ],
+  "mcp": [
+    {
+      "label": {
+        "de": "MCP-Server",
+        "en": "MCP server"
+      },
+      "path": "",
+      "permission": "mcp.settings",
+      "icon": "settings",
+      "section": "administration"
     }
   ],
   "mp-feuer": [
@@ -543,18 +547,6 @@
       "permission": "training.settings.manage",
       "icon": "settings",
       "section": "settings"
-    }
-  ],
-  "mcp": [
-    {
-      "label": {
-        "de": "MCP-Server",
-        "en": "MCP server"
-      },
-      "path": "",
-      "permission": "mcp.settings",
-      "icon": "settings",
-      "section": "administration"
     }
   ]
 }
