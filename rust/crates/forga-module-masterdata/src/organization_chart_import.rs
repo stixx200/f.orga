@@ -799,6 +799,16 @@ pub struct Bound {
     pub unbound: usize,
 }
 
+/// Short name of an area header ("Sachgebiet Technik & Ausrüstung" -> "Technik & Ausrüstung"): the first word goes when it is
+/// the generic word for an area (ends in "gebiet", also a typo like "Schgebiet").
+fn area_short(header: &str) -> String {
+    let trimmed = header.trim();
+    match trimmed.split_once(char::is_whitespace) {
+        Some((first, rest)) if first.to_lowercase().ends_with("gebiet") && !rest.trim().is_empty() => rest.trim().to_string(),
+        _ => trimmed.to_string(),
+    }
+}
+
 /// Wording of the chart that stands for a generic catalog key (names normalised like `normalize_title`, de and en). The
 /// key is only used when the catalog has it, otherwise it is the proposed key of the new entry.
 const ALIASES: &[(&str, &[&str])] = &[
@@ -913,6 +923,35 @@ pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Departme
         }
     }
     let header_titles: HashSet<String> = headers.iter().map(|h| h.title.clone()).collect();
+    // Area of a function box: the header box (without holders, not a department header) that sits directly above it, e.g.
+    // the green "Sachgebiet Technik & Ausrüstung" over the deputy of that area. A function that occurs in several areas
+    // ("stellv. Kommandant" once per area, each with its own deputy) is one office per area, never one shared office.
+    let mut area_header_ids: HashSet<String> = HashSet::new();
+    let area_of: HashMap<String, String> = titles
+        .iter()
+        .filter(|f| holder_ids.contains(&f.id) && !f.external)
+        .filter_map(|f| {
+            let above = titles.iter().find(|a| {
+                (a.y + a.h - f.y).abs() <= 1.5
+                    && overlap_x(a, f) >= 0.5
+                    && !holder_ids.contains(&a.id)
+                    && !a.external
+                    && !header_titles.contains(&a.text)
+                    && !is_orange(&a.fill)
+                    && !is_light_grey(&a.fill)
+                    && !a.text.is_empty()
+            })?;
+            area_header_ids.insert(above.id.clone());
+            Some((f.id.clone(), area_short(&above.text)))
+        })
+        .collect();
+    let mut areas_of_title: HashMap<String, HashSet<String>> = HashMap::new();
+    for f in titles.iter().filter(|f| holder_ids.contains(&f.id) && !f.external) {
+        if let Some(area) = area_of.get(&f.id) {
+            areas_of_title.entry(normalize_title(&f.text)).or_default().insert(normalize_title(area));
+        }
+    }
+    let split_titles: HashSet<String> = areas_of_title.into_iter().filter(|(_, areas)| areas.len() >= 2).map(|(k, _)| k).collect();
     let mut free_text: Vec<Value> = Vec::new();
     let header_departments: HashMap<String, Option<String>> =
         headers.iter().map(|h| (h.title.clone(), match_department(&h.title, departments))).collect();
@@ -935,6 +974,9 @@ pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Departme
             value["column"] = json!(c);
         }
         let is_function = node.kind == "title" && holder_ids.contains(&node.id) && !node.external;
+        if let Some(area) = area_of.get(&node.id) {
+            value["area"] = json!(area);
+        }
         if is_function {
             let key = normalize_title(&node.text);
             let department: Option<String> = node.column.as_ref().and_then(|c| header_departments.get(c).cloned().flatten());
@@ -942,14 +984,25 @@ pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Departme
             if let Some(role) = role_of.get(&key) {
                 value["description"] = json!({ "de": role.description });
             }
-            let found = by_name.get(&key).map(|o| o.key.clone()).or_else(|| alias.get(&key).map(|k| k.to_string()).filter(|k| offices.iter().any(|o| &o.key == k && o.active)));
+            let area = area_of.get(&node.id).filter(|_| split_titles.contains(&key));
+            let base_key = by_name.get(&key).map(|o| o.key.clone()).or_else(|| alias.get(&key).map(|k| k.to_string()).filter(|k| offices.iter().any(|o| &o.key == k && o.active)));
+            let variant_title = area.map(|a| format!("{} ({})", canonical_title(role_of.get(&key).map(|r| r.title.as_str()).unwrap_or(&node.text)), a));
+            let found = match &variant_title {
+                // One office per area: found by its own name (a former import created it), never the shared generic office.
+                Some(title) => by_name.get(&normalize_title(title)).map(|o| o.key.clone()),
+                None => base_key.clone(),
+            };
             if let Some(office) = found.filter(|_| !column_unmatched) {
                 value["binding"] = json!({ "office": office, "departmentId": department });
                 bound += 1;
-            } else if !column_unmatched && (role_titles.contains(&key) || node.column.is_some() || node.y >= matrix_top) {
+            } else if !column_unmatched && (role_titles.contains(&key) || node.column.is_some() || node.y >= matrix_top || variant_title.is_some()) {
                 // A function the catalog lacks: proposed as new entry (suggested binding, not yet valid).
-                let title = role_of.get(&key).map(|r| r.title.clone()).unwrap_or_else(|| canonical_title(&node.text));
-                let proposed = alias.get(&key).map(|k| k.to_string()).unwrap_or_else(|| slug(&title));
+                let plain_title = role_of.get(&key).map(|r| r.title.clone()).unwrap_or_else(|| canonical_title(&node.text));
+                let title = variant_title.clone().unwrap_or_else(|| plain_title.clone());
+                let proposed = match (&variant_title, area) {
+                    (Some(_), Some(a)) => slug(&format!("{} {}", base_key.clone().unwrap_or_else(|| slug(&plain_title)), a)),
+                    _ => alias.get(&key).map(|k| k.to_string()).unwrap_or_else(|| slug(&title)),
+                };
                 let proposed = if taken.contains(proposed.as_str()) && !alias.contains_key(&key) { format!("{proposed}-2") } else { proposed };
                 value["suggested"] = json!({ "office": proposed, "departmentId": department });
                 match missing.iter_mut().find(|m| m.key == proposed) {
@@ -965,7 +1018,7 @@ pub fn bind_nodes(scene: &mut Scene, offices: &[Office], departments: &[Departme
         // may contain a name: the admin has to keep it explicitly.
         let key = normalize_title(&node.text);
         let known = by_name.contains_key(&key) || alias.contains_key(&key) || role_titles.contains(&key);
-        if node.kind == "title" && !node.text.is_empty() && !holder_ids.contains(&node.id) && !node.external && !is_orange(&node.fill) && !header_titles.contains(&node.text) && !known {
+        if node.kind == "title" && !node.text.is_empty() && !holder_ids.contains(&node.id) && !node.external && !is_orange(&node.fill) && !header_titles.contains(&node.text) && !area_header_ids.contains(&node.id) && !known {
             value["review"] = json!(true);
             free_text.push(json!({ "id": node.id, "text": node.text }));
         }
@@ -1269,6 +1322,48 @@ mod tests {
         let far = nodes.iter().filter(|n| n["text"]["de"] == "Schriftführer").max_by(|a, b| a["y"].as_f64().partial_cmp(&b["y"].as_f64()).unwrap()).unwrap();
         // Far below the column: brigade-wide (no department), not the column's department.
         assert_eq!(far["binding"], json!({ "office": "secretary", "departmentId": null }));
+    }
+
+    /// The deputy of each area (green / red Sachgebiet) is its own office: same title, two areas, two bindings.
+    #[test]
+    fn a_function_in_two_areas_becomes_one_office_per_area() {
+        fn cell(id: &str, value: &str, style: &str, x: f64, y: f64) -> String {
+            format!(r#"<mxCell id="{id}" parent="1" value="{value}" style="{style}" vertex="1"><mxGeometry x="{x}" y="{y}" width="200" height="20" as="geometry"/></mxCell>"#)
+        }
+        let grey = "fillColor=#f5f5f5;strokeColor=default";
+        let mut body = String::new();
+        // Green area at x=0, red area (with the typo "Schgebiet" of the real file) at x=300.
+        body.push_str(&cell("a1", "Sachgebiet Technik &amp; Ausr&#252;stung", "fillColor=#60a917;fontColor=#ffffff", 0.0, 0.0));
+        body.push_str(&cell("a2", "stellv. Kommandant", "fillColor=#d5e8d4", 0.0, 20.0));
+        body.push_str(&cell("a3", "", grey, 0.0, 40.0));
+        body.push_str(&cell("b1", "Schgebiet Einsatzbetrieb &amp; Ausbildung", "fillColor=#a20025;fontColor=#ffffff", 300.0, 0.0));
+        body.push_str(&cell("b2", "stellv. Kommandant", "fillColor=#f8cecc", 300.0, 20.0));
+        body.push_str(&cell("b3", "", grey, 300.0, 40.0));
+        let xml = format!(r#"<mxfile><diagram name="Chart"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{body}</root></mxGraphModel></diagram></mxfile>"#);
+        let offices = vec![Office { key: "deputy-commander".into(), de: "Stv. Kommandant".into(), en: "Deputy commander".into(), active: true }];
+        let (definition, summary) = import(&xml, &offices, &[], "areas.drawio").unwrap();
+        let deputies: Vec<&Value> = definition["scene"]["nodes"].as_array().unwrap().iter().filter(|n| n["text"]["de"] == "stellv. Kommandant").collect();
+        assert_eq!(deputies.len(), 2);
+        let keys: Vec<&str> = deputies.iter().map(|n| n["suggested"]["office"].as_str().unwrap()).collect();
+        assert_eq!(keys, vec!["deputy-commander-technik-ausruestung", "deputy-commander-einsatzbetrieb-ausbildung"]);
+        assert!(deputies.iter().all(|n| n.get("binding").is_none()), "the shared generic office must not be bound twice");
+        let titles: Vec<&str> = summary["missing"].as_array().unwrap().iter().map(|m| m["title"].as_str().unwrap()).collect();
+        assert_eq!(titles, vec!["stellv. Kommandant (Technik & Ausrüstung)", "stellv. Kommandant (Einsatzbetrieb & Ausbildung)"]);
+
+        // After the offices exist (named like the proposal), a new import binds each deputy to its own office.
+        let mut known = offices.clone();
+        known.push(Office { key: "deputy-commander-technik-ausruestung".into(), de: "stellv. Kommandant (Technik & Ausrüstung)".into(), en: "x".into(), active: true });
+        known.push(Office { key: "deputy-commander-einsatzbetrieb-ausbildung".into(), de: "stellv. Kommandant (Einsatzbetrieb & Ausbildung)".into(), en: "y".into(), active: true });
+        let (definition, _) = import(&xml, &known, &[], "areas.drawio").unwrap();
+        let bound: Vec<&str> = definition["scene"]["nodes"].as_array().unwrap().iter().filter(|n| n["text"]["de"] == "stellv. Kommandant").map(|n| n["binding"]["office"].as_str().unwrap()).collect();
+        assert_eq!(bound, vec!["deputy-commander-technik-ausruestung", "deputy-commander-einsatzbetrieb-ausbildung"]);
+
+        // A function in only one area keeps the generic office.
+        let single = xml.replace("stellv. Kommandant", "stellv. Kommandant").replacen(r#"value="Schgebiet Einsatzbetrieb &amp; Ausbildung""#, r#"value="Schgebiet Einsatzbetrieb &amp; Ausbildung""#, 1);
+        let one_area = single.replace(r#"id="b2" parent="1" value="stellv. Kommandant""#, r#"id="b2" parent="1" value="Schriftf&#252;hrer""#);
+        let (definition, _) = import(&one_area, &offices, &[], "x").unwrap();
+        let node = definition["scene"]["nodes"].as_array().unwrap().iter().find(|n| n["text"]["de"] == "stellv. Kommandant").unwrap();
+        assert_eq!(node["binding"]["office"], "deputy-commander");
     }
 
     #[test]

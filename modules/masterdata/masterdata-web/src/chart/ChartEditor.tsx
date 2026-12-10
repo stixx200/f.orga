@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Checkbox, ColorInput, Group, Select, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Checkbox, ColorInput, Group, NativeSelect, Select, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import {
@@ -181,6 +181,8 @@ export function GeneratorDialog({ offices, departments, onGenerate, onClose }: {
   const { t: common } = useTranslation('common');
   const language = i18n.language === 'en' ? 'en' : 'de';
   const candidates = offices.filter((o) => o.active);
+  const [filter, setFilter] = useState('');
+  const visible = candidates.filter((o) => !filter.trim() || o.name[language].toLowerCase().includes(filter.trim().toLowerCase()));
   const [choices, setChoices] = useState<Record<string, Choice>>(() => Object.fromEntries(candidates.map((o) => [o.key, { top: false, scope: 'none', group: STARTER_GROUPS[0]?.id ?? '' } as Choice])));
   const columnCandidates = columnDepartments(departments.map((d) => ({ id: d.id, name: d.name, type: d.type, parentId: d.parentId ?? null })));
   const [selectedDepartments, setSelectedDepartments] = useState<Set<string>>(() => new Set(columnCandidates.map((d) => d.id)));
@@ -220,6 +222,7 @@ export function GeneratorDialog({ offices, departments, onGenerate, onClose }: {
             ))}
           </Group>
         </div>
+        <TextInput size="xs" aria-label={t('orgChart.generator.filter')} placeholder={t('orgChart.generator.filter')} value={filter} onChange={(e) => setFilter(e.currentTarget.value)} />
         <div style={{ overflowX: 'auto' }}>
           <Table withRowBorders>
             <Table.Thead>
@@ -231,15 +234,15 @@ export function GeneratorDialog({ offices, departments, onGenerate, onClose }: {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {candidates.map((o) => (
+              {visible.map((o) => (
                 <Table.Tr key={o.key}>
                   <Table.Td>{o.name[language]}</Table.Td>
                   <Table.Td><Checkbox aria-label={t('orgChart.generator.topFor', { name: o.name[language] })} checked={choices[o.key]?.top ?? false} onChange={(e) => set(o.key, { top: e.currentTarget.checked })} /></Table.Td>
                   <Table.Td>
-                    <Select size="xs" aria-label={t('orgChart.generator.scopeFor', { name: o.name[language] })} allowDeselect={false} w={190} value={choices[o.key]?.scope ?? 'none'} onChange={(v) => v && set(o.key, { scope: v as Choice['scope'] })} data={(['none', 'department', 'brigade', 'all'] as const).map((s) => ({ value: s, label: s === 'none' ? t('orgChart.generator.noRow') : t(`orgChart.editor.scopes.${s}`) }))} />
+                    <NativeSelect size="xs" aria-label={t('orgChart.generator.scopeFor', { name: o.name[language] })} w={190} value={choices[o.key]?.scope ?? 'none'} onChange={(e) => set(o.key, { scope: e.currentTarget.value as Choice['scope'] })} data={(['none', 'department', 'brigade', 'all'] as const).map((s) => ({ value: s, label: s === 'none' ? t('orgChart.generator.noRow') : t(`orgChart.editor.scopes.${s}`) }))} />
                   </Table.Td>
                   <Table.Td>
-                    <Select size="xs" aria-label={t('orgChart.generator.groupFor', { name: o.name[language] })} allowDeselect={false} w={190} value={choices[o.key]?.group ?? ''} onChange={(v) => v && set(o.key, { group: v })} data={STARTER_GROUPS.map((g) => ({ value: g.id, label: chartText(g.title, language) }))} />
+                    <NativeSelect size="xs" aria-label={t('orgChart.generator.groupFor', { name: o.name[language] })} w={190} value={choices[o.key]?.group ?? ''} onChange={(e) => set(o.key, { group: e.currentTarget.value })} data={STARTER_GROUPS.map((g) => ({ value: g.id, label: chartText(g.title, language) }))} />
                   </Table.Td>
                 </Table.Tr>
               ))}

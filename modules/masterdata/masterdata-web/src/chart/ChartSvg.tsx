@@ -1,4 +1,4 @@
-import { forwardRef, useId } from 'react';
+import { forwardRef, memo, useId, useMemo } from 'react';
 import { assignmentKey, type ChartNode, type ChartScene, chartPersonName, chartText, type HolderIndex } from '@forga/masterdata-contracts';
 
 const FONT = 'Helvetica, Arial, sans-serif';
@@ -41,6 +41,8 @@ interface Props {
   labels: Labels;
   /** Width in px of the whole drawing (the viewBox keeps the proportions). */
   width: number;
+  /** Fills the width of the container and scales the height with it (print). */
+  fluid?: boolean;
 }
 
 interface Resolved {
@@ -71,19 +73,19 @@ function resolve(node: ChartNode, titles: Map<string, ChartNode>, language: stri
 }
 
 /** The chart as SVG: scales and prints; every box has a title (tooltip) and the drawing a name. */
-export const ChartSvg = forwardRef<SVGSVGElement, Props>(function ChartSvg({ scene, language, holders, namesVisible, labels, width }, ref) {
+export const ChartSvg = memo(forwardRef<SVGSVGElement, Props>(function ChartSvg({ scene, language, holders, namesVisible, labels, width, fluid = false }, ref) {
   const id = useId();
-  const titles = new Map(scene.nodes.map((n) => [n.id, n]));
+  const titles = useMemo(() => new Map(scene.nodes.map((n) => [n.id, n])), [scene.nodes]);
   return (
     <svg
       ref={ref}
       xmlns="http://www.w3.org/2000/svg"
       viewBox={`0 0 ${scene.width} ${scene.height}`}
-      width={width}
-      height={(width * scene.height) / Math.max(1, scene.width)}
+      width={fluid ? undefined : width}
+      height={fluid ? undefined : (width * scene.height) / Math.max(1, scene.width)}
       role="img"
       aria-labelledby={id}
-      style={{ background: '#ffffff', display: 'block' }}
+      style={{ background: '#ffffff', display: 'block', ...(fluid ? { width: '100%', height: 'auto' } : {}) }}
     >
       <title id={id}>{labels.chart}</title>
       {scene.nodes.map((node) => {
@@ -130,17 +132,18 @@ export const ChartSvg = forwardRef<SVGSVGElement, Props>(function ChartSvg({ sce
       ))}
     </svg>
   );
-});
+}));
 
 const visuallyHidden = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 } as const;
 
 /** Text alternative of the drawing for screen readers: every box with its holders and description. */
-export function ChartTextAlternative({ scene, language, holders, namesVisible, labels }: Omit<Props, 'width'>) {
+export const ChartTextAlternative = memo(function ChartTextAlternative({ scene, language, holders, namesVisible, labels }: Omit<Props, 'width' | 'fluid'>) {
   const titles = new Map(scene.nodes.map((n) => [n.id, n]));
+  const holderOfTitle = new Map(scene.nodes.filter((h) => h.holderOf).map((h) => [h.holderOf as string, h]));
   const items = scene.nodes
     .filter((n) => n.kind === 'title' && chartText(n.text, language))
     .map((n) => {
-      const holder = scene.nodes.find((h) => h.holderOf === n.id);
+      const holder = holderOfTitle.get(n.id);
       const holderText = holder ? resolve(holder, titles, language, holders, namesVisible, labels).lines.filter(Boolean).join(', ') : '';
       const description = n.description ? chartText(n.description, language) : '';
       return { id: n.id, text: [chartText(n.text, language), holderText, description].filter(Boolean).join(': ') };
@@ -150,4 +153,4 @@ export function ChartTextAlternative({ scene, language, holders, namesVisible, l
       {items.map((item) => <li key={item.id}>{item.text}</li>)}
     </ul>
   );
-}
+});

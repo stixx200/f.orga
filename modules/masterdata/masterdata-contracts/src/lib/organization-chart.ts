@@ -78,6 +78,8 @@ export const ChartNode = z.object({
   description: ChartText.optional(),
   /** Imported charts: department column or group the box was found in (for the binding table). */
   column: z.string().max(300).optional(),
+  /** Imported charts: area header (e.g. "Technik & Ausrüstung") above the box; a function in several areas is one office per area. */
+  area: z.string().max(300).optional(),
   /** Import: free text of the file that the admin has to keep explicitly (it may contain a name). */
   review: z.boolean().optional(),
 });
@@ -617,10 +619,12 @@ export function confirmFreeText(chart: ImportedChart, keep: ReadonlySet<string>)
     ...chart,
     scene: {
       ...chart.scene,
-      nodes: chart.scene.nodes.map((node) => {
-        if (!node.review) return node;
+      // A text box without fill is only its text: without the text nothing is left to draw (no empty outline).
+      nodes: chart.scene.nodes.flatMap((node) => {
+        if (!node.review) return [node];
         const { review: _review, text, ...rest } = node;
-        return keep.has(node.id) && text ? { ...rest, text } : rest;
+        if (keep.has(node.id) && text) return [{ ...rest, text }];
+        return node.fill === 'none' ? [] : [rest];
       }),
     },
   };
@@ -814,4 +818,53 @@ export function applySuggestions(chart: ImportedChart, created: ReadonlySet<stri
 /** Sets (or clears) the binding of a box of an imported chart. */
 export function setNodeBinding(chart: ImportedChart, id: string, binding: ChartBinding | null): ImportedChart {
   return { ...chart, scene: { ...chart.scene, nodes: chart.scene.nodes.map((n) => (n.id === id ? { ...n, binding } : n)) } };
+}
+
+/** One row of the binding table of an imported chart: all boxes with the same title in the same area. */
+export interface ImportedFunctionGroup {
+  key: string;
+  title: ChartText;
+  area?: string;
+  nodeIds: string[];
+  /** Office all boxes share, `null` when none is bound, `undefined` when the boxes differ. */
+  office: string | null | undefined;
+  departments: number;
+  brigadeWide: number;
+}
+
+/**
+ * Function boxes of an imported chart grouped by title and area (a deputy of the green area is another function than the
+ * deputy of the red area). A chart has hundreds of boxes but only a few dozen functions: the admin binds a function once.
+ */
+export function importedFunctionGroups(chart: ImportedChart, language: string): ImportedFunctionGroup[] {
+  const withHolder = new Set(chart.scene.nodes.map((n) => n.holderOf).filter((id): id is string => Boolean(id)));
+  const groups = new Map<string, ImportedFunctionGroup>();
+  for (const node of chart.scene.nodes) {
+    if (node.kind !== 'title' || !withHolder.has(node.id)) continue;
+    const title = chartText(node.text, language);
+    const key = `${title.toLowerCase()}|${node.area ?? ''}`;
+    const office = node.binding?.office ?? null;
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { key, title: node.text ?? {}, area: node.area, nodeIds: [node.id], office, departments: node.binding?.departmentId ? 1 : 0, brigadeWide: node.binding && !node.binding.departmentId ? 1 : 0 });
+      continue;
+    }
+    group.nodeIds.push(node.id);
+    if (group.office !== office) group.office = undefined;
+    if (node.binding?.departmentId) group.departments++;
+    else if (node.binding) group.brigadeWide++;
+  }
+  return [...groups.values()];
+}
+
+/** Binds the function of all given boxes of an imported chart; every box keeps its department. `null` clears the binding. */
+export function setNodesOffice(chart: ImportedChart, ids: readonly string[], office: string | null): ImportedChart {
+  const wanted = new Set(ids);
+  return {
+    ...chart,
+    scene: {
+      ...chart.scene,
+      nodes: chart.scene.nodes.map((n) => (wanted.has(n.id) ? { ...n, binding: office ? { office, departmentId: n.binding?.departmentId ?? null } : null } : n)),
+    },
+  };
 }
