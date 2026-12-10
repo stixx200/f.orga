@@ -45,7 +45,6 @@ export const MASTERDATA_MANIFEST = {
   navigation: [
     { label: { de: 'Personen', en: 'Persons' }, path: 'persons', permission: 'masterdata.persons.read', icon: 'user' },
     { label: { de: 'Organisation', en: 'Organization' }, path: 'organization', icon: 'sitemap' },
-    { label: { de: 'Organigramm', en: 'Organization chart' }, path: 'organization-chart', icon: 'sitemap' },
     { label: { de: 'Fahrzeuge', en: 'Vehicles' }, path: 'vehicles', icon: 'truck' },
     { label: { de: 'Lehrgangsplanung', en: 'Course planning' }, path: 'courses', permission: 'masterdata.courses.plan', icon: 'school' },
     { label: { de: 'Führerscheinkontrollen', en: 'Driving licence checks' }, path: 'driver-licenses', permission: 'masterdata.licenses.check', icon: 'id' },

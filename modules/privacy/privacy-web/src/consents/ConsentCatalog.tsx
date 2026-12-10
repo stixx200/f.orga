@@ -152,7 +152,7 @@ function ConsentEditor({
             placeholder={value.effects.length ? undefined : t('transparency.consents.noEffect')}
           />
         </SimpleGrid>
-        <Switch label={t('transparency.consents.active')} checked={value.active} onChange={(e) => setValue((c) => ({ ...c, active: e.currentTarget.checked }))} />
+        <Switch label={t('transparency.consents.active')} checked={value.active} onChange={(e) => { const active = e.currentTarget.checked; setValue((c) => ({ ...c, active })); }} />
         {definition?.changedAt && <Text size="xs" c="dimmed">{t('transparency.consents.changed', { version: definition.version, date: formatDate(definition.changedAt, language), name: definition.changedBy ?? '' })}</Text>}
         <Group justify="flex-end">
           {definition && given === 0 && <Button variant="subtle" loading={remove.isPending} onClick={() => remove.mutate(undefined)}>{t('transparency.consents.remove')}</Button>}

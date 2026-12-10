@@ -40,7 +40,8 @@ function download(name: string, type: string, content: string) {
 /** Print: only the chart (with legend) on landscape pages, without the scroll frame. */
 const PRINT_CSS = `@media print { @page { size: landscape; margin: 8mm } html, body { height: auto !important; overflow: visible !important } body * { visibility: hidden } .orgchart-print, .orgchart-print * { visibility: visible } .orgchart-print { position: absolute; left: 0; top: 0; width: 100%; max-height: none !important; overflow: visible !important; border: 0 !important } .orgchart-print svg { width: 100% !important; height: auto !important } }`;
 
-export function OrganizationChartPage() {
+/** `embedded`: the chart is a tab of the organization page, so the page header is replaced by a toolbar with its actions. */
+export function OrganizationChartPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { t, i18n } = useTranslation('masterdata');
   const { t: common } = useTranslation('common');
   const language = i18n.language;
@@ -146,12 +147,7 @@ export function OrganizationChartPage() {
     setZoom(Math.min(3, Math.max(0.2, current * factor)));
   };
 
-  const header = (
-    <PageHeader
-      breadcrumbs={[{ label: t('organization.title'), to: '/masterdata/organization' }, { label: t('orgChart.title') }]}
-      title={t('orgChart.title')}
-      subtitle={t('orgChart.subtitle')}
-      actions={
+  const actions = (
         canManage && shown ? (
           <Group gap="xs">
             {draft ? (
@@ -168,7 +164,15 @@ export function OrganizationChartPage() {
             )}
           </Group>
         ) : undefined
-      }
+  );
+  const header = embedded ? (
+    actions ? <Group justify="flex-end">{actions}</Group> : null
+  ) : (
+    <PageHeader
+      breadcrumbs={[{ label: t('organization.title'), to: '/masterdata/organization' }, { label: t('orgChart.title') }]}
+      title={t('orgChart.title')}
+      subtitle={t('orgChart.subtitle')}
+      actions={actions}
     />
   );
 
