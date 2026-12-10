@@ -47,6 +47,7 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/compensation/functions", post(create_holder))
         .route("/api/compensation/functions/generate", post(generate))
         .route("/api/compensation/functions/year", get(year_rows))
+        .route("/api/compensation/functions/remove-generated", post(remove_generated))
         .route(
             "/api/compensation/functions/{id}",
             put(update_holder).delete(remove_holder),
@@ -1439,9 +1440,80 @@ async fn generate(State(auth): State<AuthState>, jar: CookieJar, headers: Header
     reply(StatusCode::OK, json!({ "items": count, "exceeded": exceeded }))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoveGeneratedBody {
+    year: i64,
+    function_key: Option<String>,
+    person_id: Option<String>,
+}
+
+/// An item of a generated allowance may be removed unless it is part of a closed run.
+pub(crate) fn removable(run_id: Option<Uuid>, run_status: Option<&str>) -> bool {
+    run_id.is_none() || run_status == Some("draft")
+}
+
+/// Removes the generated allowance items of a year (optionally of one function and person) that are not settled yet: items without a
+/// run or in a draft run. Items in a closed run stay (`kept`); manual items and other sources are never touched.
+/// Run totals are computed from the items, so a draft run is current right after.
+async fn remove_generated(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap, Json(body): Json<Value>) -> Reply {
+    let user = authorize(&auth, &jar, &headers, RUNS).await?;
+    let body: RemoveGeneratedBody = parse_body(body)?;
+    if !(2000..=2100).contains(&body.year) {
+        return Err(invalid("year", "Expected a whole number between 2000 and 2100"));
+    }
+    let actor = HistoryActor::from(&user);
+    let mut tx = auth.db.pool.begin().await?;
+    let pattern = match &body.function_key {
+        Some(key) => format!("{}:{}", body.year, key),
+        None => format!("{}:%", body.year),
+    };
+    // `like` also matches a function key with wildcard characters: compare exactly when one function is meant.
+    let rows = sqlx::query(
+        r#"select i.id, i.run_id, r.status as run_status
+           from compensation.item i left join compensation.run r on r.id = i.run_id
+           where i.source = 'function' and (case when $2 then i.source_id = $1 else i.source_id like $1 end)
+             and ($3::text is null or i.person_id = $3)
+           order by i.id for update of i"#,
+    )
+    .bind(&pattern)
+    .bind(body.function_key.is_some())
+    .bind(&body.person_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let (mut removed, mut kept) = (0, 0);
+    for row in &rows {
+        let status: Option<String> = row.get("run_status");
+        if removable(row.get("run_id"), status.as_deref()) {
+            remove_record(&mut tx, &actor, row.get("id")).await?;
+            removed += 1;
+        } else {
+            kept += 1;
+        }
+    }
+    tx.commit().await?;
+    audit(
+        &auth.db.pool,
+        &user,
+        "compensation.functions-removed",
+        json!({ "year": body.year, "functionKey": body.function_key, "removedFor": body.person_id.is_some(), "removed": removed, "kept": kept }),
+    )
+    .await?;
+    reply(StatusCode::OK, json!({ "removed": removed, "kept": kept }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unsettled_items_are_removable() {
+        let run = Some(Uuid::nil());
+        assert!(removable(None, None));
+        assert!(removable(run, Some("draft")));
+        assert!(!removable(run, Some("closed")));
+        assert!(!removable(run, Some("paid")));
+    }
 
     #[test]
     fn allowance_share_by_months() {

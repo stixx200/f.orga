@@ -516,4 +516,63 @@ describe('compensation', () => {
     for (const id of [gone, left, started]) await test.http.delete(`/api/compensation/functions/${id}`).set('Cookie', admin).set(UI).expect(204);
     await put('/core/settings/compensation.general', before).expect(200);
   });
+  it('removes generated function allowances that are not settled yet', async () => {
+    type Row = { functionKey: string; personId: string; generated: boolean; paid: boolean };
+    const rows = async () => ((await get('/compensation/functions/year?year=2024').expect(200)).body as Row[]).filter((r) => r.functionKey === 'secretary');
+    const remove = (body: object, cookie = admin) => post('/compensation/functions/remove-generated', body, cookie);
+    const before = (await get('/core/settings/compensation.general').expect(200)).body;
+    await put('/core/settings/compensation.general', { ...before, functionSplit: 'by-months' }).expect(200);
+    const a = (await post('/compensation/functions', { personId: ids.max, functionKey: 'secretary', from: '2024-01-01', to: '2024-12-31' }).expect(201)).body.id as string;
+    const b = (await post('/compensation/functions', { personId: ids.jonas, functionKey: 'secretary', from: '2024-01-01', to: '2024-12-31' }).expect(201)).body.id as string;
+    const c = (await post('/compensation/functions', { personId: ids.lena, functionKey: 'secretary', from: '2024-01-01', to: '2024-12-31' }).expect(201)).body.id as string;
+    const functionItems = () => test.sql<{ id: string; person_id: string }>(`select id, person_id from compensation.item where source = 'function' and source_id = '2024:secretary'`);
+    const runTotal = async (id: string) => ((await get('/compensation/runs').expect(200)).body as { id: string; total: number; itemCount: number }[]).find((r) => r.id === id);
+
+    await post('/compensation/functions/generate', { year: 2024 }).expect(200);
+    expect(await rows()).toHaveLength(3);
+    expect((await rows()).every((r) => r.generated && !r.paid)).toBe(true);
+    const items = await functionItems();
+    const itemOf = (person: string) => items.find((i) => i.person_id === person)!.id;
+
+    // One item in a draft run, one in a closed run, one without a run.
+    const draft = '01a16846-0000-7000-8000-0000000c0e01';
+    const closed = '01a16846-0000-7000-8000-0000000c0e02';
+    await test.sql(`insert into compensation.run (id, number, "from", "to", status, created_at, version) values ('${draft}', '2024-98', '2024-12-01', '2024-12-31', 'draft', now(), 1), ('${closed}', '2024-97', '2024-12-01', '2024-12-31', 'closed', now(), 1)`);
+    await test.sql(`update compensation.item set run_id = '${draft}' where id = '${itemOf(ids.jonas)}'`);
+    await test.sql(`update compensation.item set run_id = '${closed}' where id = '${itemOf(ids.lena)}'`);
+    expect(await runTotal(draft)).toMatchObject({ total: 150, itemCount: 1 });
+    expect((await rows()).filter((r) => r.paid).map((r) => r.personId)).toEqual([ids.lena]);
+
+    // Not allowed without the right to prepare runs; invalid year.
+    await remove({ year: 2024 }, reader).expect(403);
+    await remove({ year: 1999 }).expect(400);
+
+    // One function only; manual items and other sources stay.
+    expect((await remove({ year: 2024, functionKey: 'unknown' }).expect(200)).body).toEqual({ removed: 0, kept: 0 });
+    // Other functions of the year (from the person files) are removed with it, never the one in the closed run.
+    const others = Number((await test.sql<{ n: string }>(`select count(*) as n from compensation.item where source = 'function' and source_id like '2024:%' and source_id <> '2024:secretary'`))[0]!.n);
+    expect((await remove({ year: 2024 }).expect(200)).body).toEqual({ removed: 2 + others, kept: 1 });
+    expect((await functionItems()).map((i) => i.person_id)).toEqual([ids.lena]);
+    expect(await runTotal(draft)).toMatchObject({ total: 0, itemCount: 0 });
+    expect((await rows()).map((r) => [r.personId, r.generated, r.paid]).toSorted()).toEqual([[ids.jonas, false, false], [ids.lena, true, true], [ids.max, false, false]].toSorted());
+
+    // One row: function and person.
+    expect((await remove({ year: 2024, functionKey: 'secretary', personId: ids.max }).expect(200)).body).toEqual({ removed: 0, kept: 0 });
+
+    // Generating again creates the removed items; the closed one is not touched.
+    await post('/compensation/functions/generate', { year: 2024 }).expect(200);
+    expect(await functionItems()).toHaveLength(3);
+    expect((await rows()).every((r) => r.generated)).toBe(true);
+    expect((await remove({ year: 2024, functionKey: 'secretary' }).expect(200)).body).toEqual({ removed: 2, kept: 1 });
+
+    // The audit entry names no person.
+    const audits = (await test.sql<{ details: Record<string, unknown> }>(`select details from core.audit where action = 'compensation.functions-removed' order by "timestamp" asc`)).map((x) => x.details);
+    expect(audits.at(-1)).toEqual(expect.objectContaining({ year: 2024, functionKey: 'secretary', removed: 2, kept: 1 }));
+    expect(JSON.stringify(audits)).not.toMatch(/Max|Jonas|Lena|Test/);
+
+    await test.sql(`delete from compensation.item where source = 'function' and source_id = '2024:secretary'`);
+    await test.sql(`delete from compensation.run where id in ('${draft}', '${closed}')`);
+    for (const id of [a, b, c]) await test.http.delete(`/api/compensation/functions/${id}`).set('Cookie', admin).set(UI).expect(204);
+    await put('/core/settings/compensation.general', before).expect(200);
+  });
 });
