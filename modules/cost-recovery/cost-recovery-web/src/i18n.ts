@@ -47,6 +47,7 @@ const de = {
     notChargeable: 'Der Einsatz ist nicht als kostenpflichtig beurteilt. Der Bescheid kann so nicht erlassen werden; beurteilen Sie die Kostenpflicht unter „Kostenpflicht“ oder verwerfen Sie den Bescheid.',
     assessment: {
       title: 'Kostenpflicht', chargeable: 'Kostenpflichtig, weil', empty: 'Noch nicht beurteilt.', declined: 'Als nicht kostenpflichtig beurteilt.', by: 'Beurteilt von {{name}} am {{at}}.',
+      systemNames: { migration: 'Datenübernahme', import: 'Import' },
       edit: 'Begründung ändern', save: 'Beurteilung übernehmen', saved: 'Kostenpflicht gespeichert', locked: 'Der Bescheid ist in Kraft; die Beurteilung kann nicht mehr geändert werden.',
       reasonRequired: 'Bitte begründen Sie, warum der Einsatz kostenpflichtig ist.',
     },
@@ -212,6 +213,7 @@ const en: typeof de = {
     notChargeable: 'The incident is not assessed as chargeable. The notice cannot be issued like this; assess the chargeability under "Chargeability" or discard the notice.',
     assessment: {
       title: 'Chargeability', chargeable: 'Chargeable because', empty: 'Not assessed yet.', declined: 'Assessed as not chargeable.', by: 'Assessed by {{name}} on {{at}}.',
+      systemNames: { migration: 'data migration', import: 'import' },
       edit: 'Change reason', save: 'Apply assessment', saved: 'Chargeability saved', locked: 'The notice is in effect; the assessment can no longer be changed.',
       reasonRequired: 'Please give the reason why the incident is chargeable.',
     },

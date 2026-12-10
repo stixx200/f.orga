@@ -5,6 +5,9 @@ import { Notice as Hint, Panel, useAction } from '@forga/web-ui';
 import { keys, useAssessment } from '../api';
 import { ReasonField } from '../parts';
 
+/** Values of `setBy` that stem from the system, not from a person. */
+const SYSTEM_NAMES: Record<string, string> = { 'Migration 0008': 'notice.assessment.systemNames.migration', Import: 'notice.assessment.systemNames.import' };
+
 /**
  * Chargeability of the incident of a notice: reason (ready-made or own text). Whoever prepares the notice assesses it;
  * until the notice is in effect the reason can still be changed, afterwards it stays as it was.
@@ -36,7 +39,7 @@ export function AssessmentPanel({ incidentId, editable }: { incidentId: string; 
         ) : (
           data.chargeable && <Text size="sm"><Text span c="dimmed">{t('notice.assessment.chargeable')}: </Text>{data.reason}</Text>
         )}
-        {data.setBy && data.setAt && <Text size="xs" c="dimmed">{t('notice.assessment.by', { name: data.setBy, at: formatDateTime(data.setAt, i18n.language) })}</Text>}
+        {data.setBy && data.setAt && <Text size="xs" c="dimmed">{t('notice.assessment.by', { name: SYSTEM_NAMES[data.setBy] ? t(SYSTEM_NAMES[data.setBy]!) : data.setBy, at: formatDateTime(data.setAt, i18n.language) })}</Text>}
         {data.locked && editable && <Hint kind="info">{t('notice.assessment.locked')}</Hint>}
       </Stack>
     </Panel>

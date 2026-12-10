@@ -763,6 +763,8 @@ async fn create_notice(
     if given.is_some_and(|r| r.chars().count() > MAX_REASON) {
         return Err(invalid("chargeableReason", "Too big: expected string to have <=1000 characters"));
     }
+    // `""` clears the preselected legal ground; absent leaves it as it is.
+    let clear_offense = input.offense_key.as_deref() == Some("");
     let chosen_offense = input.offense_key.as_deref().filter(|k| !k.is_empty());
     if let Some(key) = chosen_offense {
         if config.offense(key).is_none() {
@@ -795,6 +797,8 @@ async fn create_notice(
     incident_assessment::upsert(&mut tx, &actor, &input.incident_id, true, &reason, &user.display_name).await?;
     if let Some(key) = chosen_offense {
         apply_offense(&mut tx, &actor, &user.display_name, &input.incident_id, Some(key.to_string())).await?;
+    } else if clear_offense {
+        apply_offense(&mut tx, &actor, &user.display_name, &input.incident_id, None).await?;
     }
     let chosen: Option<String> = sqlx::query_scalar(
         "select offense_key from cost_recovery.incident_offense where incident_id = $1",
@@ -1630,6 +1634,11 @@ async fn set_assessment(
     let actor = HistoryActor::from(&user);
     let mut tx = auth.db.pool.begin().await?;
     incident_state(&mut tx, &incident_id).await?;
+    // Lock the assessment row first (like creating a notice), so concurrent changes see each other.
+    sqlx::query("select 1 from cost_recovery.incident_assessment where incident_id = $1 for update")
+        .bind(&incident_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     let statuses: Vec<String> = sqlx::query_scalar("select status from cost_recovery.notice where incident_id = $1")
         .bind(&incident_id)
         .fetch_all(&mut *tx)

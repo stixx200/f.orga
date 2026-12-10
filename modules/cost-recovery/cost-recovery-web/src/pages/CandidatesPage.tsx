@@ -28,7 +28,7 @@ function CreateDialog({ candidate, onClose }: { candidate: Candidate; onClose: (
   const { data: settings } = useCostSettings();
   const [reason, setReason] = useState(candidate.chargeableReason);
   const [offenseKey, setOffenseKey] = useState<string | null>(candidate.suggestedOffense);
-  const create = useAction(() => send<Notice>('POST', 'cost-recovery/notices', { incidentId: candidate.incidentId, chargeableReason: reason, offenseKey: offenseKey ?? undefined }), {
+  const create = useAction(() => send<Notice>('POST', 'cost-recovery/notices', { incidentId: candidate.incidentId, chargeableReason: reason, offenseKey: offenseKey ?? '' }), {
     invalidate: [keys.all],
     onSuccess: (n) => navigate(`/cost-recovery/notices/${n.id}`),
   });

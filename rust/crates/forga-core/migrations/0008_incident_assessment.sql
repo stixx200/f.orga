@@ -11,13 +11,15 @@ CREATE TABLE cost_recovery.incident_assessment (
 ALTER TABLE ONLY cost_recovery.incident_assessment
     ADD CONSTRAINT incident_assessment_pkey PRIMARY KEY (incident_id);
 
--- Existing data: every incident marked chargeable keeps its mark and its reason. The old columns
+-- Existing data: every incident marked chargeable keeps its mark and its reason; an incident with a notice (not discarded)
+-- counts as chargeable too, so its notice is not left without an assessment. The old columns
 -- `incidents.incident.chargeable` and `chargeable_reason` stay untouched (no longer read or written by the application);
 -- incidents not marked chargeable get no row (not yet assessed).
 INSERT INTO cost_recovery.incident_assessment (incident_id, chargeable, reason, set_by, set_at)
 SELECT i.id::text, true, i.chargeable_reason, 'Migration 0008', now()
   FROM incidents.incident i
- WHERE i.chargeable;
+ WHERE i.chargeable
+    OR EXISTS (SELECT 1 FROM cost_recovery.notice n WHERE n.incident_id = i.id::text AND n.status <> 'discarded');
 
 -- The history of the assessment starts with these rows (the earlier changes stay in the history of the incident).
 INSERT INTO core.history (id, entity, entity_id, action, changes, "timestamp")

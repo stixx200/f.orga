@@ -433,6 +433,12 @@ pub async fn anonymize_incidents(pool: &PgPool, ids: &[String]) -> Result<u64, s
                 .await?;
         }
         remove_incident_history(pool, &incident_ids, &report_ids).await?;
+        // The reason of the assessment is in the history in plain text.
+        sqlx::query("delete from core.history where entity = $1 and entity_id = any($2)")
+            .bind(crate::incident_assessment::ENTITY)
+            .bind(&incident_ids)
+            .execute(pool)
+            .await?;
         // Nest duty-officer retention dependent: clear exemption reason / drop its history.
         duty_officer_incident_dependent(pool, &incident_ids, "anonymize").await?;
         count += incident_ids.len() as u64;
