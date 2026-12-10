@@ -1968,6 +1968,119 @@ fn validate_payout_export_profiles(raw: &Value, issues: &mut Vec<Value>) {
     }
 }
 
+/// Export sources of the handover profiles of the cost recovery (`cost-recovery.general.exportProfiles`): one row per
+/// notice (receivable), amendment or cancellation the accounting has to know. Data sources come from the row, template
+/// sources are the `value` of the column.
+pub const COST_EXPORT_SOURCES: &[SourceDef] = &[
+    verbatim("number"),
+    verbatim("cashReference"),
+    data("debtors"),
+    data("address"),
+    data("amount"),
+    verbatim("amountCents"),
+    verbatim("dueDate"),
+    verbatim("issuedDate"),
+    verbatim("budgetAccount"),
+    data("incident"),
+    verbatim("dispatchNumber"),
+    data("kind"),
+    verbatim("reference"),
+    data("difference"),
+    template("description"),
+    template("positionText"),
+    template("taxCode"),
+    template("costCenter"),
+    template("glAccount"),
+];
+
+/// Names a template of a handover column may use in `{…}`.
+pub const COST_EXPORT_PLACEHOLDERS: &[&str] =
+    &["number", "cashReference", "year", "kind", "incident", "dispatchNumber", "debtor", "budgetAccount", "reference"];
+
+/// Keys of the rows a lookup table of a handover column may use: the kind of the entry
+/// (`receivable`, `amendment`, `cancellation`).
+pub const COST_EXPORT_LOOKUP_KEYS: &[&str] = &["kind"];
+
+/// Built-in handover profile for the treasury: the columns of the former fixed export (CSV with semicolon and BOM,
+/// decimal comma). `columns` are the legacy keys of `handover.columns`; `xlsx` replaces the format; `iso` keeps ISO dates.
+fn treasury_profile(columns: &[&str], xlsx: bool, iso_dates: bool) -> Value {
+    let col = |header: &str, source: &str| json!({ "header": header, "source": source, "value": "", "lookup": null });
+    let mut list: Vec<Value> = columns
+        .iter()
+        .filter_map(|c| match *c {
+            "number" => Some(col("Aktenzeichen", "number")),
+            "cashReference" => Some(col("Kassenzeichen", "cashReference")),
+            "debtors" => Some(col("Kostenschuldner", "debtors")),
+            "address" => Some(col("Anschrift", "address")),
+            "amount" => Some(col("Betrag (€)", "amount")),
+            "dueOn" => Some(col("Fällig am", "dueDate")),
+            "issuedOn" => Some(col("Erlassen am", "issuedDate")),
+            "budgetAccount" => Some(col("Haushaltsstelle", "budgetAccount")),
+            "incident" => Some(col("Einsatz", "incident")),
+            _ => None,
+        })
+        .collect();
+    list.push(col("Vorgang", "kind"));
+    list.push(col("Bezug", "reference"));
+    list.push(col("Differenz (€)", "difference"));
+    json!({
+        "key": "treasury",
+        "name": "Kämmerei",
+        "format": {
+            "kind": if xlsx { "xlsx" } else { "csv" }, "delimiter": ";", "decimalSeparator": ",",
+            "dateFormat": if iso_dates { "YYYY-MM-DD" } else { "DD.MM.YYYY" },
+            "encoding": "utf-8", "bom": true, "header": true, "lineEnding": "crlf"
+        },
+        "options": { "language": "de" },
+        "columns": list
+    })
+}
+
+pub fn default_cost_export_profiles() -> Value {
+    json!([treasury_profile(
+        &["number", "cashReference", "debtors", "address", "amount", "dueOn", "budgetAccount", "incident"],
+        true,
+        false
+    )])
+}
+
+/// The profiles of the saved section: `exportProfiles` as saved, else the former `handover` setting (format and column
+/// choice) converted to a profile, else the built-in profile.
+pub fn cost_recovery_export_profiles(raw: &Value) -> Value {
+    if let Some(list) = raw.get("exportProfiles").filter(|v| v.is_array()) {
+        return list.clone();
+    }
+    let Some(handover) = raw.get("handover").filter(|v| v.is_object()) else { return default_cost_export_profiles() };
+    let columns: Vec<&str> = handover
+        .get("columns")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let columns = if columns.is_empty() {
+        vec!["number", "cashReference", "debtors", "address", "amount", "dueOn", "budgetAccount", "incident"]
+    } else {
+        columns
+    };
+    let xlsx = handover.get("format").and_then(Value::as_str) != Some("csv");
+    json!([treasury_profile(&columns, xlsx, true)])
+}
+
+fn validate_cost_export_profiles(raw: &Value, issues: &mut Vec<Value>) {
+    let Some(list) = raw.get("exportProfiles") else { return };
+    let before = issues.len();
+    export_profiles::validate_profiles(list, COST_EXPORT_SOURCES, COST_EXPORT_LOOKUP_KEYS, COST_EXPORT_PLACEHOLDERS, "exportProfiles", issues);
+    if issues.len() > before {
+        return;
+    }
+    for (i, profile) in list.as_array().into_iter().flatten().enumerate() {
+        let Some(options) = profile.get("options").and_then(Value::as_object) else { continue };
+        let wrap = Value::Object(options.clone());
+        let start = issues.len();
+        expect_enum(&wrap, "language", &["de", "en"], issues);
+        prefix_issue_paths(&mut issues[start..], &format!("exportProfiles.{i}.options"));
+    }
+}
+
 fn validate_compensation(raw: &Value, issues: &mut Vec<Value>) {
     validate_payout_export_profiles(raw, issues);
     each_array_object(raw, "trainingRates", issues, validate_training_rate);
@@ -2094,44 +2207,7 @@ fn validate_cost_recovery(raw: &Value, issues: &mut Vec<Value>) {
     expect_i64(raw, "dueDays", 1, 180, issues);
     expect_bool(raw, "cashReferenceRequired", issues);
     expect_bool(raw, "fourEyes", issues);
-    if let Some(handover) = raw.get("handover") {
-        if let Some(obj) = handover.as_object() {
-            let wrap = Value::Object(obj.clone());
-            let before = issues.len();
-            expect_enum(&wrap, "format", &["xlsx", "csv"], issues);
-            match wrap.get("columns") {
-                None => {}
-                Some(Value::Array(items)) if items.is_empty() => issues.push(issue(
-                    "columns",
-                    "too_small",
-                    "Array must contain at least 1 element(s)",
-                )),
-                Some(_) => expect_enum_array(
-                    &wrap,
-                    "columns",
-                    &[
-                        "number",
-                        "cashReference",
-                        "debtors",
-                        "address",
-                        "amount",
-                        "dueOn",
-                        "issuedOn",
-                        "budgetAccount",
-                        "incident",
-                    ],
-                    issues,
-                ),
-            }
-            prefix_issue_paths(&mut issues[before..], "handover");
-        } else {
-            issues.push(issue(
-                "handover",
-                "invalid_type",
-                &format!("Expected object, received {}", json_type_name(handover)),
-            ));
-        }
-    }
+    validate_cost_export_profiles(raw, issues);
     if let Some(reminder) = raw.get("reminder") {
         if let Some(obj) = reminder.as_object() {
             let wrap = Value::Object(obj.clone());
@@ -2529,13 +2605,7 @@ fn promotions(raw: &Value) -> Value {
 }
 
 fn cost_recovery(raw: &Value) -> Value {
-    let handover = raw.get("handover").cloned().unwrap_or(json!({}));
     let reminder = raw.get("reminder").cloned().unwrap_or(json!({}));
-    let default_columns = json!(["number", "cashReference", "debtors", "address", "amount", "dueOn", "budgetAccount", "incident"]);
-    let mut columns = arr_or(&handover, "columns", default_columns.clone());
-    if columns.as_array().map(|a| a.is_empty()).unwrap_or(true) {
-        columns = default_columns;
-    }
     let vehicle_rounding = match raw.get("vehicleRounding") {
         Some(Value::Null) | None => Value::Null,
         Some(v) => v
@@ -2580,10 +2650,7 @@ fn cost_recovery(raw: &Value) -> Value {
         "dueDays": i64_in(raw, "dueDays", 30, 1, 180),
         "cashReferenceRequired": bool_or(raw, "cashReferenceRequired", false),
         "fourEyes": bool_or(raw, "fourEyes", false),
-        "handover": {
-            "format": enum_or(&handover, "format", &["xlsx", "csv"], "xlsx"),
-            "columns": columns,
-        },
+        "exportProfiles": cost_recovery_export_profiles(raw),
         "signer": str_or(raw, "signer", ""),
         "reasoning": reasoning,
         "remedy": str_or(raw, "remedy", ""),

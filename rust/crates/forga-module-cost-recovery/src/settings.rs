@@ -42,12 +42,6 @@ pub struct ReminderSettings {
 }
 
 #[derive(Debug, Clone)]
-pub struct HandoverSettings {
-    pub format: String,
-    pub columns: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
 pub struct Config {
     pub offenses: Vec<Offense>,
     pub vehicle_rates: Vec<RateEntry>,
@@ -68,7 +62,8 @@ pub struct Config {
     pub due_days: i64,
     pub cash_reference_required: bool,
     pub four_eyes: bool,
-    pub handover: HandoverSettings,
+    /// Handover profiles (`exportProfiles`), the first one is the default.
+    pub export_profiles: Vec<forga_core::export_profiles::Profile>,
     pub signer: String,
     pub reasoning: String,
     pub remedy: String,
@@ -227,29 +222,9 @@ pub fn parse_config(value: Value) -> Config {
         })
         .unwrap_or_default();
 
-    let handover = value.get("handover").cloned().unwrap_or_else(|| json!({}));
     let reminder = value.get("reminder").cloned().unwrap_or_else(|| json!({}));
-    let columns = handover
-        .get("columns")
-        .and_then(Value::as_array)
-        .map(|cols| {
-            cols.iter()
-                .filter_map(|c| c.as_str().map(str::to_string))
-                .collect::<Vec<_>>()
-        })
-        .filter(|c| !c.is_empty())
-        .unwrap_or_else(|| {
-            vec![
-                "number".into(),
-                "cashReference".into(),
-                "debtors".into(),
-                "address".into(),
-                "amount".into(),
-                "dueOn".into(),
-                "budgetAccount".into(),
-                "incident".into(),
-            ]
-        });
+    let export_profiles = serde_json::from_value(forga_core::settings_defaults::cost_recovery_export_profiles(&value))
+        .unwrap_or_default();
 
     Config {
         offenses,
@@ -290,17 +265,7 @@ pub fn parse_config(value: Value) -> Config {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         four_eyes: value.get("fourEyes").and_then(Value::as_bool).unwrap_or(false),
-        handover: HandoverSettings {
-            format: {
-                let f = text_of(&handover, "format");
-                if f.is_empty() {
-                    "xlsx".into()
-                } else {
-                    f
-                }
-            },
-            columns,
-        },
+        export_profiles,
         signer: text_of(&value, "signer"),
         reasoning: {
             let r = text_of(&value, "reasoning");

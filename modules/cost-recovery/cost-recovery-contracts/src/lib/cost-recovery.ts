@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LocalizedText } from '@forga/core-contracts';
+import { CostExportProfile, DEFAULT_COST_EXPORT_PROFILES } from './handover-export.js';
 
 const date = z.iso.date();
 const text = z.string().trim().default('');
@@ -59,15 +60,6 @@ export const VOKEFW_VEHICLE_RATES: VehicleRate[] = [
   v('elw-1', 98), v('mtw', 34), v('kdow', 39), v('tsf', 57), v('tsf-w', 99), v('mlf', 128), v('lf-10', 172), v('lf-20', 205), v('lf-20-16', 236),
   v('lf-kats', 192), v('tlf-3000', 172), v('rw', 239), v('dlak-23-12', 290), v('gw-l1', 81), v('gw-l2', 172), v('wlf', 128),
 ];
-
-/** Columns of the handover to the treasury (Sollstellung), in the order chosen. */
-export const HandoverColumn = z.enum(['number', 'cashReference', 'debtors', 'address', 'amount', 'dueOn', 'issuedOn', 'budgetAccount', 'incident']);
-export type HandoverColumn = z.infer<typeof HandoverColumn>;
-export const HandoverFormat = z.object({
-  format: z.enum(['xlsx', 'csv']).default('xlsx'),
-  columns: z.array(HandoverColumn).min(1).default(['number', 'cashReference', 'debtors', 'address', 'amount', 'dueOn', 'budgetAccount', 'incident']),
-});
-export type HandoverFormat = z.infer<typeof HandoverFormat>;
 
 const REMINDER_TEXT =
   'Mit dem Kostenbescheid {number} vom {issuedOn} wurden Kosten von {total} festgesetzt, fällig am {dueOn}. Bis heute ist ein Betrag von {open} offen. Bitte überweisen Sie den offenen Betrag bis zum {newDueOn}. Sollten Sie inzwischen gezahlt haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.';
@@ -141,8 +133,8 @@ export const CostRecoverySettings = z.object({
   cashReferenceRequired: z.boolean().default(false),
   /** Four-eyes principle: whoever submitted a notice for review cannot issue it. */
   fourEyes: z.boolean().default(false),
-  /** Format of the handover to the treasury. */
-  handover: HandoverFormat.default({ format: 'xlsx', columns: ['number', 'cashReference', 'debtors', 'address', 'amount', 'dueOn', 'budgetAccount', 'incident'] }),
+  /** Profiles of the handover to the treasury (columns, format); the first one is the default. */
+  exportProfiles: z.array(CostExportProfile).max(20).default(DEFAULT_COST_EXPORT_PROFILES),
   /** Function below the name of the issuing person, e.g. "Im Auftrag – Ordnungsamt". */
   signer: text,
   reasoning: z.string().default('Die Feuerwehr wurde am {date} zu einem Einsatz in {location} gerufen. Der Einsatz ist nach {basis} kostenersatzpflichtig.'),

@@ -1,11 +1,12 @@
-import { ActionIcon, Button, Group, MultiSelect, NumberInput, Select, SimpleGrid, Stack, Switch, Table, Tabs, Text, Textarea, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Group, NumberInput, Select, SimpleGrid, Stack, Switch, Table, Tabs, Text, Textarea, TextInput } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { IconArrowDown, IconArrowUp, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
-import { BW_TEMPLATE, CostRecoverySettings, type FlatRate, HandoverColumn, MAX_CHARGEABLE_REASONS, type Material, missingConfiguration, type Offense, PersonnelKind, type PersonnelRate, type VehicleRate } from '@forga/cost-recovery-contracts';
+import { BW_TEMPLATE, CostRecoverySettings, type FlatRate, MAX_CHARGEABLE_REASONS, type Material, missingConfiguration, type Offense, PersonnelKind, type PersonnelRate, type VehicleRate } from '@forga/cost-recovery-contracts';
 import { send, useTranslation } from '@forga/web-sdk';
 import { ConfirmDialog, Notice as Hint, PageHeader, Panel, useAction } from '@forga/web-ui';
 import { keys, useCostSettings } from '../api';
+import { ExportProfilesPanel } from './ExportProfilesPanel';
 
 const update = <T,>(list: T[], index: number, change: Partial<T>) => list.map((x, i) => (i === index ? { ...x, ...change } : x));
 
@@ -178,16 +179,7 @@ function Form({ value }: { value: CostRecoverySettings }) {
               <TextInput label={t('settings.budgetAccount')} value={form.budgetAccount} onChange={(e) => set('budgetAccount', e.currentTarget.value)} />
               <NumberInput label={t('settings.dueDays')} value={form.dueDays} onChange={(v) => set('dueDays', Number(v) || 30)} min={1} max={180} />
               <TextInput label={t('settings.signer')} value={form.signer} onChange={(e) => set('signer', e.currentTarget.value)} />
-              <Select label={t('settings.handoverFormat')} data={(['xlsx', 'csv'] as const).map((f) => ({ value: f, label: t(`settings.handoverFormats.${f}`) }))} value={form.handover.format} onChange={(v) => v && set('handover', { ...form.handover, format: v as 'xlsx' | 'csv' })} allowDeselect={false} />
             </SimpleGrid>
-            <MultiSelect
-              mt="sm"
-              label={t('settings.handoverColumns')}
-              description={t('settings.handoverColumnsHint')}
-              data={HandoverColumn.options.map((c) => ({ value: c, label: t(`settings.handoverColumn.${c}`) }))}
-              value={form.handover.columns}
-              onChange={(v) => v.length && set('handover', { ...form.handover, columns: v as HandoverColumn[] })}
-            />
             <Stack gap="sm" mt="sm">
               <Switch label={t('settings.cashReferenceRequired')} checked={form.cashReferenceRequired} onChange={(e) => set('cashReferenceRequired', e.currentTarget.checked)} />
               <Switch label={t('settings.fourEyes')} description={t('settings.fourEyesHint')} checked={form.fourEyes} onChange={(e) => set('fourEyes', e.currentTarget.checked)} />
@@ -195,6 +187,7 @@ function Form({ value }: { value: CostRecoverySettings }) {
               <Textarea label={t('notice.remedy')} description={t('settings.required')} value={form.remedy} onChange={(e) => set('remedy', e.currentTarget.value)} autosize minRows={2} />
             </Stack>
           </Panel>
+          <ExportProfilesPanel profiles={form.exportProfiles} onChange={(v) => set('exportProfiles', v)} />
           <Panel title={t('settings.reminder')} mt="md">
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
               <TextInput label={t('settings.reminderTitle')} value={form.reminder.title} onChange={(e) => set('reminder', { ...form.reminder, title: e.currentTarget.value })} />

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { AddressBookEntry, Candidate, CostRecoverySettings, IncidentAssessment, IncidentNotice, Notice } from '@forga/cost-recovery-contracts';
+import type { AddressBookEntry, Candidate, CostExportProfileInfo, CostRecoverySettings, IncidentAssessment, IncidentNotice, Notice } from '@forga/cost-recovery-contracts';
 import { api, ApiError, apiUrl, useLocalized, withQuery } from '@forga/web-sdk';
 
 export const READ = 'cost-recovery.read';
@@ -25,6 +25,8 @@ export const useAssessment = (incidentId: string, enabled = true) =>
   useQuery({ queryKey: [...keys.all, 'assessment', incidentId], queryFn: () => api<IncidentAssessment>(`cost-recovery/incidents/${incidentId}/assessment`), enabled });
 export const useAddressBook = () => useQuery({ queryKey: [...keys.all, 'debtors'], queryFn: () => api<AddressBookEntry[]>('cost-recovery/debtors') });
 export const useCostSettings = () => useQuery({ queryKey: keys.settings, queryFn: () => api<CostRecoverySettings | null>('core/settings/cost-recovery.general') });
+
+export const useExportProfiles = (enabled = true) => useQuery({ queryKey: [...keys.all, 'export-profiles', keys.settings], queryFn: () => api<CostExportProfileInfo[]>('cost-recovery/export-profiles'), enabled });
 
 export function useOffenseName() {
   const { data } = useCostSettings();

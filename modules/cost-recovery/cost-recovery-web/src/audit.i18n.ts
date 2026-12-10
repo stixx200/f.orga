@@ -4,6 +4,7 @@ export const audit = {
     actions: {
       'cost-recovery.payments-imported': 'Zahlungen eingelesen',
       'cost-recovery.handover-exported': 'Übergabe an die Kasse exportiert',
+      'cost-recovery.handover-downloaded': 'Übergabedatei heruntergeladen',
       'cost-recovery.notice-submitted': 'Bescheid zur Prüfung vorgelegt',
       'cost-recovery.notice-issued': 'Bescheid erlassen',
       'cost-recovery.notice-handed-over': 'Bescheid an die Kasse übergeben',
@@ -24,6 +25,8 @@ export const audit = {
       handedOver: 'Übergeben',
       changes: 'Änderungen',
       numbers: 'Bescheide',
+      profile: 'Exportprofil',
+      rows: 'Zeilen',
       amends: 'Ändert Bescheid',
       paymentId: 'Zahlung',
       result: 'Ergebnis',
@@ -34,6 +37,7 @@ export const audit = {
     actions: {
       'cost-recovery.payments-imported': 'Payments imported',
       'cost-recovery.handover-exported': 'Handover exported',
+      'cost-recovery.handover-downloaded': 'Handover file downloaded',
       'cost-recovery.notice-submitted': 'Notice submitted for review',
       'cost-recovery.notice-issued': 'Notice issued',
       'cost-recovery.notice-handed-over': 'Notice handed over',
@@ -54,6 +58,8 @@ export const audit = {
       handedOver: 'Handed over',
       changes: 'Changes',
       numbers: 'Notices',
+      profile: 'Export profile',
+      rows: 'Rows',
       amends: 'Amends notice',
       paymentId: 'Payment',
       result: 'Result',

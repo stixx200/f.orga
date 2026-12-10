@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BW_TEMPLATE } from '@forga/cost-recovery-contracts';
+import { BW_TEMPLATE, CostRecoverySettings, DEFAULT_COST_EXPORT_PROFILES } from '@forga/cost-recovery-contracts';
 import { setUp, startTestApp, type TestApp, UI } from './testing/test-app';
 
 let test: TestApp;
@@ -196,15 +196,52 @@ describe('cost recovery', () => {
     await post(`/cost-recovery/notices/${ids.notice}/discard`, {}).expect(409);
   });
 
+  it('turns the former handover setting into a profile and keeps profiles valid', async () => {
+    const settings = (await get('/core/settings/cost-recovery.general').expect(200)).body;
+    const { exportProfiles: _profiles, ...rest } = settings;
+    await put('/core/settings/cost-recovery.general', { ...rest, handover: { format: 'csv', columns: ['number', 'amount', 'dueOn'] } }).expect(200);
+    const converted = (await get('/core/settings/cost-recovery.general').expect(200)).body;
+    expect(converted.handover).toBeUndefined();
+    expect(converted.exportProfiles).toHaveLength(1);
+    expect(converted.exportProfiles[0]).toMatchObject({ key: 'treasury', format: { kind: 'csv', delimiter: ';', dateFormat: 'YYYY-MM-DD' } });
+    expect(converted.exportProfiles[0].columns.map((c: { source: string }) => c.source)).toEqual(['number', 'amount', 'dueDate', 'kind', 'reference', 'difference']);
+    expect(CostRecoverySettings.parse(converted).exportProfiles).toEqual(converted.exportProfiles);
+    await configure({ exportProfiles: DEFAULT_COST_EXPORT_PROFILES });
+    expect(CostRecoverySettings.parse({}).exportProfiles).toEqual(DEFAULT_COST_EXPORT_PROFILES);
+    const paths = async (profile: unknown) => ((await put('/core/settings/cost-recovery.general', { ...converted, exportProfiles: [profile] }).expect(400)).body.issues as { path: string }[]).map((i) => i.path);
+    const base = DEFAULT_COST_EXPORT_PROFILES[0]!;
+    expect(await paths({ ...base, options: { language: 'fr' } })).toContain('exportProfiles.0.options.language');
+    expect(await paths({ ...base, columns: [{ header: 'x', source: 'positionText', value: '{debtors}', lookup: null }] })).toContain('exportProfiles.0.columns.0.value');
+  });
+
   it('hands over to the treasury once with the filter, and restores the status after a rejected objection', async () => {
-    await configure({ handover: { format: 'csv', columns: ['cashReference', 'amount', 'number'] } });
+    const treasury = { ...DEFAULT_COST_EXPORT_PROFILES[0]!, format: { ...DEFAULT_COST_EXPORT_PROFILES[0]!.format, kind: 'csv' as const }, columns: ['cashReference', 'amount', 'number', 'kind', 'reference', 'difference'].map((source, i) => ({ header: ['Kassenzeichen', 'Betrag (€)', 'Aktenzeichen', 'Vorgang', 'Bezug', 'Differenz (€)'][i]!, source, value: '', lookup: null })) };
+    await configure({ exportProfiles: [treasury] });
     const preview = await get('/cost-recovery/export?year=2026').expect(200);
     expect(preview.headers['content-type']).toContain('text/csv');
     expect(preview.text.split('\r\n')[0]).toBe('﻿Kassenzeichen;Betrag (€);Aktenzeichen;Vorgang;Bezug;Differenz (€)');
     expect(preview.text).toContain('KZ-4711;324,20;KE-2026-001;Sollstellung;;');
     // The filter applies: another year has nothing.
     expect((await get('/cost-recovery/export?year=2025').expect(200)).text.split('\r\n').filter(Boolean)).toHaveLength(1);
-    // The plain export marks nothing.
+    // The plain export marks nothing and is logged (counts and numbers, no debtors).
+    const downloads = (await get('/core/audit?action=cost-recovery.handover-downloaded').expect(200)).body as { details: { numbers: string[] } }[];
+    expect(downloads.length).toBeGreaterThan(0);
+    expect(JSON.stringify(downloads)).not.toContain('Debtor');
+    // The profile menu, the preview with real rows and the preview of an unsaved profile (made-up rows).
+    expect((await get('/cost-recovery/export-profiles').expect(200)).body).toEqual([{ key: 'treasury', name: 'Kämmerei', kind: 'csv' }]);
+    expect((await get('/cost-recovery/export?profile=nope').expect(404)).body.code).toBe('cost-recovery.exportProfileUnknown');
+    const real = (await get('/cost-recovery/export/preview?year=2026').expect(200)).body;
+    expect(real).toMatchObject({ rowCount: 1, receivables: 1, changes: 0, cancellations: 0, sample: 'notices' });
+    expect(real.rows[0]).toContain('KE-2026-001');
+    const sample = (await post('/cost-recovery/export-profiles/preview', { profile: treasury }).expect(200)).body;
+    expect(sample).toMatchObject({ rowCount: 3, sample: 'synthetic' });
+    expect(JSON.stringify(sample)).not.toContain('KZ-4711');
+    const broken = await post('/cost-recovery/export-profiles/preview', { profile: { ...treasury, columns: [{ header: 'x', source: 'nope', value: '', lookup: null }] } }).expect(400);
+    expect(broken.body.issues.map((i: { path: string }) => i.path)).toContain('profile.0.columns.0.source');
+    // The English profile names the kinds in English.
+    await configure({ exportProfiles: [{ ...treasury, options: { language: 'en' } }] });
+    expect((await get('/cost-recovery/export?year=2026').expect(200)).text).toContain('KZ-4711;324,20;KE-2026-001;Receivable;;');
+    await configure({ exportProfiles: [treasury] });
     expect((await get(`/cost-recovery/notices/${ids.notice}`).expect(200)).body.status).toBe('issued');
 
     const handover = await post('/cost-recovery/export/hand-over?year=2026', {}).expect(200);
