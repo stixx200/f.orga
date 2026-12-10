@@ -155,7 +155,7 @@ async fn list_history(
     let hidden: HashSet<&str> = access.hidden_fields.iter().map(String::as_str).collect();
     let entries = sqlx::query(
         r#"select id, entity, entity_id, parent_entity, parent_id, action, changes, redactions,
-                  user_id, impersonator_id, "timestamp"
+                  user_id, impersonator_id, token_id, "timestamp"
            from core.history
            where (entity = $1 and entity_id = $2)
               or (parent_entity = $1 and parent_id = $2)
@@ -186,6 +186,19 @@ async fn list_history(
             .await?
             .into_iter()
             .map(|r| (r.get("id"), r.get("display_name")))
+            .collect()
+    };
+    // Changes made with an API token name it ("über Token …"); a token that no longer exists leaves the name empty.
+    let token_ids: Vec<Uuid> = entries.iter().filter_map(|e| e.get::<Option<Uuid>, _>("token_id")).collect();
+    let token_names: HashMap<Uuid, String> = if token_ids.is_empty() {
+        HashMap::new()
+    } else {
+        sqlx::query("select id, name from core.api_token where id = any($1)")
+            .bind(&token_ids)
+            .fetch_all(&auth.db.pool)
+            .await?
+            .into_iter()
+            .map(|r| (r.get("id"), r.get("name")))
             .collect()
     };
     let items: Vec<Value> = entries
@@ -224,8 +237,11 @@ async fn list_history(
             let user_id: Option<String> = e.get("user_id");
             let impersonator_id: Option<String> = e.get("impersonator_id");
             let ts: DateTime<Utc> = e.get("timestamp");
+            let token_id: Option<Uuid> = e.get("token_id");
             json!({
                 "id": e.get::<Uuid, _>("id").to_string(),
+                "tokenId": token_id.map(|t| t.to_string()),
+                "tokenName": token_id.and_then(|t| token_names.get(&t).cloned()),
                 "entity": entry_entity,
                 "entityId": e.get::<String, _>("entity_id"),
                 "parentEntity": e.get::<Option<String>, _>("parent_entity"),

@@ -24,6 +24,8 @@ export const AuditEntry = z.object({
   userName: z.string().nullable(),
   impersonatorId: z.string().nullable(),
   impersonatorName: z.string().nullable(),
+  /** Name of the API token when the entry was made with one (`details.viaTokenId`); `null` when the token no longer exists. */
+  viaTokenName: z.string().nullable().optional(),
   action: z.string(),
   details: z.record(z.string(), z.unknown()),
   /** Resolved references, keyed by the ID as it appears in `details` (also in arrays and nested objects). */

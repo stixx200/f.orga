@@ -122,6 +122,22 @@ async fn list(
             r.get::<Value, _>("details"),
         ));
     }
+    // Entries made with an API token name it (`viaTokenId` in the details); the name is resolved for display.
+    let token_ids: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|r| r.get::<Value, _>("details").get("viaTokenId").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok()))
+        .collect();
+    let token_names: std::collections::HashMap<String, String> = if token_ids.is_empty() {
+        Default::default()
+    } else {
+        sqlx::query("select id::text as id, name from core.api_token where id = any($1)")
+            .bind(&token_ids)
+            .fetch_all(&auth.db.pool)
+            .await?
+            .into_iter()
+            .map(|r| (r.get("id"), r.get("name")))
+            .collect()
+    };
     let (names, references) = tokio::try_join!(
         user_names(&auth, name_ids.into_iter()),
         audit_references::resolve(&auth, &user, &resolve_input)
@@ -134,15 +150,18 @@ async fn list(
             let user_id: Option<String> = r.get("user_id");
             let impersonator_id: Option<String> = r.get("impersonator_id");
             let ts: DateTime<Utc> = r.get("timestamp");
+            let details: Value = r.get("details");
+            let via_token = details.get("viaTokenId").and_then(Value::as_str).map(str::to_string);
             json!({
                 "id": r.get::<Uuid, _>("id").to_string(),
+                "viaTokenName": via_token.as_ref().and_then(|id| token_names.get(id).cloned()),
                 "timestamp": ts.to_rfc3339_opts(SecondsFormat::Millis, true),
                 "userId": user_id,
                 "userName": user_id.as_ref().and_then(|id| names.get(id).cloned()),
                 "impersonatorId": impersonator_id,
                 "impersonatorName": impersonator_id.as_ref().and_then(|id| names.get(id).cloned()),
                 "action": r.get::<String, _>("action"),
-                "details": r.get::<Value, _>("details"),
+                "details": details,
                 "references": refs,
             })
         })

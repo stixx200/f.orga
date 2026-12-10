@@ -589,6 +589,8 @@ export const de = {
     details: 'Details',
     system: 'System',
     impersonated: '{{admin}} als {{user}}',
+    viaToken: 'über Token „{{name}}“',
+    viaTokenDeleted: 'über einen gelöschten Token',
     from: 'Von',
     to: 'Bis',
     allUsers: 'Alle Benutzer',

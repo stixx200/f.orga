@@ -590,6 +590,8 @@ export const en: typeof de = {
     details: 'Details',
     system: 'System',
     impersonated: '{{admin}} as {{user}}',
+    viaToken: 'via token "{{name}}"',
+    viaTokenDeleted: 'via a deleted token',
     from: 'From',
     to: 'To',
     allUsers: 'All users',
