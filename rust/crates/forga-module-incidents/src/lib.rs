@@ -402,6 +402,7 @@ fn incident_dto(
         "statisticsEditable": statistics_editable,
         "retentionSpecial": r.get::<bool, _>("retention_special"),
         "retentionSpecialEditable": true,
+        "costsEditable": true,
         "anonymizedAt": anonymized_at.map(iso_req),
         "billingReleasedAt": r.get::<Option<DateTime<Utc>>, _>("billing_released_at").map(iso_req),
         "billingReleasedBy": r.get::<Option<String>, _>("billing_released_by"),

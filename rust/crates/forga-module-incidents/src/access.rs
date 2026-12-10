@@ -338,6 +338,13 @@ pub fn statistics_access(user: &AuthedUser, reports: &[(Option<String>, Option<S
 }
 
 /// "30 Jahre aufbewahren (Sonderfall)": releasers, holders of `incidents.costs` and the writers of the primary report.
+/// While the incident is released for billing, costs, notes and the retention mark stay as they are (the notice rests
+/// on them). Only those who may take the release back (`incidents.reports.unlock` or the releasers, as for unlocking a
+/// locked report) still change them.
+pub fn may_change_after_release(user: &AuthedUser) -> bool {
+    AuthState::can(user, UNLOCK) || is_brigade(user, RELEASE)
+}
+
 pub fn may_mark_retention(user: &AuthedUser, reports: &[ReportRow]) -> bool {
     if is_brigade(user, RELEASE) || AuthState::can(user, COSTS) {
         return true;
