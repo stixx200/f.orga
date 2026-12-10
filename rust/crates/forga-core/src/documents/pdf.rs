@@ -147,8 +147,13 @@ pub fn render_letter_pdf(opts: &LetterOptions) -> Vec<u8> {
     let mut y = PAGE_H - MARGIN_TOP;
     write_header(&mut ops, opts, &mut y);
 
-    for block in &opts.blocks {
-        ensure_space(&mut pages, &mut ops, &mut y, opts, block_min_height(block));
+    for (block_index, block) in opts.blocks.iter().enumerate() {
+        // A heading never stays alone at the bottom of a page: it needs room for what follows it.
+        let keep_with_next = match (block, opts.blocks.get(block_index + 1)) {
+            (Block::Title(_) | Block::Heading(_), Some(next)) => block_min_height(next).max(24.0) + 6.0,
+            _ => 0.0,
+        };
+        ensure_space(&mut pages, &mut ops, &mut y, opts, block_min_height(block) + keep_with_next);
         match block {
             Block::Title(text) => {
                 y -= 4.0;
@@ -245,35 +250,46 @@ pub fn render_letter_pdf(opts: &LetterOptions) -> Vec<u8> {
                     .collect();
                 let header_rows = header_lines.iter().map(Vec::len).max().unwrap_or(1) as f32;
                 let header_h = header_rows * HEAD_SIZE * 1.25 + 6.0;
-                ensure_space(&mut pages, &mut ops, &mut y, opts, header_h + 24.0);
-                // Rectangles are given by their lower left corner; the bar hangs below `y`.
-                ops.push(DrawOp::Rect {
-                    x: MARGIN_X,
-                    y: y - header_h,
-                    w: CONTENT_W,
-                    h: header_h,
-                    fill: SERVICE_RED,
-                });
-                let mut x = MARGIN_X;
-                for (i, lines) in header_lines.iter().enumerate() {
-                    let mut line_y = y - 3.0 - HEAD_SIZE * 0.8;
-                    for line in lines {
-                        draw_text(&mut ops, line, HEAD_SIZE, true, (1.0, 1.0, 1.0), x + 2.0, line_y);
-                        line_y -= HEAD_SIZE * 1.25;
-                    }
-                    x += widths[i];
-                }
-                y -= header_h + 2.0;
+                // The header needs room for at least two rows, so a table never starts with a header alone and
+                // never continues with a single row on the new page.
+                let row_heights: Vec<f32> = rows
+                    .iter()
+                    .map(|row| {
+                        let lines = row
+                            .iter()
+                            .take(cols)
+                            .enumerate()
+                            .map(|(i, cell)| wrap(cell, BODY_SIZE, widths[i] - 4.0).len())
+                            .max()
+                            .unwrap_or(1)
+                            .max(1) as f32;
+                        lines * BODY_SIZE * 1.25 + 4.0
+                    })
+                    .collect();
+                let first_rows: f32 = row_heights.iter().take(2).sum();
+                ensure_space(&mut pages, &mut ops, &mut y, opts, header_h + 2.0 + first_rows);
+                draw_table_header(&mut ops, &mut y, &header_lines, &widths, header_h, HEAD_SIZE);
+                let limit = MARGIN_BOTTOM + 20.0;
+                let mut rows_on_page = 0usize;
                 for (row_i, row) in rows.iter().enumerate() {
+                    let row_h = row_heights[row_i];
+                    let fits = y - row_h >= limit;
+                    // Do not leave the last row alone on the next page: the row before it moves along.
+                    let widow = row_i + 2 == rows.len() && rows_on_page > 0 && y - row_h - row_heights[row_i + 1] < limit;
+                    if !fits || widow {
+                        pages.push(std::mem::take(&mut ops));
+                        y = PAGE_H - MARGIN_TOP;
+                        write_header(&mut ops, opts, &mut y);
+                        // The header of the table repeats on every page.
+                        draw_table_header(&mut ops, &mut y, &header_lines, &widths, header_h, HEAD_SIZE);
+                        rows_on_page = 0;
+                    }
                     let cells: Vec<Vec<String>> = row
                         .iter()
                         .take(cols)
                         .enumerate()
                         .map(|(i, cell)| wrap(cell, BODY_SIZE, widths[i] - 4.0))
                         .collect();
-                    let lines = cells.iter().map(Vec::len).max().unwrap_or(1).max(1) as f32;
-                    let row_h = lines * BODY_SIZE * 1.25 + 4.0;
-                    ensure_space(&mut pages, &mut ops, &mut y, opts, row_h);
                     if row_i % 2 == 1 {
                         ops.push(DrawOp::Rect {
                             x: MARGIN_X,
@@ -293,6 +309,7 @@ pub fn render_letter_pdf(opts: &LetterOptions) -> Vec<u8> {
                         x += widths[i];
                     }
                     y -= row_h;
+                    rows_on_page += 1;
                 }
                 y -= 6.0;
             }
@@ -330,6 +347,22 @@ enum DrawOp {
         h: f32,
         fill: (f32, f32, f32),
     },
+}
+
+/// The coloured header bar of a table with its wrapped captions; `y` ends below the bar.
+fn draw_table_header(ops: &mut Vec<DrawOp>, y: &mut f32, header_lines: &[Vec<String>], widths: &[f32], header_h: f32, size: f32) {
+    // Rectangles are given by their lower left corner; the bar hangs below `y`.
+    ops.push(DrawOp::Rect { x: MARGIN_X, y: *y - header_h, w: CONTENT_W, h: header_h, fill: SERVICE_RED });
+    let mut x = MARGIN_X;
+    for (i, lines) in header_lines.iter().enumerate() {
+        let mut line_y = *y - 3.0 - size * 0.8;
+        for line in lines {
+            draw_text(ops, line, size, true, (1.0, 1.0, 1.0), x + 2.0, line_y);
+            line_y -= size * 1.25;
+        }
+        x += widths[i];
+    }
+    *y -= header_h + 2.0;
 }
 
 fn write_header(ops: &mut Vec<DrawOp>, opts: &LetterOptions, y: &mut f32) {
@@ -394,7 +427,8 @@ fn ensure_space(
 fn block_min_height(block: &Block) -> f32 {
     match block {
         Block::Spacer(h) => *h,
-        Block::Table { .. } => 30.0,
+        // Header bar and the first rows (see the table block): about this much.
+        Block::Table { rows, .. } => 30.0 + 14.0 * rows.len().min(2) as f32,
         Block::Lines(lines) => 12.0 * lines.len().max(1) as f32,
         _ => 16.0,
     }
@@ -826,6 +860,76 @@ mod tests {
             attachments: vec![],
         });
         assert!(bytes.starts_with(b"%PDF-1.4"));
+    }
+
+    fn table_pdf(rows: usize) -> String {
+        let bytes = render_letter_pdf(&LetterOptions {
+            title: "Einsatzbericht".into(),
+            brigade: "Feuerwehr Test".into(),
+            language: "de".into(),
+            date_label: "06.12.2026".into(),
+            blocks: vec![
+                Block::Paragraph("Vorspann".into()),
+                Block::Table {
+                    headers: vec!["Name".into(), "Fahrzeug".into(), "Von".into()],
+                    rows: (0..rows).map(|i| vec![format!("Person {i}"), "LF 20".into(), "14:15".into()]).collect(),
+                },
+            ],
+            attachments: vec![],
+        });
+        // The content streams are not compressed: the drawn texts can be counted.
+        bytes.iter().map(|b| *b as char).collect()
+    }
+
+    #[test]
+    fn table_header_repeats_on_every_page() {
+        let pdf = table_pdf(120);
+        let pages = pdf.matches("(Seite ").count();
+        assert!(pages >= 3, "{pages} pages");
+        assert_eq!(pdf.matches("(NAME) Tj").count(), pages);
+        // A short table keeps one header.
+        assert_eq!(table_pdf(5).matches("(NAME) Tj").count(), 1);
+    }
+
+    #[test]
+    fn heading_stays_with_the_table_that_follows() {
+        // Fill the page up to the point where only a heading would fit, then a heading with a table follows.
+        for filler in 20..60 {
+            let bytes = render_letter_pdf(&LetterOptions {
+                title: "Einsatzbericht".into(),
+                brigade: "Feuerwehr Test".into(),
+                language: "de".into(),
+                date_label: "06.12.2026".into(),
+                blocks: vec![
+                    Block::Lines((0..filler).map(|i| format!("Zeile {i}")).collect()),
+                    Block::Heading("Personal".into()),
+                    Block::Table { headers: vec!["Name".into(), "Von".into()], rows: (0..5).map(|i| vec![format!("Person {i}"), "14:15".into()]).collect() },
+                ],
+                attachments: vec![],
+            });
+            let pdf: String = bytes.iter().map(|b| *b as char).collect();
+            for stream in pdf.split("\nstream\n").skip(1) {
+                // The page with the heading has the header of the table and its first rows too.
+                if stream.contains("(Personal) Tj") {
+                    assert!(stream.contains("(NAME) Tj") && stream.contains("(Person 1) Tj"), "{filler} lines: heading without the start of its table");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn table_does_not_leave_a_single_row_on_a_page() {
+        // Every number of rows near a page break: no page carries one row only (the last page has at least two).
+        for rows in 40..60 {
+            let pdf = table_pdf(rows);
+            // The content streams of the pages: the table rows of the last one.
+            let streams: Vec<&str> = pdf.split("\nstream\n").skip(1).collect();
+            let on_last = streams.last().map_or(0, |s| s.matches("(LF 20) Tj").count());
+            let pages = pdf.matches("(Seite ").count();
+            if pages > 1 {
+                assert!(on_last >= 2, "{rows} rows: {on_last} row(s) on the last page");
+            }
+        }
     }
 
     #[test]
