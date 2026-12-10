@@ -1,10 +1,10 @@
 import { ActionIcon, Button, Group, Loader, Select, SimpleGrid, Stack, Text } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
-import { IconPencil, IconTrash } from '@tabler/icons-react';
+import { IconEraser, IconPencil, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import type { FunctionHolder, FunctionHolderInput, FunctionYearRow } from '@forga/compensation-contracts';
 import { ApiError, formatDate, formatMoney, send, useLocalized, useTranslation } from '@forga/web-sdk';
-import { DataTable, Notice, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { ConfirmDialog, DataTable, Notice, PageHeader, Panel, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, useCompensationSettings, useFunctionYear, useHolders, usePersons } from '../api';
 
 function HolderDialog({ holder, onClose, onSaved }: { holder?: FunctionHolder; onClose: () => void; onSaved: (input: FunctionHolderInput) => void }) {
@@ -81,7 +81,13 @@ export function FunctionsPage() {
   const [editing, setEditing] = useState<FunctionHolder | 'new' | null>(null);
   const [merged, setMerged] = useState<FunctionYearRow | null>(null);
   const [result, setResult] = useState<{ items: number; exceeded: { functionKey: string; holders: number; maxHolders: number }[] } | null>(null);
-  const generate = useAction(() => send<NonNullable<typeof result>>('POST', 'compensation/functions/generate', { year: Number(year) }), { invalidate: [keys.all], onSuccess: setResult });
+  const generate = useAction(() => send<NonNullable<typeof result>>('POST', 'compensation/functions/generate', { year: Number(year) }), { invalidate: [keys.all], onSuccess: (r) => { setResult(r); setRemoved(null); } });
+  const [removing, setRemoving] = useState<{ functionKey?: string; personId?: string; removable: number; kept: number } | null>(null);
+  const [removed, setRemoved] = useState<{ removed: number; kept: number } | null>(null);
+  const removeGenerated = useAction(
+    (scope: NonNullable<typeof removing>) => send<NonNullable<typeof removed>>('POST', 'compensation/functions/remove-generated', { year: Number(year), functionKey: scope.functionKey, personId: scope.personId }),
+    { invalidate: [keys.all], onSuccess: (r) => { setRemoved(r); setResult(null); setRemoving(null); } },
+  );
   const remove = useAction((id: string) => send('DELETE', `compensation/functions/${id}`), { invalidate: [keys.all], onSuccess: () => setResult(null) });
   const functionName = (key: string) => {
     const f = settings?.functionAllowances.find((x) => x.key === key);
@@ -93,6 +99,8 @@ export function FunctionsPage() {
     if (r.amount <= 0 && !r.generated) return '';
     return r.paid ? t('functions.paid') : r.generated ? t('functions.generatedState') : t('functions.notGenerated');
   };
+  const removable = rows.filter((r) => r.generated && !r.paid).length;
+  const settled = rows.filter((r) => r.paid).length;
   const holdingsOf = (r: FunctionYearRow) => holders.filter((h) => r.holderIds.includes(h.id));
   // A saved holding outside the selected year switches the page to the year it starts in.
   const saved = (input: FunctionHolderInput) => {
@@ -109,10 +117,12 @@ export function FunctionsPage() {
         <Select aria-label={t('functions.yearLabel')} w={110} data={offeredYears(holders, thisYear)} value={year} onChange={(v) => { if (v) { setYear(v); setResult(null); } }} allowDeselect={false} />
         <Group gap="sm">
           <Button variant="default" onClick={() => setEditing('new')}>{t('functions.add')}</Button>
+          <Button variant="default" disabled={!rows.some((r) => r.generated)} onClick={() => setRemoving({ removable, kept: settled })}>{t('functions.removeGenerated')}</Button>
           <Button loading={generate.isPending} onClick={() => generate.mutate(undefined)}>{t('functions.generate')}</Button>
         </Group>
       </Group>
       {result && <Notice kind="done">{t('functions.generated', { count: result.items })}</Notice>}
+      {removed && <Notice kind="done">{removed.kept > 0 ? t('functions.removedKept', { removed: removed.removed, kept: removed.kept }) : t('functions.removedDone', { count: removed.removed })}</Notice>}
       {result?.exceeded.map((e) => <Notice key={e.functionKey} kind="warning">{t('functions.exceeded', { name: functionName(e.functionKey), holders: e.holders, max: e.maxHolders })}</Notice>)}
       {error && <Notice kind="error">{error instanceof ApiError ? error.translated() : String(error)}</Notice>}
       <Panel title={t('functions.holdersIn', { year })}>
@@ -140,12 +150,18 @@ export function FunctionsPage() {
                   key: 'actions',
                   header: '',
                   align: 'right',
-                  render: (r) =>
-                    r.holderIds.length === 1 ? (
+                  render: (r) => (
+                    <Group gap={4} justify="flex-end" wrap="nowrap">
+                      {r.generated && !r.paid && (
+                        <ActionIcon variant="subtle" aria-label={t('functions.removeRow')} onClick={(e) => { e.stopPropagation(); setRemoving({ functionKey: r.functionKey, personId: r.personId, removable: 1, kept: 0 }); }}><IconEraser size={16} /></ActionIcon>
+                      )}
+                      {r.holderIds.length === 1 ? (
                       <ActionIcon variant="subtle" color="red" aria-label={t('functions.delete')} onClick={(e) => { e.stopPropagation(); remove.mutate(r.holderIds[0] as string); }}><IconTrash size={16} /></ActionIcon>
                     ) : r.holderIds.length > 1 ? (
                       <ActionIcon variant="subtle" aria-label={t('functions.edit')} onClick={(e) => { e.stopPropagation(); setMerged(r); }}><IconPencil size={16} /></ActionIcon>
-                    ) : null,
+                    ) : null}
+                    </Group>
+                  ),
                 },
               ]}
             />
@@ -164,6 +180,17 @@ export function FunctionsPage() {
           onEdit={(h) => { setMerged(null); setEditing(h); }}
           onDelete={(id) => remove.mutate(id, { onSuccess: () => setMerged(null) })}
           onClose={() => setMerged(null)}
+        />
+      )}
+      {removing && (
+        <ConfirmDialog
+          opened
+          onClose={() => setRemoving(null)}
+          title={removing.personId ? t('functions.removeRow') : t('functions.removeGenerated')}
+          description={`${removing.personId ? t('functions.removeRowText', { year, count: removing.removable }) : t('functions.removeText', { year, count: removing.removable })}${removing.kept > 0 ? ` ${t('functions.removeKeptText', { count: removing.kept })}` : ''} ${t('functions.removeConsequence')}`}
+          confirmLabel={t('functions.removeConfirm')}
+          loading={removeGenerated.isPending}
+          onConfirm={() => removeGenerated.mutate(removing)}
         />
       )}
       {editing && <HolderDialog holder={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onSaved={saved} />}
