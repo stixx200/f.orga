@@ -28,6 +28,9 @@ export const HistoryEntry = z.object({
   action: HistoryAction,
   changes: z.record(z.string(), FieldChange),
   userId: z.string().nullable(),
+  /** The change was made with an API token: its ID and, while it exists, its name. */
+  tokenId: z.string().nullable().optional(),
+  tokenName: z.string().nullable().optional(),
   timestamp: z.string(),
 });
 export type HistoryEntry = z.infer<typeof HistoryEntry>;

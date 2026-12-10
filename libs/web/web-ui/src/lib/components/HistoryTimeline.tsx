@@ -50,6 +50,7 @@ export function HistoryTimeline({ entity, id, fieldLabels = {} }: { entity: stri
           </Text>
           <Text size="xs" c="dimmed">
             {formatDateTime(entry.timestamp, i18n.language)} · {entry.impersonatorName ? t('history.impersonated', { admin: entry.impersonatorName, user: entry.userName }) : (entry.userName ?? t('history.system'))}
+            {entry.tokenId ? ` · ${entry.tokenName ? t('history.viaToken', { name: entry.tokenName }) : t('history.viaTokenDeleted')}` : ''}
           </Text>
           <Stack gap={2} mt={4}>
             {Object.entries(entry.changes).map(([field, change]) => (

@@ -128,7 +128,11 @@ function Details({ entry }: { entry: AuditEntry }) {
   if (!details.length) return null;
   return (
     <Stack gap={2}>
-      {details.map(([key, value]) => (
+      {details.map(([key, value]) =>
+        // The token the entry was made with: its name instead of the ID.
+        key === 'viaTokenId' ? (
+          <Text key={key} size="xs" c="dimmed">{entry.viaTokenName ? t('audit.viaToken', { name: entry.viaTokenName }) : t('audit.viaTokenDeleted')}</Text>
+        ) : (
         <Text key={key} size="xs" style={{ wordBreak: 'break-word' }}>
           <Text span inherit c="dimmed">
             <KeyLabel name={key} label={texts.key(key, entry.action)} />:
@@ -136,7 +140,8 @@ function Details({ entry }: { entry: AuditEntry }) {
           {/* Persons named by an export (data breaches): only their number, the IDs stay in the entry. */}
           {key === 'personIds' && Array.isArray(value) ? t('audit.personCount', { count: value.length }) : <DetailValue value={value} entry={entry} />}
         </Text>
-      ))}
+        ),
+      )}
     </Stack>
   );
 }

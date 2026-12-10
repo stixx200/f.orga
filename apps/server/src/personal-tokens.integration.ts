@@ -454,6 +454,14 @@ describe('address, token in history and audit, lifecycle', () => {
     // The audit entry of the creation holds the token, in the same transaction as the token itself.
     const created = await test.sql<{ details: { tokenId: string } }>(`select details from core.audit where action = 'tokens.personal.created' and details->>'tokenId' = ?`, [writing.id]);
     expect(created).toHaveLength(1);
+    // The history names the token ("über Token …"); a change without a token names none.
+    const history = (await get(`/core/history/masterdata.person/${viaToken}`).expect(200)).body as { tokenId: string | null; tokenName: string | null }[];
+    expect(history[0]).toMatchObject({ tokenId: writing.id, tokenName: 'Assistent' });
+    expect((await get(`/core/history/masterdata.person/${own}`).expect(200)).body[0]).toMatchObject({ tokenId: null, tokenName: null });
+    // The audit log names it as well, for an entry with `viaTokenId` (here written directly: the token itself reads and writes only person data).
+    await test.sql(`insert into core.audit (id, "timestamp", user_id, action, details) values (gen_random_uuid(), now(), null, 'masterdata.test-via-token', ?::jsonb)`, [JSON.stringify({ viaTokenId: writing.id })]);
+    const entries = (await get('/core/audit?action=masterdata.test-via-token').expect(200)).body as { viaTokenName: string | null }[];
+    expect(entries[0]?.viaTokenName).toBe('Assistent');
   });
 
   it('ends at a new password and when all other sessions are ended; anonymised names and the export', async () => {
