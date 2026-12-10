@@ -12,6 +12,7 @@ use chrono::{Datelike, Duration, NaiveDate, Utc};
 use chrono_tz::Europe::Berlin;
 use forga_core::access::{can_anywhere, can_for_departments, can_in, holds};
 use forga_core::history::{self, HistoryActor, HistoryParent};
+use crate::persons_write::is_valid_iban;
 use forga_core::import_normalize::{normalize_heading, parse_date};
 use forga_core::import_run::{
     ImportProfileRunner, ImportRow, ImportRunError, ImportRunFuture, ImportRunInput, ImportRunResult,
@@ -358,6 +359,76 @@ fn probation_end(date: &str, months: i64) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Payout account (bank data)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Columns of the file that make up the payout account (`bank` of the person), sensitive like the bank data itself.
+const BANK_KEYS: [&str; 4] = ["iban", "accountHolder", "businessPartner", "contractAccount"];
+
+fn has_bank_values(values: &HashMap<String, String>) -> bool {
+    BANK_KEYS.iter().any(|k| values.get(*k).is_some_and(|v| !v.trim().is_empty()))
+}
+
+/// Same rule as `account_ref_of` of the person file: starts with a letter or digit, then letters, digits, `-` and `/`,
+/// up to 20 characters.
+fn valid_account_ref(value: &str) -> bool {
+    value.chars().count() <= 20
+        && value.chars().next().is_none_or(|c| c.is_ascii_alphanumeric())
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/')
+}
+
+/// Message of the preview for a payout account that is set (the numbers themselves are not shown).
+fn bank_message(bank: &Value) -> &'static str {
+    if bank.get("businessPartner").and_then(Value::as_str).is_some_and(|v| !v.is_empty()) {
+        "masterdata.import.bankSetPartner"
+    } else if bank.get("iban").and_then(Value::as_str).is_some_and(|v| !v.is_empty()) {
+        "masterdata.import.bankSetIban"
+    } else {
+        "masterdata.import.bankSetHolder"
+    }
+}
+
+/// The payout account after the row: the stored account with the values of the file. An IBAN replaces a business
+/// partner account and the other way round (a person has one or the other); the holder only changes when given.
+/// `Err(code)` for values the person file would refuse, `Ok(None)` when the row has no bank values.
+fn merged_bank(current: &Value, get: &dyn Fn(&str) -> String) -> Result<Option<Value>, &'static str> {
+    let text = |key: &str| current.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let iban: String = get("iban").split_whitespace().collect::<String>().to_uppercase();
+    let holder = get("accountHolder").trim().to_string();
+    let partner = get("businessPartner").trim().to_string();
+    let contract = get("contractAccount").trim().to_string();
+    if iban.is_empty() && holder.is_empty() && partner.is_empty() && contract.is_empty() {
+        return Ok(None);
+    }
+    if !iban.is_empty() && !is_valid_iban(&iban) {
+        return Err("masterdata.import.invalidIban");
+    }
+    if !valid_account_ref(&partner) || !valid_account_ref(&contract) {
+        return Err("masterdata.import.invalidAccountNumber");
+    }
+    if !iban.is_empty() && (!partner.is_empty() || !contract.is_empty()) {
+        return Err("masterdata.import.payoutAccountExclusive");
+    }
+    let mut next = (text("iban"), text("accountHolder"), text("businessPartner"), text("contractAccount"));
+    if !iban.is_empty() {
+        next = (iban, next.1, String::new(), String::new());
+    } else if !partner.is_empty() {
+        let kept_contract = if contract.is_empty() { next.3.clone() } else { contract };
+        next = (String::new(), next.1, partner, kept_contract);
+    } else if !contract.is_empty() {
+        // A contract account alone belongs to the business partner already stored.
+        next.3 = contract;
+    }
+    if !holder.is_empty() {
+        next.1 = holder;
+    }
+    if next.2.is_empty() && !next.3.is_empty() {
+        return Err("masterdata.import.contractAccountNeedsPartner");
+    }
+    Ok(Some(json!({ "iban": next.0, "accountHolder": next.1, "businessPartner": next.2, "contractAccount": next.3 })))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Persons in memory
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -367,6 +438,8 @@ struct PersonRec {
     current: HashMap<&'static str, Option<String>>,
     status: String,
     driver_license: Value,
+    /// Stored payout account (`bank`), `null` when none.
+    bank: Value,
     /// Memberships: department, from, to.
     memberships: Vec<(Uuid, String, Option<String>)>,
     /// Departments of the person's primary memberships.
@@ -551,10 +624,10 @@ async fn run_persons(
     let create_departments = input.options.get("createDepartments").copied().unwrap_or(false)
         && can_anywhere(&input.user, ORGANIZATION_MANAGE);
     let sensitive = can_anywhere(&input.user, SENSITIVE);
-    // Sensitive values (birth dates) wait for the second factor instead of being ignored.
+    // Sensitive values (birth dates, payout accounts) wait for the second factor instead of being ignored.
     if !sensitive
         && holds(&input.user, SENSITIVE)
-        && rows.iter().any(|r| r.values.get("birthDate").is_some_and(|v| !v.is_empty()))
+        && rows.iter().any(|r| r.values.get("birthDate").is_some_and(|v| !v.is_empty()) || has_bank_values(&r.values))
     {
         return Err((StatusCode::FORBIDDEN, "auth.stepUpRequired"));
     }
@@ -620,7 +693,7 @@ async fn run_persons(
     for r in sqlx::query(
         r#"select id, personnel_number, salutation, title, first_name, last_name, street, postal_code, city,
                   phone_private, phone_mobile, phone_work, email, gender, birth_date::text as birth_date,
-                  joined_on::text as joined_on, status, driver_license
+                  joined_on::text as joined_on, status, driver_license, bank
            from masterdata.person order by id"#,
     )
     .fetch_all(&mut *tx)
@@ -641,6 +714,7 @@ async fn run_persons(
             current,
             status: r.get("status"),
             driver_license: r.get("driver_license"),
+            bank: r.get::<Option<Value>, _>("bank").unwrap_or(Value::Null),
             memberships: vec![],
             primary_departments: vec![],
         });
@@ -706,6 +780,19 @@ async fn run_persons(
             dates.remove("birthDate");
             messages.push(message("masterdata.import.sensitiveIgnored", json!({ "field": "birthDate" })));
         }
+
+        // Payout account: sensitive like the bank data of the person file, and switched off with it (L10).
+        let mut bank_values: HashMap<&str, String> = HashMap::new();
+        if has_bank_values(&values) {
+            if !sensitive {
+                messages.push(message("masterdata.import.sensitiveIgnored", json!({ "field": "bank" })));
+            } else if !disabled.contains("bank") {
+                for key in BANK_KEYS {
+                    bank_values.insert(key, get(key).to_string());
+                }
+            }
+        }
+        let bank_get = |k: &str| bank_values.get(k).cloned().unwrap_or_default();
 
         // Department: matched by place name; "Altersabt. X" means the veterans department of X.
         let mut department: Option<Dept> = None;
@@ -887,6 +974,21 @@ async fn run_persons(
                     changes.push((column_of(key), val_of(key, value)));
                 }
             }
+            // Payout account: only the given values change, an IBAN replaces a business partner account and vice versa.
+            let mut new_bank: Option<Value> = None;
+            match merged_bank(&persons[i].bank, &bank_get) {
+                Err(code) => fail!(code),
+                Ok(Some(next)) => {
+                    let stored = |key: &str| persons[i].bank.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+                    let unchanged = BANK_KEYS.iter().all(|k| next.get(*k).and_then(Value::as_str).unwrap_or("") == stored(k));
+                    if !unchanged {
+                        messages.push(plain_message(bank_message(&next)));
+                        changes.push(("bank", Val::Json(next.clone())));
+                        new_bank = Some(next);
+                    }
+                }
+                Ok(None) => {}
+            }
             // Classes come in only for persons without any: recorded checks are not overwritten by a file.
             let current = read_license(&persons[i].driver_license);
             let mut new_license: Option<Value> = None;
@@ -940,6 +1042,9 @@ async fn run_persons(
             if let Some(json) = new_license {
                 persons[i].driver_license = json;
             }
+            if let Some(next) = new_bank {
+                persons[i].bank = next;
+            }
             results.push(row_result(row, "update", &label, messages));
             continue;
         }
@@ -984,9 +1089,20 @@ async fn run_persons(
             _ => None,
         };
 
+        let new_bank = match merged_bank(&Value::Null, &bank_get) {
+            Err(code) => fail!(code),
+            Ok(bank) => bank,
+        };
+        if let Some(bank) = &new_bank {
+            messages.push(plain_message(bank_message(bank)));
+        }
+
         let id = Uuid::now_v7();
         if !input.dry_run {
             let mut columns: Vec<(&'static str, Val)> = fields.iter().map(|(k, v)| (column_of(k), val_of(k, v))).collect();
+            if let Some(bank) = &new_bank {
+                columns.push(("bank", Val::Json(bank.clone())));
+            }
             columns.push(("status", Val::Text(final_status.clone())));
             columns.push(("driver_license", Val::Json(license_json.clone())));
             if let Some(p) = &probation_ends_on {
@@ -1047,6 +1163,7 @@ async fn run_persons(
             current,
             status: final_status,
             driver_license: license_json,
+            bank: new_bank.clone().unwrap_or(Value::Null),
             memberships: vec![(department.id, from, to)],
             primary_departments: vec![department.id],
         });
@@ -1122,6 +1239,29 @@ mod tests {
         assert_eq!(old.classes, vec![("C".to_string(), Some("2030-05-05".to_string()))]);
         assert_eq!(old.last_check_method.as_deref(), Some("legacy"));
         assert_eq!(old.legacy_checked_on.as_deref(), Some("2026-01-01"));
+    }
+
+    #[test]
+    fn merges_payout_accounts() {
+        let none = Value::Null;
+        let args = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|(key, _)| *key == k).map(|(_, v)| v.to_string()).unwrap_or_default()
+        };
+        // A bank account: spaces and case do not matter, the check digits do.
+        let iban = merged_bank(&none, &args(&[("iban", "de02 1203 0000 0000 2020 51"), ("accountHolder", "Erika Mustermann")])).unwrap().unwrap();
+        assert_eq!(iban["iban"], "DE02120300000000202051");
+        assert_eq!(iban["accountHolder"], "Erika Mustermann");
+        assert_eq!(merged_bank(&none, &args(&[("iban", "DE02120300000000202052")])), Err("masterdata.import.invalidIban"));
+        // A business partner account replaces the bank account, the holder stays.
+        let partner = merged_bank(&iban, &args(&[("businessPartner", "1000000001"), ("contractAccount", "2000000001")])).unwrap().unwrap();
+        assert_eq!(partner, json!({ "iban": "", "accountHolder": "Erika Mustermann", "businessPartner": "1000000001", "contractAccount": "2000000001" }));
+        assert_eq!(bank_message(&partner), "masterdata.import.bankSetPartner");
+        // A contract account alone needs the stored business partner.
+        assert_eq!(merged_bank(&none, &args(&[("contractAccount", "2000000001")])), Err("masterdata.import.contractAccountNeedsPartner"));
+        assert_eq!(merged_bank(&partner, &args(&[("contractAccount", "3")])).unwrap().unwrap()["contractAccount"], "3");
+        assert_eq!(merged_bank(&none, &args(&[("businessPartner", "a b")])), Err("masterdata.import.invalidAccountNumber"));
+        assert_eq!(merged_bank(&none, &args(&[("iban", "DE02120300000000202051"), ("businessPartner", "1")])), Err("masterdata.import.payoutAccountExclusive"));
+        assert_eq!(merged_bank(&none, &args(&[])), Ok(None));
     }
 
     #[test]
