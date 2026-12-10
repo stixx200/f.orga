@@ -1372,7 +1372,7 @@ describe('release of the incident', () => {
     expect(events).toHaveLength(1);
     expect((await get(`/incidents/reports/${musterstadt.id}`).expect(200)).body).toMatchObject({ status: 'released-compensation', locked: true });
 
-    // No report changes: it cannot be unlocked and none is added. Costs and notes of the incident stay open.
+    // No report changes: it cannot be unlocked and none is added. Costs and notes stay open to those who may take the release back (here: the administrator), see the test below.
     const { version } = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
     await put(`/incidents/incidents/${incident.id}/costs`, { notes: 'Notiz zu den Kosten', version }).expect(200);
     expect((await post(`/incidents/reports/${musterstadt.id}/unlock`, { reason: 'x' }).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
@@ -1392,6 +1392,8 @@ describe('release of the incident', () => {
     await post(`/incidents/reports/${musterstadt.id}/unlock`, { reason: 'Personal korrigieren' }).expect(200);
   });
 });
+
+const costs = (version: number) => ({ notes: 'Rechnung an Halter', version });
 
 /** An incident of its own hour with one released report. */
 const releasedIncident = async (dispatchNumber: string, hour: string) => {
@@ -1423,6 +1425,35 @@ describe('who releases and unlocks, and concurrent actions', () => {
     await post(`/incidents/reports/${reportId}/release`, {}, releaser).expect(200);
     await post(`/incidents/reports/${reportId}/unlock`, { reason: 'Nochmal' }, writer).expect(403);
     expect((await post(`/incidents/reports/${reportId}/unlock`, { reason: 'Nochmal' }, releaser).expect(200)).body).toMatchObject({ status: 'review', locked: false });
+  });
+
+  it('fixes costs, notes and the retention mark after the release for everyone who may not take the release back', async () => {
+    const role = (await post('/core/roles', { name: 'Nur Kosten', permissions: [], permissionsAllDepartments: ['incidents.reports.read', 'incidents.costs'] }).expect(201)).body.id;
+    await post('/core/users', { username: 'kostenschreiber', displayName: 'Kostenschreiber Test', password: 'auch-sehr-geheim', roles: [{ roleId: role, departmentId: null }] }).expect(201);
+    const commander = await test.login({ username: 'kostenschreiber', password: 'auch-sehr-geheim' });
+    const { id } = await releasedIncident('2026-970010', '08');
+
+    // Before the release of the incident the holder of the costs permission enters costs and the retention mark.
+    let incident = (await get(`/incidents/incidents/${id}`, commander).expect(200)).body;
+    expect(incident).toMatchObject({ costsEditable: true, retentionSpecialEditable: true });
+    incident = (await put(`/incidents/incidents/${id}/costs`, costs(incident.version), commander).expect(200)).body;
+    incident = (await put(`/incidents/incidents/${id}/retention`, { retentionSpecial: true, version: incident.version }, commander).expect(200)).body;
+
+    await post(`/incidents/incidents/${id}/billing-release`, {}).expect(200);
+    incident = (await get(`/incidents/incidents/${id}`, commander).expect(200)).body;
+    expect(incident).toMatchObject({ costsEditable: false, retentionSpecialEditable: false, notes: 'Rechnung an Halter', retentionSpecial: true });
+    expect((await put(`/incidents/incidents/${id}/costs`, { ...costs(incident.version), notes: 'Geändert' }, commander).expect(403)).body.code).toBe('incidents.billingReleasedReadOnly');
+    expect((await put(`/incidents/incidents/${id}/retention`, { retentionSpecial: false, version: incident.version }, commander).expect(403)).body.code).toBe('incidents.billingReleasedReadOnly');
+    expect((await get(`/incidents/incidents/${id}`, commander).expect(200)).body).toMatchObject({ notes: 'Rechnung an Halter', retentionSpecial: true });
+
+    // Whoever may take the release back still changes them (the administrator), and everyone again after it is taken back.
+    const adminView = (await get(`/incidents/incidents/${id}`).expect(200)).body;
+    expect(adminView).toMatchObject({ costsEditable: true, retentionSpecialEditable: true });
+    await put(`/incidents/incidents/${id}/costs`, { ...costs(adminView.version), notes: 'Vom Kommandanten' }).expect(200);
+    await post(`/incidents/incidents/${id}/billing-unrelease`, { reason: 'Korrektur' }).expect(200);
+    incident = (await get(`/incidents/incidents/${id}`, commander).expect(200)).body;
+    expect(incident).toMatchObject({ costsEditable: true, notes: 'Vom Kommandanten' });
+    await put(`/incidents/incidents/${id}/costs`, { ...costs(incident.version), notes: 'Wieder offen' }, commander).expect(200);
   });
 
   it('keeps unlocking and releasing apart when they happen at the same time', async () => {

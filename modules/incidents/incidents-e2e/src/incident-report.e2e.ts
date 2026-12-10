@@ -130,7 +130,7 @@ test('group leader writes a report, commander reviews and releases it', async ({
   const noDutyOfficer = kdt.getByRole('button', { name: 'Kein EvD bei diesem Einsatz' });
   if (await noDutyOfficer.count()) {
     await expect(releaseIncident).toBeDisabled();
-    await expect(kdt.getByText('Diese Berichte sind noch nicht freigegeben:')).toBeVisible();
+    await expect(kdt.getByText(/Noch nicht freigegeben:/)).toBeVisible();
     await noDutyOfficer.click();
     await kdt.getByRole('dialog').getByRole('textbox').fill('E2E-Test: kein EvD im Dienst');
     await kdt.getByRole('dialog').getByRole('button', { name: 'Kein EvD bei diesem Einsatz' }).click();

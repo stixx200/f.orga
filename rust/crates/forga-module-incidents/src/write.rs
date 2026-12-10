@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use crate::access::{
     actor, assert_not_led, assert_write, bad, can_review, can_see_injuries, conflict, covers, forbidden_any,
-    forbidden_code, incident_owner, incident_reports, incident_visible, load_report, may_mark_retention, needs_step_up,
+    forbidden_code, incident_owner, incident_reports, incident_visible, load_report, may_change_after_release, may_mark_retention, needs_step_up,
     settings, statistics_access, statistics_required, ReportRow, StatisticsAccess, COSTS, DELETE_REPORT, READ, RELEASE, REVIEW, UNLOCK,
     WRITE,
 };
@@ -218,7 +218,10 @@ pub(crate) async fn incident_response(auth: &AuthState, user: &AuthedUser, id: U
     let mut conn = auth.db.pool.acquire().await?;
     let reports = incident_reports(&mut conn, id).await?;
     refine_statistics_rights(&mut dto, user);
-    dto["retentionSpecialEditable"] = json!(may_mark_retention(user, &reports));
+    let released = dto["billingReleasedAt"].as_str().is_some();
+    let after_release = !released || may_change_after_release(user);
+    dto["retentionSpecialEditable"] = json!(may_mark_retention(user, &reports) && after_release);
+    dto["costsEditable"] = json!(AuthState::can(user, COSTS) && after_release);
     Ok(dto)
 }
 
@@ -1288,6 +1291,9 @@ async fn update_retention(
     if !may_mark_retention(&user, &reports) {
         return Err(forbidden_any(&[RELEASE, COSTS]));
     }
+    if incident.billing_released_at.is_some() && !may_change_after_release(&user) {
+        return Err(forbidden_code("incidents.billingReleasedReadOnly", json!({})));
+    }
     if incident.anonymized_at.is_some() {
         return Err(conflict("incidents.anonymized", json!({})));
     }
@@ -1318,8 +1324,9 @@ async fn update_retention(
     ok(incident_response(&auth, &user, incident.id).await?)
 }
 
-/// The notes on the costs apply to the whole incident, not to one report; also after the reports and the incident are
-/// released. The assessment as chargeable is not made here but in cost recovery, with the notice.
+/// The notes on the costs apply to the whole incident, not to one report; also after the reports are released. The
+/// assessment as chargeable is not made here but in cost recovery, with the notice. After the release of the incident
+/// for billing only those who may take it back change the notes (`incidents.billingReleasedReadOnly`).
 async fn update_costs(
     State(auth): State<AuthState>,
     jar: CookieJar,
@@ -1334,11 +1341,16 @@ async fn update_costs(
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
     // `incidents.costs` applies to the whole brigade, like releasing.
-    let current: Option<i32> = sqlx::query_scalar("select version from incidents.incident where id = $1 for update")
+    let row = sqlx::query("select version, billing_released_at from incidents.incident where id = $1 for update")
         .bind(incident_id)
         .fetch_optional(&mut *tx)
         .await?;
-    let Some(current) = current else { return Err(not_found()) };
+    let Some(row) = row else { return Err(not_found()) };
+    let current: i32 = row.get("version");
+    // After the release for billing the costs and notes are fixed, except for those who may take the release back.
+    if row.get::<Option<DateTime<Utc>>, _>("billing_released_at").is_some() && !may_change_after_release(&user) {
+        return Err(forbidden_code("incidents.billingReleasedReadOnly", json!({})));
+    }
     assert_version(current, version)?;
     let before = history::load_fields(&mut tx, INCIDENT, incident_id, &[], &[]).await?.unwrap_or_default();
     sqlx::query("update incidents.incident set notes = $2 where id = $1")

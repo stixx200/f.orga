@@ -409,6 +409,8 @@ export const Incident = z.object({
   retentionSpecial: z.boolean(),
   /** The current user may change `retentionSpecial` (releasers, `incidents.costs`, writers of the primary report). */
   retentionSpecialEditable: z.boolean(),
+  /** The current user may change costs and notes: `incidents.costs`, and while the incident is released for billing only those who may take the release back. */
+  costsEditable: z.boolean(),
   /** Anonymised after the retention period: parties, free texts and attachments are removed. */
   anonymizedAt: z.string().nullable(),
   /** The incident is released for billing (all reports were released for compensation); `null` while it is not. */

@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, Loader, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from '@mantine/core';
+import { Anchor, Button, Checkbox, Group, Loader, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from '@mantine/core';
 import { useQueries } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -76,9 +76,10 @@ function EditIncidentDialog({ incident, onClose }: { incident: Incident; onClose
 
 /**
  * Notes on the costs of the whole incident; the commander (`incidents.costs`) enters them, everyone else reads them.
- * Whether the incident is chargeable is not assessed here but in cost recovery, with the notice.
+ * Whether the incident is chargeable is not assessed here but in cost recovery, with the notice. After the release of
+ * the incident they are fixed for all but those who may take the release back.
  */
-function CostsPanel({ incident, editable }: { incident: Incident; editable: boolean }) {
+function CostsPanel({ incident, editable, mayEnter }: { incident: Incident; editable: boolean; mayEnter: boolean }) {
   const { t } = useTranslation('incidents');
   const { t: common } = useTranslation('common');
   const [notes, setNotes] = useState(incident.notes);
@@ -89,7 +90,11 @@ function CostsPanel({ incident, editable }: { incident: Incident; editable: bool
   if (!editable) {
     return (
       <Panel title={t('incident.costs')}>
-        <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{incident.notes || '–'}</Text>
+        <Stack gap={4}>
+          <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{incident.notes || '–'}</Text>
+          {/* The commander enters costs, but the release of the incident fixes them. */}
+          {mayEnter && incident.billingReleasedAt && <Notice kind="info">{t('incident.releasedReadOnly')}</Notice>}
+        </Stack>
       </Panel>
     );
   }
@@ -110,7 +115,7 @@ function CostsPanel({ incident, editable }: { incident: Incident; editable: bool
  * „30 Jahre aufbewahren (Sonderfall)“: keeps the incident like one with special features (retention plan), e.g. a major fire
  * without injured persons. Saved right away; releasers, the commander and the writers of the primary report change it.
  */
-function RetentionPanel({ incident }: { incident: Incident }) {
+function RetentionPanel({ incident, showReleasedHint }: { incident: Incident; showReleasedHint: boolean }) {
   const { t, i18n } = useTranslation('incidents');
   const save = useAction((retentionSpecial: boolean) => send<Incident>('PUT', `incidents/incidents/${incident.id}/retention`, { retentionSpecial, version: incident.version }), {
     success: t('incident.retentionSaved'),
@@ -126,6 +131,7 @@ function RetentionPanel({ incident }: { incident: Incident }) {
           disabled={!incident.retentionSpecialEditable || Boolean(incident.anonymizedAt) || save.isPending}
           onChange={(e) => save.mutate(e.currentTarget.checked)}
         />
+        {showReleasedHint && incident.billingReleasedAt && !incident.retentionSpecialEditable && <Notice kind="info">{t('incident.releasedReadOnly')}</Notice>}
         {incident.anonymizedAt && <Notice kind="info">{t('incident.anonymized', { date: formatDate(incident.anonymizedAt, i18n.language) })}</Notice>}
       </Stack>
     </Panel>
@@ -164,10 +170,14 @@ function BillingReleasePanel({ incident }: { incident: Incident }) {
               <Notice kind="warning">
                 {t('billing.missing')}
                 <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
-                  {open.map((r) => <li key={r.id}>{names.ownerName(r)} · {r.number} ({t(`status.${r.status}`)})</li>)}
+                  {open.map((r) => <li key={r.id}><Anchor component={Link} to={`/incidents/reports/${r.id}`} inherit>{names.ownerName(r)} · {r.number}</Anchor> ({t(`status.${r.status}`)}{r.unit ? `, ${t('billing.unitReport')}` : ''})</li>)}
                 </ul>
+                {/* A report of a unit (the duty officer) counts like a department report; without a duty officer it is dropped by „Kein EvD“. */}
+                {open.some((r) => r.unit) && <Text size="sm" mt={4}>{t('billing.unitReportHint')}</Text>}
               </Notice>
             )}
+            {/* The other reason the button stays disabled. */}
+            {open.length === 0 && incident.statisticsMissing && <Notice kind="warning">{t('billing.statisticsMissing')}</Notice>}
           </>
         )}
         <Group>
@@ -381,8 +391,8 @@ export function IncidentPage() {
       <StatisticsPanel key={`statistics-${incident.version}`} incident={incident} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
         {/* Re-mounted with each saved version, so the form starts from the stored values. */}
-        <CostsPanel key={incident.version} incident={incident} editable={can(session, COSTS)} />
-        <RetentionPanel incident={incident} />
+        <CostsPanel key={incident.version} incident={incident} editable={incident.costsEditable} mayEnter={can(session, COSTS)} />
+        <RetentionPanel incident={incident} showReleasedHint={!can(session, COSTS)} />
         {extensionsOf('incidents.incident.sections')
           .filter((e) => !e.permission || can(session, e.permission))
           .map(({ module, component: Section }) => (
