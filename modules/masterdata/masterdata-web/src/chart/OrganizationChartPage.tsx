@@ -1,12 +1,14 @@
-import { ActionIcon, Button, FileButton, Group, List, Loader, Stack, Text, Tooltip } from '@mantine/core';
-import { IconArrowsMaximize, IconDownload, IconFileExport, IconPrinter, IconZoomIn, IconZoomOut } from '@tabler/icons-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActionIcon, Button, FileButton, Group, List, Loader, Menu, Stack, Text, Tooltip } from '@mantine/core';
+import { IconArrowsMaximize, IconDots, IconDownload, IconUpload, IconZoomReset, IconFileExport, IconPrinter, IconZoomIn, IconZoomOut } from '@tabler/icons-react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import {
   type ChartBinding,
   ChartDefinition,
   ChartExport,
   ChartImportResult,
   chartPalette,
+  type ChartScene,
   chartText,
   exportDefinition,
   type GeneratorOffice,
@@ -37,8 +39,26 @@ function download(name: string, type: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
-/** Print: only the chart (with legend) on landscape pages, without the scroll frame. */
-const PRINT_CSS = `@media print { @page { size: landscape; margin: 8mm } html, body { height: auto !important; overflow: visible !important } body * { visibility: hidden } .orgchart-print, .orgchart-print * { visibility: visible } .orgchart-print { position: absolute; left: 0; top: 0; width: 100%; max-height: none !important; overflow: visible !important; border: 0 !important } .orgchart-print svg { width: 100% !important; height: auto !important } }`;
+/**
+ * Print: the chart is rendered a second time directly under `body` while printing; everything else of the page is
+ * removed from the layout (not just hidden, hidden boxes still take up pages). One page, the orientation follows the chart.
+ */
+const printCss = (landscape: boolean) =>
+  `@media screen { .orgchart-print-root { display: none } } @media print { @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 8mm } html, body { height: auto !important; overflow: visible !important; background: #fff !important } body > *:not(.orgchart-print-root) { display: none !important } .orgchart-print-root { display: block; break-inside: avoid } .orgchart-print-root svg { width: 100%; height: auto; max-height: ${landscape ? 172 : 255}mm } }`;
+
+function Legend({ entries, language, label }: { entries: ChartScene['legend']; language: string; label: string }) {
+  if (entries.length === 0) return null;
+  return (
+    <Group gap="md" mt="xs" aria-label={label}>
+      {entries.map((entry, index) => (
+        <Group key={index} gap={6}>
+          <span aria-hidden style={{ width: 14, height: 14, background: chartPalette(entry.color).title, display: 'inline-block', border: '1px solid #666' }} />
+          <Text size="sm">{chartText(entry.title, language)}</Text>
+        </Group>
+      ))}
+    </Group>
+  );
+}
 
 /** `embedded`: the chart is a tab of the organization page, so the page header is replaced by a toolbar with its actions. */
 export function OrganizationChartPage({ embedded = false }: { embedded?: boolean } = {}) {
@@ -59,13 +79,31 @@ export function OrganizationChartPage({ embedded = false }: { embedded?: boolean
   const [importError, setImportError] = useState<string | null>(null);
   const [holder, setHolder] = useState<HTMLDivElement | null>(null);
   const svg = useRef<SVGSVGElement>(null);
+  const drawioInput = useRef<HTMLInputElement>(null);
+  const jsonInput = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  const [printing, setPrinting] = useState(false);
+
+  // Measured before the first paint, so the chart does not jump from a guessed width to the real one.
+  useLayoutEffect(() => {
     if (!holder) return;
+    setContainerWidth(holder.clientWidth);
     const observer = new ResizeObserver(() => setContainerWidth(holder.clientWidth));
     observer.observe(holder);
     return () => observer.disconnect();
   }, [holder]);
+
+  // Ctrl+P and the browser menu print the chart as well: the print copy is there before the dialog opens.
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+    };
+  }, []);
 
   const data = chartQuery.data;
   const canManage = (data?.canManage ?? false) && can(session, MANAGE);
@@ -92,7 +130,11 @@ export function OrganizationChartPage({ embedded = false }: { embedded?: boolean
         : null,
     [shown, officeNames, holders, language],
   );
-  const labels = { chart: t('orgChart.title'), hidden: t('orgChart.hiddenHolder'), vacant: '–' };
+  const chartLabel = t('orgChart.title');
+  const hiddenLabel = t('orgChart.hiddenHolder');
+  const labels = useMemo(() => ({ chart: chartLabel, hidden: hiddenLabel, vacant: '–' }), [chartLabel, hiddenLabel]);
+  // While typing in the editor the drawing follows with a delay instead of blocking every keystroke.
+  const drawn = useDeferredValue(scene);
 
   const save = useAction((definition: ChartDefinition) => saveChart(definition, data?.version ?? 0), {
     success: t('orgChart.saved'),
@@ -176,7 +218,10 @@ export function OrganizationChartPage({ embedded = false }: { embedded?: boolean
     />
   );
 
-  if (chartQuery.isLoading || offices.isLoading) return <><PageHeader title={t('orgChart.title')} /><Loader /></>;
+  if (chartQuery.isLoading || offices.isLoading) {
+    const spinner = <Group justify="center" py="xl" mih={240}><Loader /></Group>;
+    return embedded ? spinner : <><PageHeader title={t('orgChart.title')} />{spinner}</>;
+  }
 
   const importButtons = (size?: 'xs') => (
     <>
@@ -188,7 +233,7 @@ export function OrganizationChartPage({ embedded = false }: { embedded?: boolean
   return (
     <>
       {header}
-      <style>{PRINT_CSS}</style>
+      {scene && <style>{printCss(scene.width >= scene.height)}</style>}
       <Stack gap="md">
         {importError && <Notice kind="error">{importError}</Notice>}
         {stored.invalid && (
@@ -227,48 +272,49 @@ export function OrganizationChartPage({ embedded = false }: { embedded?: boolean
           <>
             {!data?.namesVisible && <Notice kind="info">{t('orgChart.namesHidden')}</Notice>}
             {draft && <Notice kind="info">{t('orgChart.draftHint')}</Notice>}
-            <Group gap="xs" justify="space-between" wrap="wrap">
-              <Group gap={4}>
-                <Tooltip label={t('orgChart.zoomOut')}><ActionIcon variant="default" aria-label={t('orgChart.zoomOut')} onClick={() => changeZoom(1 / 1.25)}><IconZoomOut size={18} /></ActionIcon></Tooltip>
-                <Tooltip label={t('orgChart.zoomIn')}><ActionIcon variant="default" aria-label={t('orgChart.zoomIn')} onClick={() => changeZoom(1.25)}><IconZoomIn size={18} /></ActionIcon></Tooltip>
-                <Tooltip label={t('orgChart.fit')}><ActionIcon variant="default" aria-label={t('orgChart.fit')} onClick={() => setZoom(null)}><IconArrowsMaximize size={18} /></ActionIcon></Tooltip>
-              </Group>
-              <Group gap="xs">
-                <Button variant="default" size="xs" leftSection={<IconPrinter size={14} />} onClick={() => window.print()}>{t('orgChart.print')}</Button>
-                <Button variant="default" size="xs" leftSection={<IconDownload size={14} />} onClick={() => svg.current && download('organization-chart.svg', 'image/svg+xml', new XMLSerializer().serializeToString(svg.current))}>{t('orgChart.downloadSvg')}</Button>
-                {canManage && (
-                  <>
-                    <Button variant="default" size="xs" leftSection={<IconFileExport size={14} />} onClick={() => download('organization-chart.json', 'application/json', exportDefinition(shown, officeEntries, departmentEntries))}>{t('orgChart.exportJson')}</Button>
-                    {importButtons('xs')}
-                  </>
-                )}
-              </Group>
-            </Group>
-            <div className="orgchart-print">
-              <div ref={setHolder} style={{ overflow: 'auto', border: '1px solid var(--mantine-color-gray-3)', borderRadius: 6, maxHeight: '75vh', background: '#fff' }}>
-                <ChartSvg ref={svg} scene={scene} language={language} holders={holders} namesVisible={data?.namesVisible ?? false} labels={labels} width={width} />
-              </div>
-              {scene.legend.length > 0 && (
-                <Group gap="md" mt="xs" aria-label={t('orgChart.legend')}>
-                  {scene.legend.map((entry, index) => (
-                    <Group key={index} gap={6}>
-                      <span aria-hidden style={{ width: 14, height: 14, background: chartPalette(entry.color).title, display: 'inline-block', border: '1px solid #666' }} />
-                      <Text size="sm">{chartText(entry.title, language)}</Text>
-                    </Group>
-                  ))}
-                </Group>
-              )}
-            </div>
-            <ChartTextAlternative scene={scene} language={language} holders={holders} namesVisible={data?.namesVisible ?? false} labels={labels} />
             {draft && (
               <Panel title={t('orgChart.editor.title')}>
                 {draft.kind === 'structured' ? (
                   <ChartEditor chart={draft} offices={officeEntries} departments={departmentEntries} onChange={setDraft} />
                 ) : (
-                  <ImportedEditor chart={draft} offices={officeEntries} departments={departmentEntries} onChange={setDraft} />
+                  <ImportedEditor chart={draft} offices={officeEntries} onChange={setDraft} />
                 )}
               </Panel>
             )}
+            <Group gap="xs" justify="space-between" wrap="wrap">
+              <Group gap={4}>
+                <Tooltip label={t('orgChart.zoomOut')}><ActionIcon variant="default" aria-label={t('orgChart.zoomOut')} onClick={() => changeZoom(1 / 1.25)}><IconZoomOut size={18} /></ActionIcon></Tooltip>
+                <Tooltip label={t('orgChart.zoomIn')}><ActionIcon variant="default" aria-label={t('orgChart.zoomIn')} onClick={() => changeZoom(1.25)}><IconZoomIn size={18} /></ActionIcon></Tooltip>
+                <Tooltip label={t('orgChart.fit')}><ActionIcon variant="default" aria-label={t('orgChart.fit')} onClick={() => setZoom(null)}><IconArrowsMaximize size={18} /></ActionIcon></Tooltip>
+                <Tooltip label={t('orgChart.actualSize')}><ActionIcon variant="default" aria-label={t('orgChart.actualSize')} onClick={() => setZoom(1)}><IconZoomReset size={18} /></ActionIcon></Tooltip>
+              </Group>
+              <Group gap="xs">
+                <Button variant="default" size="xs" leftSection={<IconPrinter size={14} />} onClick={() => { flushSync(() => setPrinting(true)); window.print(); }}>{t('orgChart.print')}</Button>
+                <Menu position="bottom-end" withinPortal>
+                  <Menu.Target><Button variant="default" size="xs" leftSection={<IconDots size={14} />}>{t('orgChart.more')}</Button></Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => svg.current && download('organization-chart.svg', 'image/svg+xml', new XMLSerializer().serializeToString(svg.current))}>{t('orgChart.downloadSvg')}</Menu.Item>
+                    {canManage && (
+                      <>
+                        <Menu.Item leftSection={<IconFileExport size={14} />} onClick={() => download('organization-chart.json', 'application/json', exportDefinition(shown, officeEntries, departmentEntries))}>{t('orgChart.exportJson')}</Menu.Item>
+                        <Menu.Divider />
+                        <Menu.Item leftSection={<IconUpload size={14} />} onClick={() => drawioInput.current?.click()}>{t('orgChart.importDrawio')}</Menu.Item>
+                        <Menu.Item leftSection={<IconUpload size={14} />} onClick={() => jsonInput.current?.click()}>{t('orgChart.importJson')}</Menu.Item>
+                      </>
+                    )}
+                  </Menu.Dropdown>
+                </Menu>
+                <input ref={drawioInput} type="file" hidden accept=".drawio,.xml,application/xml,text/xml" onChange={(e) => { void importDrawio(e.currentTarget.files?.[0] ?? null); e.currentTarget.value = ''; }} />
+                <input ref={jsonInput} type="file" hidden accept="application/json,.json" onChange={(e) => { void importJson(e.currentTarget.files?.[0] ?? null); e.currentTarget.value = ''; }} />
+              </Group>
+            </Group>
+            <div>
+              <div ref={setHolder} style={{ overflow: 'auto', border: '1px solid var(--mantine-color-gray-3)', borderRadius: 6, maxHeight: zoom ? '80vh' : undefined, background: '#fff' }}>
+                <ChartSvg ref={svg} scene={drawn ?? scene} language={language} holders={holders} namesVisible={data?.namesVisible ?? false} labels={labels} width={width} />
+              </div>
+              <Legend entries={scene.legend} language={language} label={t('orgChart.legend')} />
+            </div>
+            <ChartTextAlternative scene={drawn ?? scene} language={language} holders={holders} namesVisible={data?.namesVisible ?? false} labels={labels} />
           </>
         )}
       </Stack>
@@ -294,6 +340,13 @@ export function OrganizationChartPage({ embedded = false }: { embedded?: boolean
             setDraft(chart);
           }}
         />
+      )}
+      {printing && scene && createPortal(
+        <div className="orgchart-print-root">
+          <ChartSvg scene={scene} language={language} holders={holders} namesVisible={data?.namesVisible ?? false} labels={labels} width={scene.width} fluid />
+          <Legend entries={scene.legend} language={language} label={t('orgChart.legend')} />
+        </div>,
+        document.body,
       )}
       <ConfirmDialog opened={deleting} onClose={() => setDeleting(false)} title={t('orgChart.delete')} description={t('orgChart.deleteText')} confirmLabel={t('orgChart.delete')} loading={remove.isPending} onConfirm={() => remove.mutate(undefined)} />
     </>

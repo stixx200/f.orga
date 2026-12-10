@@ -1,6 +1,6 @@
 import { Badge, Button, Checkbox, Group, Stack, Table, Text, TextInput } from '@mantine/core';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { applySuggestions, type ChartImportResult, confirmFreeText, type ImportedChart } from '@forga/masterdata-contracts';
 import { ApiError, send, useTranslation } from '@forga/web-sdk';
 import { Notice, notifyError, ResponsiveDialog } from '@forga/web-ui';
@@ -31,7 +31,13 @@ export function ImportDialog({ result, canCreate, onClose, onDone }: { result: C
   const attempted = useRef<Set<string>>(new Set());
   const [createdList, setCreatedList] = useState<string[]>([]);
   const patch = (key: string, p: Partial<Row>) => setRows((r) => r.map((x) => (x.key === key ? { ...x, ...p } : x)));
-  const toggleKeep = (id: string, on: boolean) => setKeep((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  // The same text occurs once per department column: one tick for all of them.
+  const freeGroups = useMemo(() => {
+    const byText = new Map<string, string[]>();
+    for (const f of result.summary.freeText) byText.set(f.text, [...(byText.get(f.text) ?? []), f.id]);
+    return [...byText.entries()].map(([text, ids]) => ({ text, ids }));
+  }, [result.summary.freeText]);
+  const toggleKeep = (ids: string[], on: boolean) => setKeep((s) => { const n = new Set(s); for (const id of ids) { if (on) n.add(id); else n.delete(id); } return n; });
 
   const apply = async () => {
     setBusy(true);
@@ -114,8 +120,8 @@ export function ImportDialog({ result, canCreate, onClose, onDone }: { result: C
               <Button size="compact-xs" variant="subtle" onClick={() => setKeep(new Set())}>{t('orgChart.import.keepNone')}</Button>
             </Group>
             <div style={{ maxHeight: 240, overflowY: 'auto' }}>
-              {result.summary.freeText.map((f) => (
-                <Checkbox key={f.id} mb={4} label={f.text} checked={keep.has(f.id)} onChange={(e) => toggleKeep(f.id, e.currentTarget.checked)} />
+              {freeGroups.map((f) => (
+                <Checkbox key={f.text} mb={4} label={f.ids.length > 1 ? `${f.text} (${f.ids.length}×)` : f.text} checked={f.ids.every((id) => keep.has(id))} onChange={(e) => toggleKeep(f.ids, e.currentTarget.checked)} />
               ))}
             </div>
           </Stack>

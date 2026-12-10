@@ -115,7 +115,7 @@ describe('texts and colours', () => {
   });
 });
 
-import { applySuggestions, ChartExport, confirmFreeText, exportDefinition, rebindDefinition, setNodeBinding, type ImportedChart } from './organization-chart.js';
+import { applySuggestions, ChartExport, confirmFreeText, exportDefinition, importedFunctionGroups, rebindDefinition, setNodeBinding, setNodesOffice, type ImportedChart } from './organization-chart.js';
 
 const node = (id: string, extra: object = {}) => ({ id, kind: 'title' as const, x: 0, y: 0, w: 10, h: 10, fill: '#fff', stroke: 'none', color: '#000', fontSize: 11, bold: false, ...extra });
 
@@ -149,6 +149,18 @@ describe('free text confirmation', () => {
     const confirmed = confirmFreeText(chart, new Set(['b']));
     expect(confirmed.scene.nodes.map((n) => n.text?.de)).toEqual([undefined, 'Projekte', 'Stays']);
     expect(confirmed.scene.nodes.some((n) => n.review)).toBe(false);
+  });
+});
+
+describe('free text without fill', () => {
+  it('leaves no empty outline when the text is not confirmed', () => {
+    const chart: ImportedChart = {
+      version: 1,
+      kind: 'imported',
+      scene: { width: 1, height: 1, edges: [], legend: [], nodes: [node('a', { fill: 'none', review: true, text: { de: 'Version 1.0' } }), node('b', { fill: 'none', review: true, text: { de: 'Stand' } })] },
+    };
+    expect(confirmFreeText(chart, new Set()).scene.nodes).toEqual([]);
+    expect(confirmFreeText(chart, new Set(['b'])).scene.nodes.map((n) => n.id)).toEqual(['b']);
   });
 });
 
@@ -186,5 +198,41 @@ describe('re-binding of a definition from another installation', () => {
     expect(definition.kind === 'imported' && definition.scene.nodes[0]).toMatchObject({ binding: null });
     expect(definition.kind === 'imported' && definition.scene.nodes[0]).not.toHaveProperty('suggested');
     expect(report.departmentsCleared).toEqual(['unknown']);
+  });
+});
+
+describe('binding table of an imported chart', () => {
+  const holder = (id: string, of: string) => node(id, { kind: 'holder', holderOf: of });
+  const chart: ImportedChart = {
+    version: 1,
+    kind: 'imported',
+    scene: {
+      width: 10,
+      height: 10,
+      edges: [],
+      legend: [],
+      nodes: [
+        node('t1', { text: { de: 'stellv. Kommandant' }, area: 'Technik', binding: { office: 'deputy-technik', departmentId: null } }),
+        holder('h1', 't1'),
+        node('t2', { text: { de: 'stellv. Kommandant' }, area: 'Einsatz' }),
+        holder('h2', 't2'),
+        node('t3', { text: { de: 'Schriftführer' }, binding: { office: 'secretary', departmentId: 'd1' } }),
+        holder('h3', 't3'),
+        node('t4', { text: { de: 'Schriftführer' }, binding: { office: 'secretary', departmentId: 'd2' } }),
+        holder('h4', 't4'),
+        node('free', { text: { de: 'Projekte' } }),
+      ],
+    },
+  };
+  it('groups boxes by title and area, one row per function', () => {
+    const groups = importedFunctionGroups(chart, 'de');
+    expect(groups.map((g) => [g.area, g.nodeIds])).toEqual([['Technik', ['t1']], ['Einsatz', ['t2']], [undefined, ['t3', 't4']]]);
+    expect(groups[2]).toMatchObject({ office: 'secretary', departments: 2, brigadeWide: 0 });
+    expect(groups[1]?.office).toBeNull();
+  });
+  it('binds a whole group and keeps the department of every box', () => {
+    const next = setNodesOffice(chart, ['t3', 't4'], 'clerk');
+    expect(next.scene.nodes.filter((n) => n.binding?.office === 'clerk').map((n) => n.binding?.departmentId)).toEqual(['d1', 'd2']);
+    expect(setNodesOffice(next, ['t3'], null).scene.nodes.find((n) => n.id === 't3')?.binding).toBeNull();
   });
 });
