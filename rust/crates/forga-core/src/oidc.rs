@@ -180,19 +180,22 @@ pub fn provider_elevation(claims: &Value, now: DateTime<Utc>) -> Option<DateTime
 /// "· Datensicherung"): the modules `core`, `privacy` and `backup`.
 const ADMINISTRATION_MODULES: [&str; 3] = ["core.", "privacy.", "backup."];
 
+/// Rights of those groups that do not make an administrator: reading the audit log (commanders) and the self-service
+/// rights (personal tokens, consents, mail on a failed backup).
+const NOT_ADMINISTRATOR_RIGHTS: [&str; 4] = ["core.audit.read", "core.tokens.personal", "privacy.consents", "backup.notify"];
+
 /// Administrator account of f.orga: it holds at least one right of the groups Verwaltung (`core.*`), Datenschutz
-/// (`privacy.*`) or Datensicherung (`backup.*`) that is confirmed with the second factor (step-up). The role
-/// Administrator with `*` expands to all rights. Such accounts always stay on the local sign-in (user name, password and
-/// second factor): they are never linked automatically to an OIDC account and never verified by the directory
-/// (Active Directory), so f.orga stays reachable without an external service. Rights of these groups without a second
-/// factor (`core.tokens.personal`, `privacy.consents`, `backup.notify`) and rights of the other modules (also
-/// brigade-wide `….manage` rights) do not make an administrator, so e.g. department commanders, breathing apparatus
-/// officers and members can sign in with the directory. Not to be confused with `auth::is_privileged_account`
-/// (step-up of any module, session rules).
+/// (`privacy.*`) or Datensicherung (`backup.*`) other than `NOT_ADMINISTRATOR_RIGHTS`; the role Administrator with `*`
+/// expands to all rights. Whether a right needs the second factor does not matter. Such accounts always stay on the
+/// local sign-in (user name, password and second factor): they are never linked automatically to an OIDC account and
+/// never verified by the directory (Active Directory), so f.orga stays reachable without an external service. All
+/// other roles (commanders, department commanders, breathing apparatus officers, members, module managers, also with
+/// brigade-wide `….manage` rights) can sign in with the directory. Not to be confused with
+/// `auth::is_privileged_account` (step-up of any module, session rules).
 pub(crate) fn is_administrator_account(grants: &HashMap<String, Value>) -> bool {
-    grants
-        .keys()
-        .any(|id| ADMINISTRATION_MODULES.iter().any(|prefix| id.starts_with(prefix)) && crate::auth::is_step_up_permission(id))
+    grants.keys().any(|id| {
+        ADMINISTRATION_MODULES.iter().any(|prefix| id.starts_with(prefix)) && !NOT_ADMINISTRATOR_RIGHTS.contains(&id.as_str())
+    })
 }
 
 impl OidcState {
@@ -650,18 +653,18 @@ mod tests {
     }
 
     #[test]
-    fn administration_groups_count_only_with_a_second_factor() {
+    fn only_administration_rights_make_an_administrator() {
         let held = |ids: &[&str]| ids.iter().map(|id| (id.to_string(), json!("brigade"))).collect::<HashMap<_, _>>();
-        // Verwaltung, Datenschutz and Datensicherung rights with step-up: the account stays local.
-        for id in ["core.users.manage", "core.roles.manage", "core.audit.read", "core.data.export", "privacy.manage", "backup.manage"] {
+        for id in ["core.users.manage", "core.roles.manage", "core.settings.manage", "core.data.export", "privacy.manage", "backup.manage"] {
             assert!(is_administrator_account(&held(&[id])), "{id}");
         }
-        // The same groups without a second factor, and every other module, do not block the directory sign-in.
-        for id in ["core.tokens.personal", "privacy.consents", "backup.notify", "equipment.manage", "masterdata.persons.write", "incidents.reports.release", "compensation.runs"] {
+        // Commander (audit log), self-service rights and all other modules: the directory may verify the account.
+        for id in ["core.audit.read", "core.tokens.personal", "privacy.consents", "backup.notify", "equipment.manage", "masterdata.persons.write", "incidents.reports.release", "compensation.runs"] {
             assert!(!is_administrator_account(&held(&[id])), "{id}");
         }
-        // A department commander and a breathing apparatus officer: personal tokens and consents only.
-        assert!(!is_administrator_account(&held(&["core.tokens.personal", "privacy.consents", "masterdata.persons.read", "respiratory-protection.manage"])));
+        assert!(!is_administrator_account(&held(&["core.audit.read", "privacy.consents", "core.tokens.personal", "masterdata.persons.read"])));
+        // One administration right among harmless ones is enough.
+        assert!(is_administrator_account(&held(&["core.audit.read", "core.users.manage"])));
     }
 
     #[test]

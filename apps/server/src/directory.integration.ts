@@ -218,11 +218,10 @@ describe.skipIf(!enabled)('sign-in with Active Directory', () => {
     // Only administrators of f.orga stay local: a brigade-wide management right of a module does not (it does for OIDC).
     const moduleRole = (await post('/core/roles', { name: 'Kleiderkammer AD', permissions: ['clothing.manage'] }).expect(201)).body.id;
     expect((await post('/core/users', { username: 'kleiderwart', displayName: 'Kleiderwart', directory: true, roles: [{ roleId: moduleRole, departmentId: null }] }).expect(201)).body).toMatchObject({ directory: true, directoryAllowed: true });
-    // Rights of the groups Verwaltung, Datenschutz and Datensicherung without a second factor do not block the directory login
-    // (personal tokens, consents, backup mails: given to members, department commanders, …); with a second factor they do.
-    const selfService = (await post('/core/roles', { name: 'Selbstbedienung AD', permissions: ['core.tokens.personal', 'privacy.consents', 'backup.notify', 'masterdata.persons.read'] }).expect(201)).body.id;
-    expect((await post('/core/users', { username: 'abteilungskdt', displayName: 'Abteilungskommandant', directory: true, roles: [{ roleId: selfService, departmentId: null }] }).expect(201)).body).toMatchObject({ directory: true, directoryAllowed: true });
-    for (const permission of ['privacy.manage', 'backup.manage', 'core.audit.read']) {
+    // Only administration rights keep an account local; the commander (audit log) and self-service rights may use the directory.
+    const selfService = (await post('/core/roles', { name: 'Selbstbedienung AD', permissions: ['core.tokens.personal', 'privacy.consents', 'backup.notify', 'core.audit.read', 'masterdata.persons.read'] }).expect(201)).body.id;
+    expect((await post('/core/users', { username: 'abteilungskdt', displayName: 'Kommandant', directory: true, roles: [{ roleId: selfService, departmentId: null }] }).expect(201)).body).toMatchObject({ directory: true, directoryAllowed: true });
+    for (const permission of ['privacy.manage', 'backup.manage', 'core.settings.manage']) {
       const blocked = (await post('/core/roles', { name: `Sperre ${permission}`, permissions: [permission] }).expect(201)).body.id;
       expect((await post('/core/users', { username: `sperre-${permission.replace(/\./g, '-')}`, displayName: 'Gesperrt', directory: true, roles: [{ roleId: blocked, departmentId: null }] }).expect(400)).body.code).toBe('users.directoryNotForAdministrators');
     }
