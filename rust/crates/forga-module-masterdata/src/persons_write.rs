@@ -178,7 +178,7 @@ pub(crate) fn bank_of(b: &mut Form, iban_default: Option<&str>) -> Value {
 }
 
 /// Format and check digits of an IBAN (ISO 13616, mod 97).
-fn is_valid_iban(iban: &str) -> bool {
+pub(crate) fn is_valid_iban(iban: &str) -> bool {
     let b = iban.as_bytes();
     if b.len() < 15 || b.len() > 34 {
         return false;
