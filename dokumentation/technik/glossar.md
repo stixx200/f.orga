@@ -48,7 +48,9 @@ Der Code ist englisch, die Dokumentation deutsch. Diese Tabelle ordnet die Begri
 | Hauptbericht / Nebenbericht | primary report / secondary report (`isPrimary`) |
 | Leitstellennummer | `dispatchNumber` |
 | Einsatzstichwort | `alarmKeyword` |
-| Kosten und Bemerkungen des Einsatzes | `IncidentCosts` (`chargeable`, `chargeableReason`, `notes`), Recht `incidents.costs` |
+| Bemerkungen zu den Kosten des Einsatzes | `IncidentCosts` (`notes`), Recht `incidents.costs` |
+| Beurteilung der Kostenpflicht (kostenpflichtig, Begründung) | `IncidentAssessment` / `AssessmentInput` (`chargeable`, `chargeableReason`), Tabelle `cost_recovery.incident_assessment`, vom Ersteller des Bescheids mit `cost-recovery.write` gesetzt |
+| Vorgefertigte Begründungen der Kostenpflicht | `chargeableReasons` in `cost-recovery.general` |
 | Statistikmerkmale des Einsatzes | `IncidentStatistics` (`Incident.statistics`, ändern mit `StatisticsUpdate`) |
 | Bereitschaft (auf der Wache) | standby |
 | Alarmiert (Nachalarmierung) / Ausgerückt / Eingerückt eines Fahrzeugs im Bericht | `alarmedAt` / `departedAt` / `returnedAt` am Fahrzeug des Berichts (`ReportVehicleEntity`) |

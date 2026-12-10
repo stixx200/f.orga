@@ -1,7 +1,7 @@
 import { Navigate } from 'react-router';
 import { defineWebModule, useTranslation } from '@forga/web-sdk';
 import { EmptyState } from '@forga/web-ui';
-import { WRITE } from './api';
+import { READ, WRITE } from './api';
 import { WithoutNoticeTile } from './dashboard';
 import { translations } from './i18n';
 import { CandidatesPage } from './pages/CandidatesPage';
@@ -29,6 +29,6 @@ export default defineWebModule({
   ],
   dashboard: [{ id: 'without-notice', area: 'kpi', permission: WRITE, order: 70, component: WithoutNoticeTile }],
   extensions: {
-    'incidents.incident.sections': { label: { de: 'Kostenersatz', en: 'Cost recovery' }, order: 20, component: OffenseSection },
+    'incidents.incident.sections': { label: { de: 'Kostenersatz', en: 'Cost recovery' }, permission: READ, order: 20, component: OffenseSection },
   },
 });

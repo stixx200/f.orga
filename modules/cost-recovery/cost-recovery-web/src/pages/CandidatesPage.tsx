@@ -1,14 +1,60 @@
-import { Anchor, Button, Group, Stack, Text } from '@mantine/core';
+import { Anchor, Button, Group, Menu, Select, SegmentedControl, Stack, Text } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { type Candidate, CostRecoverySettings, missingConfiguration, type Notice } from '@forga/cost-recovery-contracts';
-import { can, formatDateTime, send, useSession, useTranslation } from '@forga/web-sdk';
-import { DataTable, Notice as Hint, PageHeader, StatusBadge, useAction } from '@forga/web-ui';
+import { can, formatDateTime, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
+import { DataTable, Notice as Hint, PageHeader, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, SETTINGS, useCandidates, useCostSettings, useOffenseName, WRITE } from '../api';
-import { NoticeStatusBadge } from '../parts';
+import { NoticeStatusBadge, ReasonField } from '../parts';
 
-/** Incidents marked chargeable, with or without notice; notices only once legal basis, regulation and remedy are configured. */
+type Filter = 'todo' | 'withNotice' | 'declined' | 'all';
+
+const matches = (filter: Filter, c: Candidate) => {
+  if (filter === 'all') return true;
+  if (filter === 'withNotice') return Boolean(c.noticeId);
+  if (filter === 'declined') return c.assessment === 'declined' && !c.noticeId;
+  return !c.noticeId && c.assessment !== 'declined';
+};
+
+/**
+ * Creating a notice: whoever creates it assesses the incident as chargeable, with the reason (ready-made or own text) and
+ * the legal ground (preselected with the suggestion).
+ */
+function CreateDialog({ candidate, onClose }: { candidate: Candidate; onClose: () => void }) {
+  const { t } = useTranslation('cost-recovery');
+  const localized = useLocalized();
+  const navigate = useNavigate();
+  const { data: settings } = useCostSettings();
+  const [reason, setReason] = useState(candidate.chargeableReason);
+  const [offenseKey, setOffenseKey] = useState<string | null>(candidate.suggestedOffense);
+  const create = useAction(() => send<Notice>('POST', 'cost-recovery/notices', { incidentId: candidate.incidentId, chargeableReason: reason, offenseKey: offenseKey ?? '' }), {
+    invalidate: [keys.all],
+    onSuccess: (n) => navigate(`/cost-recovery/notices/${n.id}`),
+  });
+  return (
+    <ResponsiveDialog
+      opened
+      onClose={onClose}
+      title={t('candidates.dialog.title')}
+      actions={<Button loading={create.isPending} disabled={!reason.trim()} onClick={() => create.mutate(undefined)}>{t('candidates.create')}</Button>}
+    >
+      <Text size="sm" fw={700}>{candidate.alarmKeyword} · {candidate.dispatchNumber}</Text>
+      <Text size="xs" c="dimmed">{t('candidates.dialog.hint')}</Text>
+      <ReasonField value={reason} onChange={setReason} autoFocus />
+      <Select
+        label={t('candidates.dialog.offense')}
+        description={t('candidates.dialog.offenseHint')}
+        data={(settings?.offenses ?? []).map((o) => ({ value: o.key, label: `${localized(o.name)} (${o.legalBasis})` }))}
+        value={offenseKey}
+        onChange={setOffenseKey}
+        clearable
+      />
+    </ResponsiveDialog>
+  );
+}
+
+/** Incidents released for billing: the worklist of whoever prepares notices; the assessment as chargeable is made when creating the notice. */
 export function CandidatesPage() {
   const { t, i18n } = useTranslation('cost-recovery');
   const navigate = useNavigate();
@@ -18,11 +64,12 @@ export function CandidatesPage() {
   const [year] = useState(() => new Date().getFullYear());
   const [from, setFrom] = useState<string | null>(`${year - 1}-01-01`);
   const [to, setTo] = useState<string | null>(`${year}-12-31`);
+  const [filter, setFilter] = useState<Filter>('todo');
+  const [creating, setCreating] = useState<Candidate | null>(null);
   const { data = [], isLoading } = useCandidates({ from: from ?? undefined, to: to ?? undefined });
   const missing = isSuccess ? missingConfiguration(CostRecoverySettings.parse(settings ?? {})) : [];
-  const create = useAction((incidentId: string) => send<Notice>('POST', 'cost-recovery/notices', { incidentId }), { invalidate: [keys.all], onSuccess: (n) => navigate(`/cost-recovery/notices/${n.id}`) });
-  // Only the button of the incident being created spins.
-  const creating = create.isPending ? create.variables : null;
+  const decline = useAction((incidentId: string) => send('PUT', `cost-recovery/incidents/${incidentId}/assessment`, { chargeable: false }), { invalidate: [keys.all], success: t('candidates.declineSaved') });
+  const rows = data.filter((c) => matches(filter, c));
   return (
     <Stack gap="lg">
       <PageHeader breadcrumbs={[{ label: t('module') }, { label: t('candidates.title') }]} title={t('candidates.title')} subtitle={t('candidates.subtitle')} />
@@ -31,12 +78,18 @@ export function CandidatesPage() {
           {t('settings.missing', { parts: missing.map((p) => t(`settings.parts.${p}`)).join(', ') })}
         </Hint>
       )}
-      <Group>
+      <Group align="flex-end">
         <DateInput label={t('candidates.from')} value={from} onChange={setFrom} valueFormat="DD.MM.YYYY" />
         <DateInput label={t('candidates.to')} value={to} onChange={setTo} valueFormat="DD.MM.YYYY" />
+        <SegmentedControl
+          aria-label={t('candidates.filter')}
+          value={filter}
+          onChange={(v) => setFilter(v as Filter)}
+          data={(['todo', 'withNotice', 'declined', 'all'] as const).map((f) => ({ value: f, label: t(`candidates.filters.${f}`) }))}
+        />
       </Group>
       <DataTable<Candidate>
-        rows={data}
+        rows={rows}
         rowKey={(c) => c.incidentId}
         empty={isLoading ? t('loading') : t('candidates.empty')}
         columns={[
@@ -48,6 +101,17 @@ export function CandidatesPage() {
               <>
                 <Anchor component={Link} to={`/incidents/incidents/${c.incidentId}`} size="sm" fw={700}>{c.alarmKeyword} · {c.dispatchNumber}</Anchor>
                 <Text size="xs" c="dimmed">{[c.object, c.location].filter(Boolean).join(' · ')}</Text>
+              </>
+            ),
+          },
+          {
+            key: 'assessment',
+            header: t('candidates.assessment'),
+            render: (c) => (
+              <>
+                <StatusBadge tone={c.assessment === 'chargeable' ? 'primary' : c.assessment === 'declined' ? 'neutral' : 'warning'}>
+                  {c.assessment === 'chargeable' ? t('candidates.chargeable') : c.assessment === 'declined' ? t('candidates.declined') : t('candidates.notAssessed')}
+                </StatusBadge>
                 {c.chargeableReason && <Text size="xs">{c.chargeableReason}</Text>}
               </>
             ),
@@ -63,14 +127,21 @@ export function CandidatesPage() {
                 <Group gap="xs" justify="flex-end"><NoticeStatusBadge status={c.noticeStatus!} /><Button size="compact-xs" variant="default" onClick={() => navigate(`/cost-recovery/notices/${c.noticeId}`)}>{t('candidates.open')}</Button></Group>
               ) : (
                 can(session, WRITE) && (
-                  <Button size="compact-xs" loading={creating === c.incidentId} disabled={missing.length > 0 || (create.isPending && creating !== c.incidentId)} onClick={() => create.mutate(c.incidentId)}>
-                    {t('candidates.create')}
-                  </Button>
+                  <Group gap="xs" justify="flex-end" wrap="nowrap">
+                    <Button size="compact-xs" disabled={missing.length > 0} onClick={() => setCreating(c)}>{t('candidates.create')}</Button>
+                    {c.assessment !== 'declined' && (
+                      <Menu position="bottom-end">
+                        <Menu.Target><Button size="compact-xs" variant="default" aria-label={t('notice.more')}>…</Button></Menu.Target>
+                        <Menu.Dropdown><Menu.Item disabled={decline.isPending} onClick={() => decline.mutate(c.incidentId)}>{t('candidates.decline')}</Menu.Item></Menu.Dropdown>
+                      </Menu>
+                    )}
+                  </Group>
                 )
               ),
           },
         ]}
       />
+      {creating && <CreateDialog candidate={creating} onClose={() => setCreating(null)} />}
     </Stack>
   );
 }

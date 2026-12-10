@@ -17,6 +17,7 @@ use forga_core::error::{ApiResult, ForgaError};
 use forga_core::events::{self, names, EventContext};
 use forga_core::guard::{require_csrf_for, require_permission, require_user};
 use forga_core::history::{self, HistoryActor, HistoryEntry};
+use forga_core::incident_assessment;
 use forga_core::validate::{berlin_today, check_date, invalid, parse_body, text};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -35,7 +36,6 @@ pub(crate) const READ: &str = "cost-recovery.read";
 pub(crate) const WRITE: &str = "cost-recovery.write";
 const ISSUE: &str = "cost-recovery.issue";
 const REFUND: &str = "cost-recovery.refund";
-const INCIDENT_COSTS: &str = "incidents.costs";
 const ENDED: &[&str] = &["cancelled", "amended", "discarded"];
 
 const NOTICE: &str = "cost_recovery.notice";
@@ -44,7 +44,7 @@ const INCIDENT_OFFENSE: &str = "cost_recovery.incident_offense";
 
 /// `OPEN_STATUSES`, `IN_EFFECT_STATUSES` of the contracts.
 const OPEN: &[&str] = &["issued", "handed-over", "objection"];
-const IN_EFFECT: &[&str] = &["issued", "handed-over", "objection", "paid"];
+pub(crate) const IN_EFFECT: &[&str] = &["issued", "handed-over", "objection", "paid"];
 const IN_EFFECT_OR_CANCELLED: &[&str] = &["issued", "handed-over", "objection", "paid", "cancelled"];
 
 /// Fields Nest never sets when it creates an amendment (`undefined`): they stay out of its `created` history.
@@ -126,7 +126,7 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/cost-recovery/notices/{id}/objection", post(objection))
         .route("/api/cost-recovery/notices/{id}/discard", post(discard))
         .route("/api/cost-recovery/notices/{id}/cancel", post(cancel))
-        .route("/api/cost-recovery/incidents/{incident_id}/offense", put(set_offense))
+        .route("/api/cost-recovery/incidents/{incident_id}/assessment", put(set_assessment))
         .route("/api/cost-recovery/debtors", post(create_debtor))
         .route("/api/cost-recovery/debtors/{id}", put(update_debtor).delete(remove_debtor))
         .with_state(auth)
@@ -520,17 +520,23 @@ async fn transition(
 
 // ----- incidents (read directly) -----
 
-/// The incident for billing: still marked chargeable, released for billing as an incident (Nest `incidentState`). The
+/// The incident for billing: assessed as chargeable in cost recovery, released for billing as an incident. The
 /// row is share-locked: a concurrent un-release of the incident waits for the notice to be issued (and is then refused).
 async fn incident_state(conn: &mut PgConnection, incident_id: &str) -> ApiResult<(bool, bool)> {
     let unknown = || not_found_with("cost-recovery.unknownIncident");
     let id = Uuid::parse_str(incident_id).map_err(|_| unknown())?;
-    let row: Option<(bool, Option<DateTime<Utc>>)> =
-        sqlx::query_as("select chargeable, billing_released_at from incidents.incident where id = $1 for share")
+    let row: Option<Option<DateTime<Utc>>> =
+        sqlx::query_scalar("select billing_released_at from incidents.incident where id = $1 for share")
             .bind(id)
             .fetch_optional(&mut *conn)
             .await?;
-    let (chargeable, billing_released_at) = row.ok_or_else(unknown)?;
+    let billing_released_at = row.ok_or_else(unknown)?;
+    let chargeable: bool = sqlx::query_scalar(
+        "select coalesce((select chargeable from cost_recovery.incident_assessment where incident_id = $1), false)",
+    )
+    .bind(incident_id)
+    .fetch_one(&mut *conn)
+    .await?;
     let statuses: Vec<String> = sqlx::query_scalar("select status from incidents.report where incident_id = $1")
         .bind(id)
         .fetch_all(&mut *conn)
@@ -722,9 +728,20 @@ fn protected_content(offense: &str, debtors: &Value, positions: &Value, reasonin
 #[serde(rename_all = "camelCase")]
 struct CreateBody {
     incident_id: String,
+    /// The reason why the incident is chargeable (the assessment): required unless the incident was already assessed
+    /// as chargeable with a reason.
+    #[serde(default)]
+    chargeable_reason: Option<String>,
+    /// The legal ground (Tatbestand) chosen when creating; without it the preselection of the incident or the suggestion counts.
+    #[serde(default)]
+    offense_key: Option<String>,
 }
 
-/// A draft for a chargeable incident; the settings need legal grounds, legal basis, regulation and legal remedy.
+/// Longest reason of an assessment.
+const MAX_REASON: usize = 1000;
+
+/// A draft for an incident; whoever creates it assesses the incident as chargeable with a reason (given now, or the
+/// stored one of an earlier assessment). The settings need legal grounds, legal basis, regulation and legal remedy.
 async fn create_notice(
     State(auth): State<AuthState>,
     jar: CookieJar,
@@ -742,11 +759,31 @@ async fn create_notice(
         ));
     }
     let incident = load_incident(&auth.db.pool, &input.incident_id).await?;
-    if !incident.chargeable {
-        return Err(conflict("cost-recovery.notChargeable", json!({})));
+    let given = input.chargeable_reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    if given.is_some_and(|r| r.chars().count() > MAX_REASON) {
+        return Err(invalid("chargeableReason", "Too big: expected string to have <=1000 characters"));
+    }
+    // `""` clears the preselected legal ground; absent leaves it as it is.
+    let clear_offense = input.offense_key.as_deref() == Some("");
+    let chosen_offense = input.offense_key.as_deref().filter(|k| !k.is_empty());
+    if let Some(key) = chosen_offense {
+        if config.offense(key).is_none() {
+            return Err(bad("cost-recovery.unknownOffense", json!({})));
+        }
     }
     let actor = HistoryActor::from(&user);
     let mut tx = auth.db.pool.begin().await?;
+    let stored: Option<(bool, String)> = sqlx::query_as(
+        "select chargeable, reason from cost_recovery.incident_assessment where incident_id = $1 for update",
+    )
+    .bind(&input.incident_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let reason = match (given, stored) {
+        (Some(reason), _) => reason.to_string(),
+        (None, Some((true, reason))) if !reason.trim().is_empty() => reason,
+        _ => return Err(invalid("chargeableReason", "Reason required")),
+    };
     let open: i64 = sqlx::query_scalar(
         "select count(*) from cost_recovery.notice where incident_id = $1 and status <> all($2)",
     )
@@ -756,6 +793,12 @@ async fn create_notice(
     .await?;
     if open > 0 {
         return Err(conflict("cost-recovery.noticeExists", json!({})));
+    }
+    incident_assessment::upsert(&mut tx, &actor, &input.incident_id, true, &reason, &user.display_name).await?;
+    if let Some(key) = chosen_offense {
+        apply_offense(&mut tx, &actor, &user.display_name, &input.incident_id, Some(key.to_string())).await?;
+    } else if clear_offense {
+        apply_offense(&mut tx, &actor, &user.display_name, &input.incident_id, None).await?;
     }
     let chosen: Option<String> = sqlx::query_scalar(
         "select offense_key from cost_recovery.incident_offense where incident_id = $1",
@@ -1547,54 +1590,94 @@ async fn remove_notice(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ----- legal ground of an incident -----
+// ----- assessment of an incident -----
 
-/// The legal ground of a chargeable incident (unknown incident 404, not chargeable 409); clearing it is always
-/// possible. Like the costs of the incident: the commander, or whoever edits cost notices.
-async fn set_offense(
+/// The assessment of an incident as chargeable or not, with the reason and optionally the legal ground (Tatbestand):
+/// made by whoever prepares notices (`cost-recovery.write`). Chargeable needs a reason. Draft and review can still change it; it is locked once a notice
+/// is in effect, and "not chargeable" needs the draft to be deleted or discarded first.
+async fn set_assessment(
     State(auth): State<AuthState>,
     jar: CookieJar,
     headers: HeaderMap,
     Path(incident_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Reply {
-    let user = require_user(&auth, &jar, &headers).await?;
-    require_csrf_for(&user, &headers)?;
-    // `OffenseChoice`: `offenseKey` is required, a non-empty string or null.
-    let offense_key = match body.get("offenseKey") {
-        Some(Value::Null) => None,
-        Some(Value::String(key)) if !key.is_empty() => Some(key.clone()),
-        Some(Value::String(_)) => {
-            return Err(invalid("offenseKey", "Too small: expected string to have >=1 characters"))
-        }
-        Some(_) => return Err(invalid("offenseKey", "Invalid input")),
-        None => return Err(forga_core::error::missing_field("offenseKey")),
+    let user = authorize(&auth, &jar, &headers, WRITE).await?;
+    let chargeable = match body.get("chargeable") {
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(invalid("chargeable", "Invalid input: expected boolean")),
+        None => return Err(forga_core::error::missing_field("chargeable")),
     };
-    if ![INCIDENT_COSTS, WRITE].iter().any(|p| AuthState::can(&user, p)) {
-        return Err(forga_core::access::forbidden(INCIDENT_COSTS));
-    }
-    let actor = HistoryActor::from(&user);
-    let mut tx = auth.db.pool.begin().await?;
-    if let Some(key) = &offense_key {
-        if !load_config(&auth.db.pool).await?.offenses.contains(key) {
-            return Err(bad("cost-recovery.unknownOffense", json!({})));
-        }
-        let (chargeable, _) = incident_state(&mut tx, &incident_id).await?;
+    // `offenseKey`: absent = unchanged, `null` = clear, a key = choose that legal ground (only for a chargeable incident).
+    let offense = match body.get("offenseKey") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(key)) if !key.is_empty() => Some(Some(key.clone())),
+        Some(Value::String(_)) => return Err(invalid("offenseKey", "Too small: expected string to have >=1 characters")),
+        Some(_) => return Err(invalid("offenseKey", "Invalid input")),
+    };
+    if let Some(Some(key)) = &offense {
         if !chargeable {
             return Err(conflict("cost-recovery.notChargeable", json!({})));
         }
+        if !load_config(&auth.db.pool).await?.offenses.contains(key) {
+            return Err(bad("cost-recovery.unknownOffense", json!({})));
+        }
     }
-    let before = offense_fields(&mut tx, &incident_id).await?;
+    let reason = body.get("chargeableReason").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if chargeable && reason.is_empty() {
+        return Err(invalid("chargeableReason", "Reason required"));
+    }
+    if reason.chars().count() > MAX_REASON {
+        return Err(invalid("chargeableReason", "Too big: expected string to have <=1000 characters"));
+    }
+    let actor = HistoryActor::from(&user);
+    let mut tx = auth.db.pool.begin().await?;
+    incident_state(&mut tx, &incident_id).await?;
+    // Lock the assessment row first (like creating a notice), so concurrent changes see each other.
+    sqlx::query("select 1 from cost_recovery.incident_assessment where incident_id = $1 for update")
+        .bind(&incident_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let statuses: Vec<String> = sqlx::query_scalar("select status from cost_recovery.notice where incident_id = $1")
+        .bind(&incident_id)
+        .fetch_all(&mut *tx)
+        .await?;
+    if statuses.iter().any(|s| IN_EFFECT.contains(&s.as_str())) {
+        return Err(conflict("cost-recovery.assessmentLocked", json!({})));
+    }
+    if !chargeable && statuses.iter().any(|s| !ENDED.contains(&s.as_str())) {
+        return Err(conflict("cost-recovery.noticeExists", json!({})));
+    }
+    incident_assessment::upsert(&mut tx, &actor, &incident_id, chargeable, &reason, &user.display_name).await?;
+    if let Some(offense) = offense {
+        apply_offense(&mut tx, &actor, &user.display_name, &incident_id, offense).await?;
+    }
+    tx.commit().await?;
+    ok(json!({ "chargeable": chargeable, "reason": reason }))
+}
+
+// ----- legal ground of an incident -----
+
+/// The preselected legal ground of an incident (the notice starts with it instead of the suggestion); `None` clears it.
+/// Part of the assessment: made together with it, by whoever prepares notices.
+async fn apply_offense(
+    tx: &mut PgConnection,
+    actor: &HistoryActor,
+    set_by: &str,
+    incident_id: &str,
+    offense_key: Option<String>,
+) -> ApiResult<()> {
+    let before = offense_fields(&mut *tx, incident_id).await?;
     let Some(key) = offense_key else {
         if before.is_some() {
             sqlx::query("delete from cost_recovery.incident_offense where incident_id = $1")
-                .bind(&incident_id)
+                .bind(incident_id)
                 .execute(&mut *tx)
                 .await?;
-            record_offense(&mut tx, &actor, &incident_id, history::DELETED, json!({})).await?;
+            record_offense(&mut *tx, actor, incident_id, history::DELETED, json!({})).await?;
         }
-        tx.commit().await?;
-        return ok(json!({ "offenseKey": null }));
+        return Ok(());
     };
     match before {
         Some(before) => {
@@ -1602,17 +1685,17 @@ async fn set_offense(
                 r#"update cost_recovery.incident_offense
                    set offense_key = $2, set_by = $3, set_at = now() where incident_id = $1"#,
             )
-            .bind(&incident_id)
+            .bind(incident_id)
             .bind(&key)
-            .bind(&user.display_name)
+            .bind(set_by)
             .execute(&mut *tx)
             .await?;
             // MikroORM issues no update (and `setAt` stays) when nothing changed.
-            let after = offense_fields(&mut tx, &incident_id).await?.unwrap_or_default();
+            let after = offense_fields(&mut *tx, incident_id).await?.unwrap_or_default();
             let unchanged = before.get("offenseKey") == after.get("offenseKey") && before.get("setBy") == after.get("setBy");
             if unchanged {
                 sqlx::query("update cost_recovery.incident_offense set set_at = $2 where incident_id = $1")
-                    .bind(&incident_id)
+                    .bind(incident_id)
                     .bind(
                         before
                             .get("setAt")
@@ -1623,7 +1706,7 @@ async fn set_offense(
                     .execute(&mut *tx)
                     .await?;
             } else if let Some(changes) = history::updated_changes(&before, &after) {
-                record_offense(&mut tx, &actor, &incident_id, history::UPDATED, changes).await?;
+                record_offense(&mut *tx, actor, incident_id, history::UPDATED, changes).await?;
             }
         }
         None => {
@@ -1631,17 +1714,16 @@ async fn set_offense(
                 r#"insert into cost_recovery.incident_offense (incident_id, offense_key, set_by, set_at)
                    values ($1, $2, $3, now())"#,
             )
-            .bind(&incident_id)
+            .bind(incident_id)
             .bind(&key)
-            .bind(&user.display_name)
+            .bind(set_by)
             .execute(&mut *tx)
             .await?;
-            let after = offense_fields(&mut tx, &incident_id).await?.unwrap_or_default();
-            record_offense(&mut tx, &actor, &incident_id, history::CREATED, history::created_changes(&after)).await?;
+            let after = offense_fields(&mut *tx, incident_id).await?.unwrap_or_default();
+            record_offense(&mut *tx, actor, incident_id, history::CREATED, history::created_changes(&after)).await?;
         }
     }
-    tx.commit().await?;
-    ok(json!({ "offenseKey": key }))
+    Ok(())
 }
 
 /// Fields of the chosen offense in the shape of a history entry (the primary key `incidentId` never appears).

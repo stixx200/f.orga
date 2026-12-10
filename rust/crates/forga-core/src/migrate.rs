@@ -42,6 +42,9 @@ pub const INCIDENT_BILLING_RELEASE_SQL: &str = include_str!("../migrations/0005_
 /// Module `mcp`: registered as inactive.
 pub const MCP_SQL: &str = include_str!("../migrations/0007_mcp.sql");
 
+/// The cost-recovery assessment of an incident (`cost_recovery.incident_assessment`) replaces the chargeable mark of the incident.
+pub const INCIDENT_ASSESSMENT_SQL: &str = include_str!("../migrations/0008_incident_assessment.sql");
+
 /// A numbered migration file.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -59,6 +62,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 5, name: "incident_billing_release", sql: INCIDENT_BILLING_RELEASE_SQL },
     Migration { version: 6, name: "personal_access_token", sql: PERSONAL_ACCESS_TOKEN_SQL },
     Migration { version: 7, name: "mcp", sql: MCP_SQL },
+    Migration { version: 8, name: "incident_assessment", sql: INCIDENT_ASSESSMENT_SQL },
 ];
 
 /// The schemas of core and modules (schema name = module ID with `_`).

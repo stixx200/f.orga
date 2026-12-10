@@ -1179,7 +1179,7 @@ async function dutyOfficer(persons: PersonRef[], accounts: Map<string, PersonRef
   console.log(`  ${officers.length ? 'Dienstplan importiert, ' : ''}${created} neue Einsätze mit EvD-Bericht`);
 }
 
-/** Cost recovery: authority settings, a few false alarms of fire alarm systems as chargeable incidents with notices. */
+/** Cost recovery: authority settings, a few false alarms of fire alarm systems, assessed as chargeable when the notices are created. */
 async function costRecovery(): Promise<void> {
   const general = (await call<Record<string, unknown> | null>('GET', 'core/settings/cost-recovery.general')) ?? {};
   await call('PUT', 'core/settings/cost-recovery.general', {
@@ -1229,13 +1229,17 @@ async function costRecovery(): Promise<void> {
     await call('POST', `incidents/reports/${primary.id}/release`, {});
     // Only possible once every report of the incident is released; the demo incident has the one report.
     await call('POST', `incidents/incidents/${incident.id}/billing-release`, {});
-    // Costs apply to the whole incident.
-    await call('PUT', `incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Fehlalarm der Brandmeldeanlage', notes: 'Betreiber über Kostenpflicht informiert' });
+    // Notes on the costs apply to the whole incident.
+    const current = await call<{ version: number }>('GET', `incidents/incidents/${incident.id}`);
+    await call('PUT', `incidents/incidents/${incident.id}/costs`, { notes: 'Betreiber über Kostenpflicht informiert', version: current.version });
   }
-  // Notices can only be issued for incidents released for billing: those first.
-  const candidates = (await call<{ incidentId: string; released: boolean }[]>('GET', `cost-recovery/candidates?from=${year - 1}-01-01&to=${year}-12-31`)).toSorted((a, b) => Number(b.released) - Number(a.released));
+  // Notices can only be issued for incidents released for billing: those first. Whoever creates the notice assesses the incident as chargeable.
+  const alarmIds = new Set(alarms.map((i) => i.id));
+  const candidates = (await call<{ incidentId: string; released: boolean }[]>('GET', `cost-recovery/candidates?from=${year - 1}-01-01&to=${year}-12-31`))
+    .filter((c) => alarmIds.has(c.incidentId))
+    .toSorted((a, b) => Number(b.released) - Number(a.released));
   for (const [index, candidate] of candidates.slice(0, 2).entries()) {
-    const notice = await call<{ id: string }>('POST', 'cost-recovery/notices', { incidentId: candidate.incidentId });
+    const notice = await call<{ id: string }>('POST', 'cost-recovery/notices', { incidentId: candidate.incidentId, chargeableReason: 'Fehlalarm der Brandmeldeanlage' });
     if (index === 0 && candidate.released) {
       await call('POST', `cost-recovery/notices/${notice.id}/submit`, {});
       await call('POST', `cost-recovery/notices/${notice.id}/issue`, {});

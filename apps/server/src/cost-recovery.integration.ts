@@ -83,16 +83,30 @@ beforeAll(async () => {
     involvedParties: [{ role: 'owner', name: 'Muster GmbH', street: 'Industriestraße 4', postalCode: '12345', city: 'Musterstadt' }],
   }).expect(200);
   await falseAlarm(ids.incident);
-  // Chargeable is a matter of the whole incident, not of a report.
-  await put(`/incidents/incidents/${ids.incident}/costs`, { chargeable: true, chargeableReason: 'Täuschungsalarm BMA' }).expect(200);
 });
+
+/** Whoever prepares the notice assesses the whole incident (not a report) as chargeable. */
+const assess = (incidentId: string, reason: string, extra: Record<string, unknown> = {}) =>
+  put(`/cost-recovery/incidents/${incidentId}/assessment`, { chargeable: true, chargeableReason: reason, ...extra });
 
 afterAll(() => test?.close());
 
 describe('cost recovery', () => {
-  it('lists chargeable incidents with the suggested legal ground', async () => {
+  it('lists only incidents released for billing or assessed, with the assessment and the suggested legal ground', async () => {
+    // Neither released nor assessed: not on the worklist.
+    expect((await get('/cost-recovery/candidates?from=2026-01-01&to=2026-12-31').expect(200)).body).toEqual([]);
+    expect((await get(`/cost-recovery/incidents/${ids.incident}/assessment`).expect(200)).body).toMatchObject({ chargeable: null, reason: '', locked: false });
+    // Chargeable needs a reason; the assessment needs the right to edit notices.
+    expect((await assess(ids.incident, '  ').expect(400)).body).toBeTruthy();
+    await put(`/cost-recovery/incidents/${ids.incident}/assessment`, { chargeableReason: 'x' }).expect(400);
+    await put(`/cost-recovery/incidents/${ids.incident}/assessment`, { chargeable: true, chargeableReason: 'Täuschungsalarm BMA' }, treasurer).expect(200);
+    expect((await put(`/cost-recovery/incidents/01a16846-0000-7000-8000-0000000000aa/assessment`, { chargeable: false }).expect(404)).body.code).toBe('cost-recovery.unknownIncident');
+    expect((await get(`/cost-recovery/incidents/${ids.incident}/assessment`).expect(200)).body).toMatchObject({ chargeable: true, reason: 'Täuschungsalarm BMA', setBy: 'Kasse', locked: false });
     const candidates = (await get('/cost-recovery/candidates?from=2026-01-01&to=2026-12-31').expect(200)).body;
-    expect(candidates).toEqual([expect.objectContaining({ incidentId: ids.incident, object: 'Muster GmbH', chargeableReason: 'Täuschungsalarm BMA', released: false, noticeId: null })]);
+    expect(candidates).toEqual([expect.objectContaining({ incidentId: ids.incident, object: 'Muster GmbH', assessment: 'chargeable', chargeableReason: 'Täuschungsalarm BMA', released: false, noticeId: null })]);
+    // The assessment is historized.
+    const history = (await get(`/core/history/cost_recovery.incident_assessment/${ids.incident}`).expect(200)).body;
+    expect(JSON.stringify(history)).toContain('Täuschungsalarm BMA');
   });
 
   it('starts without state-specific values and refuses notices until they are configured', async () => {
@@ -101,9 +115,23 @@ describe('cost recovery', () => {
     expect((await post('/cost-recovery/notices', { incidentId: ids.incident }).expect(409)).body).toMatchObject({ code: 'cost-recovery.notConfigured', missing: ['offenses', 'defaultLegalBasis', 'regulation', 'remedy'] });
     // The template Baden-Württemberg is taken over explicitly; personnel rates come from the local statute.
     await configure({ ...BW_TEMPLATE, personnelRates: [{ kind: 'volunteer', validFrom: '2026-01-01', amount: 21.3 }, { kind: 'fire-watch', validFrom: '2026-01-01', amount: 15 }] });
-    // Only for chargeable incidents.
+    // Whoever creates the notice gives the reason (the assessment); without a stored or given reason there is none.
     const other = (await post('/incidents/incidents', { dispatchNumber: '2026-776', alarmKeyword: 'B-BMA', alarmedAt: T('08:00'), departmentIds: [ids.musterstadt] }).expect(201)).body;
-    expect((await post('/cost-recovery/notices', { incidentId: other.id }).expect(409)).body.code).toBe('cost-recovery.notChargeable');
+    await post('/cost-recovery/notices', { incidentId: other.id }).expect(400);
+    await post('/cost-recovery/notices', { incidentId: other.id, chargeableReason: '   ' }).expect(400);
+    await post('/cost-recovery/notices', { incidentId: other.id, chargeableReason: 'Verursacher bekannt', offenseKey: 'gibt-es-nicht' }).expect(400);
+    const created = (await post('/cost-recovery/notices', { incidentId: other.id, chargeableReason: 'Verursacher bekannt', offenseKey: 'intent' }).expect(201)).body;
+    expect(created).toMatchObject({ offenseKey: 'intent', status: 'draft' });
+    expect((await get(`/cost-recovery/incidents/${other.id}/assessment`).expect(200)).body).toMatchObject({ chargeable: true, reason: 'Verursacher bekannt', offenseKey: 'intent' });
+    // Declining needs the draft to be deleted first; the reason stays changeable while the notice is a draft.
+    expect((await put(`/cost-recovery/incidents/${other.id}/assessment`, { chargeable: false }).expect(409)).body.code).toBe('cost-recovery.noticeExists');
+    await assess(other.id, 'Fahrzeugbrand durch Verschulden des Halters').expect(200);
+    await test.http.delete(`/api/cost-recovery/notices/${created.id}`).set('Cookie', admin).set(UI).expect(204);
+    await put(`/cost-recovery/incidents/${other.id}/assessment`, { chargeable: false }).expect(200);
+    const declined = ((await get('/cost-recovery/candidates?from=2026-01-01&to=2026-12-31').expect(200)).body as { incidentId: string; assessment: string }[]).find((c) => c.incidentId === other.id);
+    expect(declined?.assessment).toBe('declined');
+    // Not chargeable: a notice needs a new assessment with a reason.
+    await post('/cost-recovery/notices', { incidentId: other.id }).expect(400);
   });
 
   it('calculates a notice from the incident with the template and statute rates', async () => {
@@ -159,6 +187,10 @@ describe('cost recovery', () => {
     expect(unrelease.body).toMatchObject({ code: 'incidents.billingNoticeIssued', number: issued.number });
     const { version: incidentVersion } = (await get(`/incidents/incidents/${ids.incident}`).expect(200)).body;
     expect((await put(`/incidents/incidents/${ids.incident}/statistics`, { statistics: null, version: incidentVersion }).expect(409)).body).toMatchObject({ code: 'incidents.billingNoticeExists', number: issued.number });
+    // The assessment rests on the notice in effect: it stays as it is.
+    expect((await get(`/cost-recovery/incidents/${ids.incident}/assessment`).expect(200)).body.locked).toBe(true);
+    expect((await assess(ids.incident, 'Anderer Grund').expect(409)).body.code).toBe('cost-recovery.assessmentLocked');
+    expect((await put(`/cost-recovery/incidents/${ids.incident}/assessment`, { chargeable: false }).expect(409)).body.code).toBe('cost-recovery.assessmentLocked');
     // Issued notices cannot be edited any more, nor discarded.
     await put(`/cost-recovery/notices/${ids.notice}`, body(issued)).expect(409);
     await post(`/cost-recovery/notices/${ids.notice}/discard`, {}).expect(409);
@@ -234,12 +266,11 @@ describe('cost recovery', () => {
       involvedParties: [{ role: 'owner', name: 'Muster GmbH', street: 'Industriestraße 4', postalCode: '12345', city: 'Musterstadt' }],
     }).expect(200);
     await falseAlarm(incident.id);
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Verursacher bekannt' }).expect(200);
     const settings = (await get('/core/settings/cost-recovery.general').expect(200)).body ?? {};
     await configure({ personnelRates: [...(settings.personnelRates ?? []), { kind: 'career-intermediate', validFrom: '2026-01-01', amount: 70 }] });
-    // The legal ground chosen in the report beats the suggestion from the statistics.
-    await put(`/cost-recovery/incidents/${incident.id}/offense`, { offenseKey: 'gibt-es-nicht' }).expect(400);
-    expect((await put(`/cost-recovery/incidents/${incident.id}/offense`, { offenseKey: 'intent' }).expect(200)).body).toEqual({ offenseKey: 'intent' });
+    // The legal ground chosen with the assessment beats the suggestion from the statistics.
+    await assess(incident.id, 'Verursacher bekannt', { offenseKey: 'gibt-es-nicht' }).expect(400);
+    expect((await assess(incident.id, 'Verursacher bekannt', { offenseKey: 'intent' }).expect(200)).body).toMatchObject({ chargeable: true, reason: 'Verursacher bekannt' });
     const candidate = ((await get('/cost-recovery/candidates?from=2026-01-01&to=2026-12-31').expect(200)).body as { incidentId: string; suggestedOffense: string }[]).find((c) => c.incidentId === incident.id);
     expect(candidate?.suggestedOffense).toBe('intent');
     const notice = (await post('/cost-recovery/notices', { incidentId: incident.id }).expect(201)).body;
@@ -344,9 +375,8 @@ describe('cost recovery', () => {
       vehicles: [{ vehicleId: ids.lf, departedAt: T('14:05'), returnedAt: T('15:20') }],
       involvedParties: [{ ...owner, name: 'Muster  GmbH' }],
     }).expect(200);
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Verursacher bekannt' }).expect(200);
 
-    const notice = (await post('/cost-recovery/notices', { incidentId: incident.id }).expect(201)).body;
+    const notice = (await post('/cost-recovery/notices', { incidentId: incident.id, chargeableReason: 'Verursacher bekannt' }).expect(201)).body;
     expect(notice.debtors).toHaveLength(1);
     const vehicles = (notice.positions as { kind: string; vehicleId: string; quantity: number; amount: number }[]).filter((p) => p.kind === 'vehicle');
     // Once, 14:05–15:20 = 75 min → 2 h × 205 €.
@@ -375,12 +405,41 @@ describe('cost recovery', () => {
     expect((await post('/cost-recovery/notices', { incidentId: incident.id }).expect(201)).body.number).toBe(draft.number);
   });
 
-  it('sets the legal ground only for existing, chargeable incidents', async () => {
-    expect((await put('/cost-recovery/incidents/01a16846-0000-7000-8000-0000000000aa/offense', { offenseKey: 'intent' }).expect(404)).body.code).toBe('cost-recovery.unknownIncident');
+  it('offers preset reasons in the cost-recovery settings and accepts preset and custom reasons', async () => {
+    const stored = (await get('/core/settings/cost-recovery.general').expect(200)).body;
+    expect(stored.chargeableReasons.length).toBeGreaterThanOrEqual(5);
+    expect(stored.chargeableReasons[0]).toEqual({ de: expect.any(String), en: expect.any(String) });
+    const settings = stored;
+    const reasons = [{ de: 'Brandsicherheitswache', en: 'Fire watch' }, { de: 'Verursacher bekannt', en: 'Responsible party known' }];
+    expect((await put('/core/settings/cost-recovery.general', { ...settings, chargeableReasons: reasons }).expect(200)).body.chargeableReasons).toEqual(reasons);
+    expect((await get('/core/settings/cost-recovery.general').expect(200)).body.chargeableReasons).toEqual(reasons);
+    const entry = { de: 'Grund', en: 'Reason' };
+    await put('/core/settings/cost-recovery.general', { ...settings, chargeableReasons: Array.from({ length: 31 }, () => entry) }).expect(400);
+    await put('/core/settings/cost-recovery.general', { ...settings, chargeableReasons: [{ de: 'x'.repeat(201), en: 'ok' }] }).expect(400);
+    await put('/core/settings/cost-recovery.general', { ...settings, chargeableReasons: [{ de: '', en: 'ok' }] }).expect(400);
+    expect((await get('/core/settings/cost-recovery.general').expect(200)).body.chargeableReasons).toEqual(reasons);
+
+    // The stored reason is plain text: a preset text and an own text work alike, an empty one is refused.
+    const incident = (await post('/incidents/incidents', { dispatchNumber: '2026-782', alarmKeyword: 'B-BMA', alarmedAt: T('19:00'), departmentIds: [ids.musterstadt] }).expect(201)).body;
+    await assess(incident.id, reasons[0]!.de).expect(200);
+    expect((await get(`/cost-recovery/incidents/${incident.id}/assessment`).expect(200)).body.reason).toBe('Brandsicherheitswache');
+    await assess(incident.id, 'Eigene Begründung des Bescheid-Erstellers').expect(200);
+    expect((await get(`/cost-recovery/incidents/${incident.id}/assessment`).expect(200)).body.reason).toBe('Eigene Begründung des Bescheid-Erstellers');
+    await assess(incident.id, '  ').expect(400);
+    await put('/core/settings/cost-recovery.general', { ...settings, chargeableReasons: stored.chargeableReasons }).expect(200);
+  });
+
+  it('sets the legal ground only together with a chargeable assessment of an existing incident', async () => {
+    expect((await assess('01a16846-0000-7000-8000-0000000000aa', 'Verursacher bekannt', { offenseKey: 'intent' }).expect(404)).body.code).toBe('cost-recovery.unknownIncident');
     const plain = (await post('/incidents/incidents', { dispatchNumber: '2026-781', alarmKeyword: 'B-BMA', alarmedAt: T('18:00'), departmentIds: [ids.musterstadt] }).expect(201)).body;
-    expect((await put(`/cost-recovery/incidents/${plain.id}/offense`, { offenseKey: 'intent' }).expect(409)).body.code).toBe('cost-recovery.notChargeable');
-    // Clearing is always possible.
-    expect((await put(`/cost-recovery/incidents/${plain.id}/offense`, { offenseKey: null }).expect(200)).body).toEqual({ offenseKey: null });
+    expect((await put(`/cost-recovery/incidents/${plain.id}/assessment`, { chargeable: false, offenseKey: 'intent' }).expect(409)).body.code).toBe('cost-recovery.notChargeable');
+    await assess(plain.id, 'Verursacher bekannt', { offenseKey: 'intent' }).expect(200);
+    expect((await get(`/cost-recovery/incidents/${plain.id}/assessment`).expect(200)).body.offenseKey).toBe('intent');
+    // Clearing the legal ground is possible; without `offenseKey` it stays as it is.
+    await assess(plain.id, 'Verursacher bekannt').expect(200);
+    expect((await get(`/cost-recovery/incidents/${plain.id}/assessment`).expect(200)).body.offenseKey).toBe('intent');
+    await assess(plain.id, 'Verursacher bekannt', { offenseKey: null }).expect(200);
+    expect((await get(`/cost-recovery/incidents/${plain.id}/assessment`).expect(200)).body.offenseKey).toBeNull();
   });
 
   it('keeps reasoned deviations when recalculating and enforces the four-eyes principle on edits in review', async () => {
@@ -395,8 +454,7 @@ describe('cost recovery', () => {
       involvedParties: [{ role: 'owner', name: 'Muster GmbH', street: 'Industriestraße 4', postalCode: '12345', city: 'Musterstadt' }],
     }).expect(200);
     await falseAlarm(incident.id);
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Täuschungsalarm' }).expect(200);
-    const notice = (await post('/cost-recovery/notices', { incidentId: incident.id }).expect(201)).body;
+    const notice = (await post('/cost-recovery/notices', { incidentId: incident.id, chargeableReason: 'Täuschungsalarm' }).expect(201)).body;
     ids.fourEyes = notice.id;
     // A report with only guests: no personnel position, but the guests are counted for the notice.
     expect(notice.guestsNotCharged).toBe(1);

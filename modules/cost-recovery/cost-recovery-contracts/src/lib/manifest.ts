@@ -14,7 +14,7 @@ export const COST_RECOVERY_MANIFEST = {
     { id: 'cost-recovery.settings.manage', name: { de: 'Satztabellen und Textbausteine', en: 'Rate tables and text blocks' }, scope: 'brigade' },
   ],
   navigation: [
-    { label: { de: 'Kostenpflichtige Einsätze', en: 'Chargeable incidents' }, path: 'candidates', permission: 'cost-recovery.write', icon: 'receipt' },
+    { label: { de: 'Einsätze zur Abrechnung', en: 'Incidents for billing' }, path: 'candidates', permission: 'cost-recovery.write', icon: 'receipt' },
     { label: { de: 'Bescheide', en: 'Notices' }, path: 'notices', permission: 'cost-recovery.read', icon: 'list' },
     { label: { de: 'Adressbuch', en: 'Address book' }, path: 'debtors', permission: 'cost-recovery.write', icon: 'users' },
     { label: { de: 'Kostenersatz', en: 'Cost recovery' }, path: 'settings', permission: 'cost-recovery.settings.manage', icon: 'settings', section: 'settings' },

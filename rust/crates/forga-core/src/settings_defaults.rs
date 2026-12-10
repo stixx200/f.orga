@@ -1695,7 +1695,6 @@ fn validate_incidents(raw: &Value, issues: &mut Vec<Value>) {
     expect_f64(raw, "longDurationHours", 1.0, 240.0, issues);
     expect_f64(raw, "standbyHours", 0.0, f64::MAX, issues);
     each_array_object(raw, "allowances", issues, validate_allowance);
-    validate_chargeable_reasons(raw, issues);
     match raw.get("externalLeading") {
         None | Some(Value::Null) => {}
         Some(Value::String(s)) if s == "mp-feuer" => {}
@@ -2045,6 +2044,7 @@ fn validate_promotions(raw: &Value, issues: &mut Vec<Value>) {
 }
 
 fn validate_cost_recovery(raw: &Value, issues: &mut Vec<Value>) {
+    validate_chargeable_reasons(raw, issues);
     each_array_object(raw, "offenses", issues, validate_offense);
     each_array_object(raw, "vehicleRates", issues, validate_vehicle_rate);
     each_array_object(raw, "personnelRates", issues, validate_personnel_rate);
@@ -2445,7 +2445,6 @@ fn incidents(raw: &Value) -> Value {
         "longDurationHours": f64_in(raw, "longDurationHours", 24.0, 1.0, 240.0),
         "standbyHours": f64_in(raw, "standbyHours", 1.0, 0.0, f64::MAX),
         "allowances": arr_or(raw, "allowances", json!([])),
-        "chargeableReasons": normalize_chargeable_reasons(raw),
         "externalLeading": external_leading,
         "externalEventsFrom": external_events_from,
         "rules": rules,
@@ -2561,6 +2560,7 @@ fn cost_recovery(raw: &Value) -> Value {
         .to_string();
     json!({
         "offenses": arr_or(raw, "offenses", json!([])),
+        "chargeableReasons": normalize_chargeable_reasons(raw),
         "vehicleRates": arr_or(raw, "vehicleRates", json!([])),
         "personnelRates": arr_or(raw, "personnelRates", json!([])),
         "materials": arr_or(raw, "materials", json!([])),
@@ -2949,13 +2949,13 @@ mod tests {
     }
 
     #[test]
-    fn incident_settings_without_chargeable_reasons_get_the_default_list() {
-        let v = apply("incidents.general", Some(&json!({ "rounding": "exact-minutes" }))).unwrap();
+    fn cost_recovery_settings_without_chargeable_reasons_get_the_default_list() {
+        let v = apply("cost-recovery.general", Some(&json!({ "rounding": "started-hour" }))).unwrap();
         let list = v["chargeableReasons"].as_array().unwrap();
         assert_eq!(list.len(), 8);
         assert!(list.iter().all(|e| e["de"].is_string() && e["en"].is_string()));
         let own = apply(
-            "incidents.general",
+            "cost-recovery.general",
             Some(&json!({ "chargeableReasons": [] })),
         )
         .unwrap();
@@ -2964,7 +2964,7 @@ mod tests {
 
     #[test]
     fn default_chargeable_reasons_are_pinned() {
-        // Pinned in modules/incidents/incidents-contracts/src/lib/settings.spec.ts as well: both lists must stay equal.
+        // Pinned in modules/cost-recovery/cost-recovery-contracts/src/lib/cost-recovery.spec.ts as well: both lists must stay equal.
         let expected = [
             ("Täuschungsalarm / unbegründeter Alarm einer Brandmeldeanlage", "Deceptive alarm / unfounded alarm of a fire alarm system"),
             ("Fehlalarm durch technischen Defekt einer Brandmeldeanlage", "False alarm caused by a technical defect of a fire alarm system"),
@@ -2982,13 +2982,13 @@ mod tests {
     #[test]
     fn chargeable_reasons_are_trimmed_and_cleaned() {
         let v = parse(
-            "incidents.general",
+            "cost-recovery.general",
             &json!({ "chargeableReasons": [{ "de": "  Grund \n", "en": " Reason ", "extra": 1 }] }),
         )
         .unwrap();
         assert_eq!(v["chargeableReasons"], json!([{ "de": "Grund", "en": "Reason" }]));
         let v = apply(
-            "incidents.general",
+            "cost-recovery.general",
             Some(&json!({ "chargeableReasons": [{ "de": " a ", "en": "b ", "x": true }] })),
         )
         .unwrap();
@@ -2998,30 +2998,30 @@ mod tests {
     #[test]
     fn chargeable_reason_length_is_checked_after_trimming() {
         let ok = format!("  {}  ", "x".repeat(200));
-        assert!(parse("incidents.general", &json!({ "chargeableReasons": [{ "de": ok, "en": "ok" }] })).is_ok());
+        assert!(parse("cost-recovery.general", &json!({ "chargeableReasons": [{ "de": ok, "en": "ok" }] })).is_ok());
         let too_long = format!("  {}  ", "x".repeat(201));
-        let err = parse("incidents.general", &json!({ "chargeableReasons": [{ "de": too_long, "en": "ok" }] })).unwrap_err();
+        let err = parse("cost-recovery.general", &json!({ "chargeableReasons": [{ "de": too_long, "en": "ok" }] })).unwrap_err();
         assert_eq!(err[0]["path"], "chargeableReasons.0.de");
-        let blank = parse("incidents.general", &json!({ "chargeableReasons": [{ "de": "   ", "en": "ok" }] })).unwrap_err();
+        let blank = parse("cost-recovery.general", &json!({ "chargeableReasons": [{ "de": "   ", "en": "ok" }] })).unwrap_err();
         assert_eq!(blank[0]["path"], "chargeableReasons.0.de");
     }
 
     #[test]
     fn chargeable_reasons_are_bounded() {
         let ok = parse(
-            "incidents.general",
+            "cost-recovery.general",
             &json!({ "chargeableReasons": [{ "de": "Grund", "en": "Reason" }] }),
         )
         .unwrap();
         assert_eq!(ok["chargeableReasons"][0]["en"], "Reason");
 
         let many: Vec<Value> = (0..31).map(|i| json!({ "de": format!("g{i}"), "en": format!("r{i}") })).collect();
-        let err = parse("incidents.general", &json!({ "chargeableReasons": many })).unwrap_err();
+        let err = parse("cost-recovery.general", &json!({ "chargeableReasons": many })).unwrap_err();
         assert_eq!(err[0]["path"], "chargeableReasons");
 
         let long = "x".repeat(201);
         let err = parse(
-            "incidents.general",
+            "cost-recovery.general",
             &json!({ "chargeableReasons": [{ "de": long, "en": "ok" }, { "de": "", "en": "ok" }] }),
         )
         .unwrap_err();

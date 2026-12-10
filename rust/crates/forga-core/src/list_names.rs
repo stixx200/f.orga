@@ -13,7 +13,7 @@ const LIST_NAMES: &[(&str, (&str, &str))] = &[
     ("compensation.year-totals", ("Jahressummen je Person", "Annual totals per person")),
     ("cost-recovery.fire-alarms", ("BMA-Fehlalarme je Objekt", "Fire alarm system false alarms per object")),
     ("cost-recovery.open", ("Offene Bescheide", "Open notices")),
-    ("cost-recovery.without-notice", ("Kostenpflichtige Einsätze ohne Bescheid", "Chargeable incidents without notice")),
+    ("cost-recovery.without-notice", ("Zur Abrechnung freigegebene Einsätze ohne Bescheid", "Incidents released for billing without notice")),
     ("cost-recovery.year", ("Bescheide je Jahr", "Notices per year")),
     ("equipment.counts", ("Bestandszählung", "Stock count")),
     ("equipment.defects", ("Offene Mängel", "Open defects")),

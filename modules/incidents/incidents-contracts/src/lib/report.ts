@@ -366,17 +366,13 @@ export const Report = z.object({
 export type Report = z.infer<typeof Report>;
 
 /**
- * Costs and notes of the whole incident (not per report); entered by the commander or someone else with
- * `incidents.costs`. Cost recovery starts from chargeable incidents.
+ * Notes on the costs of the whole incident (not per report); entered by the commander or someone else with
+ * `incidents.costs`. Whether the incident is chargeable is assessed in cost recovery, when the notice is created.
  */
-export const IncidentCosts = z
-  .object({
-    version: z.number().int().optional(),
-    chargeable: z.boolean().default(false),
-    chargeableReason: text,
-    notes: text,
-  })
-  .refine((c) => !c.chargeable || c.chargeableReason.trim().length > 0, { message: 'Reason required', path: ['chargeableReason'] });
+export const IncidentCosts = z.object({
+  version: z.number().int().optional(),
+  notes: text,
+});
 export type IncidentCosts = z.input<typeof IncidentCosts>;
 
 /** „30 Jahre aufbewahren (Sonderfall)“ of an incident (`PUT incidents/incidents/:id/retention`). */
@@ -393,8 +389,6 @@ export const Incident = z.object({
   alarmedAt: z.string(),
   location: Location,
   createdVia: z.enum(['ui', 'api', 'import', 'terminal']),
-  chargeable: z.boolean(),
-  chargeableReason: z.string(),
   notes: z.string(),
   /** Statistics features of the incident (once per incident, not per report); `null` until filled in. */
   statistics: IncidentStatistics.nullable(),

@@ -38,8 +38,8 @@ pub fn routes(auth: AuthState) -> Router {
             get(of_incident),
         )
         .route(
-            "/api/cost-recovery/incidents/{incident_id}/offense",
-            get(get_offense),
+            "/api/cost-recovery/incidents/{incident_id}/assessment",
+            get(get_assessment),
         )
         .route("/api/cost-recovery/debtors", get(debtors))
         .with_state(auth)
@@ -68,10 +68,6 @@ fn berlin_today() -> String {
         .date_naive()
         .format("%Y-%m-%d")
         .to_string()
-}
-
-fn berlin_date(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Berlin).format("%Y-%m-%d").to_string()
 }
 
 fn berlin_year(at: DateTime<Utc>) -> i32 {
@@ -466,32 +462,54 @@ async fn of_incident(
     Ok(Json(json!(out)))
 }
 
-async fn get_offense(
+/// The assessment of an incident for the incident page and the notice: `chargeable` is `null` while nobody assessed it;
+/// `locked` once a notice is in effect (the assessment then stays as it is).
+async fn get_assessment(
     State(auth): State<AuthState>,
     jar: CookieJar,
     headers: axum::http::HeaderMap,
     Path(incident_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
-    // Nest `ParseUUIDPipe({ errorHttpStatusCode: 404 })`.
-    if Uuid::parse_str(&incident_id).is_err() {
-        return Err(ForgaError::new(
-            axum::http::StatusCode::NOT_FOUND,
-            "cost-recovery.unknownIncident",
-        ));
+    require_permission(&auth, &user, READ).await?;
+    let unknown = || ForgaError::new(axum::http::StatusCode::NOT_FOUND, "cost-recovery.unknownIncident");
+    let id = Uuid::parse_str(&incident_id).map_err(|_| unknown())?;
+    let exists: Option<bool> = sqlx::query_scalar("select true from incidents.incident where id = $1")
+        .bind(id)
+        .fetch_optional(&auth.db.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(unknown());
     }
-    if !may_read_incident(&auth.db.pool, &user, &incident_id).await? {
-        return Err(ForgaError::new(
-            axum::http::StatusCode::NOT_FOUND,
-            "cost-recovery.unknownIncident",
-        ));
-    }
-    let key: Option<String> =
+    let row = sqlx::query(
+        "select chargeable, reason, set_by, set_at from cost_recovery.incident_assessment where incident_id = $1",
+    )
+    .bind(&incident_id)
+    .fetch_optional(&auth.db.pool)
+    .await?;
+    let offense_key: Option<String> =
         sqlx::query_scalar("select offense_key from cost_recovery.incident_offense where incident_id = $1")
             .bind(&incident_id)
             .fetch_optional(&auth.db.pool)
             .await?;
-    Ok(Json(json!({ "offenseKey": key })))
+    let locked: bool = sqlx::query_scalar(
+        "select exists (select 1 from cost_recovery.notice where incident_id = $1 and status = any($2))",
+    )
+    .bind(&incident_id)
+    .bind(crate::write::IN_EFFECT.iter().copied().map(str::to_string).collect::<Vec<_>>())
+    .fetch_one(&auth.db.pool)
+    .await?;
+    Ok(Json(match row {
+        Some(r) => json!({
+            "chargeable": r.get::<bool, _>("chargeable"),
+            "reason": r.get::<String, _>("reason"),
+            "setBy": r.get::<String, _>("set_by"),
+            "setAt": iso(r.get("set_at")),
+            "offenseKey": offense_key,
+            "locked": locked,
+        }),
+        None => json!({ "chargeable": null, "reason": "", "setBy": null, "setAt": null, "offenseKey": offense_key, "locked": locked }),
+    }))
 }
 
 async fn debtors(
@@ -587,12 +605,19 @@ fn release_level(statuses: &[String], billing_released: bool) -> &'static str {
 pub(crate) async fn load_candidates(pool: &PgPool, from: &str, to: &str) -> ApiResult<Vec<Value>> {
     let from_at = berlin_day_start(from)?;
     let to_at = berlin_day_after(to)?;
+    // The worklist of whoever prepares notices: incidents released for billing (plus those already assessed or with a
+    // notice), assessed or not. The assessment itself is stored in cost recovery.
     let incidents = sqlx::query(
-        r#"select i.id, i.dispatch_number, i.alarm_keyword, i.alarmed_at, i.location, i.chargeable_reason,
+        r#"select i.id, i.dispatch_number, i.alarm_keyword, i.alarmed_at, i.location,
+                  a.chargeable as assessed, coalesce(a.reason, '') as assessed_reason,
                   i.statistics, i.billing_released_at, k.false_alarm_type, k.compensation_kind, k.main_type
            from incidents.incident i
            left join incidents.alarm_keyword k on k.key = i.alarm_keyword
-           where i.chargeable = true and i.alarmed_at >= $1 and i.alarmed_at < $2
+           left join cost_recovery.incident_assessment a on a.incident_id = i.id::text
+           where i.alarmed_at >= $1 and i.alarmed_at < $2
+             and (i.billing_released_at is not null
+                  or a.incident_id is not null
+                  or exists (select 1 from cost_recovery.notice n where n.incident_id = i.id::text))
            order by i.alarmed_at desc"#,
     )
     .bind(from_at)
@@ -658,7 +683,12 @@ pub(crate) async fn load_candidates(pool: &PgPool, from: &str, to: &str) -> ApiR
             "alarmedAt": iso(r.get("alarmed_at")),
             "location": location_text,
             "object": object,
-            "chargeableReason": r.get::<String, _>("chargeable_reason"),
+            "assessment": match r.get::<Option<bool>, _>("assessed") {
+                Some(true) => json!("chargeable"),
+                Some(false) => json!("declined"),
+                None => Value::Null,
+            },
+            "chargeableReason": r.get::<String, _>("assessed_reason"),
             "mainType": statistics
                 .as_ref()
                 .and_then(|s| s.get("mainType"))
@@ -695,7 +725,7 @@ async fn candidates(
     )))
 }
 
-/// Nest `incidentState`: still chargeable on the alarm day, the incident released for billing.
+/// `incidentState`: the incident is assessed as chargeable (in cost recovery), and released for billing.
 async fn incident_state(pool: &PgPool, incident_id: &str) -> ApiResult<(bool, bool)> {
     let unknown = || {
         ForgaError::new(
@@ -704,32 +734,17 @@ async fn incident_state(pool: &PgPool, incident_id: &str) -> ApiResult<(bool, bo
         )
     };
     let id = Uuid::parse_str(incident_id).map_err(|_| unknown())?;
-    let row = sqlx::query(
-        r#"select alarmed_at, chargeable, billing_released_at from incidents.incident where id = $1"#,
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(unknown)?;
-    let alarmed: DateTime<Utc> = row.get("alarmed_at");
-    let day = berlin_date(alarmed);
-    let chargeable_flag: bool = row.get("chargeable");
-    let chargeable = if chargeable_flag {
-        let from = berlin_day_start(&day)?;
-        let to = berlin_day_after(&day)?;
-        let count: i64 = sqlx::query_scalar(
-            r#"select count(*) from incidents.incident
-               where id = $1 and chargeable = true and alarmed_at >= $2 and alarmed_at < $3"#,
-        )
+    let row = sqlx::query(r#"select billing_released_at from incidents.incident where id = $1"#)
         .bind(id)
-        .bind(from)
-        .bind(to)
-        .fetch_one(pool)
-        .await?;
-        count > 0
-    } else {
-        false
-    };
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(unknown)?;
+    let chargeable: bool = sqlx::query_scalar(
+        "select coalesce((select chargeable from cost_recovery.incident_assessment where incident_id = $1), false)",
+    )
+    .bind(incident_id)
+    .fetch_one(pool)
+    .await?;
     let statuses: Vec<String> = sqlx::query_scalar(
         "select status from incidents.report where incident_id = $1",
     )
@@ -767,8 +782,7 @@ async fn notice_incident(
     })?;
 
     let incident = sqlx::query(
-        r#"select id, dispatch_number, alarm_keyword, alarm_message, alarmed_at, location,
-                  chargeable_reason, notes
+        r#"select id, dispatch_number, alarm_keyword, alarm_message, alarmed_at, location, notes
            from incidents.incident where id = $1"#,
     )
     .bind(iid)
@@ -783,6 +797,12 @@ async fn notice_incident(
 
     let location: Value = incident.get("location");
     let (location_text, _) = location_parts(&location);
+    let assessment_reason: String = sqlx::query_scalar(
+        "select coalesce((select reason from cost_recovery.incident_assessment where incident_id = $1), '')",
+    )
+    .bind(&incident_id)
+    .fetch_one(&auth.db.pool)
+    .await?;
 
     let departments: HashMap<String, String> =
         sqlx::query("select id::text, name from masterdata.department")
@@ -967,7 +987,7 @@ async fn notice_incident(
         "alarmMessage": incident.get::<String, _>("alarm_message"),
         "alarmedAt": iso(incident.get("alarmed_at")),
         "location": location_text,
-        "chargeableReason": incident.get::<String, _>("chargeable_reason"),
+        "chargeableReason": assessment_reason,
         "notes": incident.get::<String, _>("notes"),
         "chargeable": chargeable,
         "released": released,

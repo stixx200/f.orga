@@ -1,8 +1,8 @@
-import { ActionIcon, Button, Group, MultiSelect, NumberInput, Select, SimpleGrid, Stack, Switch, Table, Tabs, Textarea, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Group, MultiSelect, NumberInput, Select, SimpleGrid, Stack, Switch, Table, Tabs, Text, Textarea, TextInput } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
-import { IconTrash } from '@tabler/icons-react';
+import { IconArrowDown, IconArrowUp, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
-import { BW_TEMPLATE, CostRecoverySettings, type FlatRate, HandoverColumn, type Material, missingConfiguration, type Offense, PersonnelKind, type PersonnelRate, type VehicleRate } from '@forga/cost-recovery-contracts';
+import { BW_TEMPLATE, CostRecoverySettings, type FlatRate, HandoverColumn, MAX_CHARGEABLE_REASONS, type Material, missingConfiguration, type Offense, PersonnelKind, type PersonnelRate, type VehicleRate } from '@forga/cost-recovery-contracts';
 import { send, useTranslation } from '@forga/web-sdk';
 import { ConfirmDialog, Notice as Hint, PageHeader, Panel, useAction } from '@forga/web-ui';
 import { keys, useCostSettings } from '../api';
@@ -136,6 +136,36 @@ function Form({ value }: { value: CostRecoverySettings }) {
             </Table>
             <Group mt="xs"><Button size="xs" variant="default" onClick={() => set('offenses', [...form.offenses, { key: `offense-${form.offenses.length + 1}`, name: { de: '', en: '' }, legalBasis: '' }])}>{t('settings.addOffense')}</Button></Group>
           </Panel>
+          <Panel
+            title={t('settings.chargeableReasons')}
+            mb="md"
+            aside={<Button size="xs" variant="outline" disabled={form.chargeableReasons.length >= MAX_CHARGEABLE_REASONS} onClick={() => set('chargeableReasons', [...form.chargeableReasons, { de: '', en: '' }])}>{t('settings.addChargeableReason')}</Button>}
+          >
+            <Text size="sm" c="dimmed" mb="sm">{t('settings.chargeableReasonsHint')}</Text>
+            {!form.chargeableReasons.length && <Text size="sm" c="brand" mb="xs">{t('settings.noChargeableReasons')}</Text>}
+            <Stack gap="xs">
+              {form.chargeableReasons.map((reason, index) => {
+                const change = (patch: Partial<typeof reason>) => set('chargeableReasons', form.chargeableReasons.map((r, x) => (x === index ? { ...r, ...patch } : r)));
+                const move = (by: number) => {
+                  const next = [...form.chargeableReasons];
+                  [next[index], next[index + by]] = [next[index + by], next[index]];
+                  set('chargeableReasons', next);
+                };
+                return (
+                  <Group key={index} gap="xs" align="flex-start" wrap="nowrap">
+                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ flex: 1 }}>
+                      <TextInput aria-label={t('settings.chargeableReasonDe')} placeholder={t('settings.chargeableReasonDe')} maxLength={200} value={reason.de} onChange={(e) => change({ de: e.currentTarget.value })} error={!reason.de.trim()} />
+                      <TextInput aria-label={t('settings.chargeableReasonEn')} placeholder={t('settings.chargeableReasonEn')} maxLength={200} value={reason.en} onChange={(e) => change({ en: e.currentTarget.value })} error={!reason.en.trim()} />
+                    </SimpleGrid>
+                    <ActionIcon variant="subtle" aria-label={t('settings.moveUp')} disabled={index === 0} onClick={() => move(-1)} mt={4}><IconArrowUp size={16} /></ActionIcon>
+                    <ActionIcon variant="subtle" aria-label={t('settings.moveDown')} disabled={index === form.chargeableReasons.length - 1} onClick={() => move(1)} mt={4}><IconArrowDown size={16} /></ActionIcon>
+                    {remove(() => set('chargeableReasons', form.chargeableReasons.filter((_, x) => x !== index)))}
+                  </Group>
+                );
+              })}
+            </Stack>
+            <Text size="xs" c="dimmed" mt="xs">{t('settings.chargeableReasonsMax', { count: MAX_CHARGEABLE_REASONS })}</Text>
+          </Panel>
           <Panel title={t('settings.notice')}>
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
               <TextInput label={t('settings.authority')} value={form.authority} onChange={(e) => set('authority', e.currentTarget.value)} />
@@ -174,7 +204,7 @@ function Form({ value }: { value: CostRecoverySettings }) {
           </Panel>
         </Tabs.Panel>
       </Tabs>
-      <Group justify="flex-end"><Button loading={save.isPending} onClick={() => save.mutate(form)}>{common('actions.save')}</Button></Group>
+      <Group justify="flex-end"><Button loading={save.isPending} disabled={form.chargeableReasons.some((r) => !r.de.trim() || !r.en.trim())} onClick={() => save.mutate(form)}>{common('actions.save')}</Button></Group>
     </Stack>
   );
 }

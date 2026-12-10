@@ -8,7 +8,7 @@ Während der Umstellung kann die Feuerwehr Einsätze weiter in MP-Feuer schreibe
 | --- | --- | --- |
 | Einsätze und Einsatzberichte (Zeiten, Personal, Fahrzeuge, Texte, Einsatzdaten, Statistik des Einsatzes) | MP-Feuer | schreibgeschützt; mit jeder Datenübernahme aktualisiert |
 | Freigabe der Berichte und des Einsatzes | MP-Feuer (Zusatzfeld 2 „zur Abrechnung freigegeben“) | Status kommt mit der Datenübernahme |
-| Kosten und Bemerkungen des Einsatzes, Tatbestand, Kostenbescheide, Zahlungen | f.orga | bleiben bei jeder Datenübernahme unverändert |
+| Bemerkungen zu den Kosten des Einsatzes, Beurteilung der Kostenpflicht samt Tatbestand, Kostenbescheide, Zahlungen | f.orga | bleiben bei jeder Datenübernahme unverändert |
 | Entschädigungen (Posten, Auszahlungsläufe) | f.orga | Posten entstehen aus den Freigaben von MP-Feuer |
 | EvD-Dienstplan, Geräte, Dienste, Atemschutz, Kleiderkammer, Beförderungen | f.orga | – |
 | Personen, Mitgliedschaften, Qualifikationen | nach der ersten Übernahme f.orga | neue Personen kommen mit dem Schritt „Personen“ dazu (siehe unten) |
@@ -25,7 +25,7 @@ Während der Umstellung kann die Feuerwehr Einsätze weiter in MP-Feuer schreibe
 Ein Bericht aus einem Lauf des Moduls MP-Feuer trägt `managedBy: 'mp-feuer'` (die externe API setzt `api`, der Tabellen-Import `import`; beide sind nicht geschützt). Solange MP-Feuer führt:
 
 - Inhalt, Fertigmelden, Zurückgeben, Freigeben, Sperre aufheben, Verfasser, Hauptbericht und Löschen lehnt der Server mit `409` `incidents.ledByMpFeuer` ab, ebenso die Einsatzdaten (Stichwort, Alarmzeit, Ort, Nummer) und die Statistik des Einsatzes, sobald ein Bericht des Einsatzes aus MP-Feuer kommt (die Karte „Statistik“ ist dann nicht bearbeitbar, `statisticsEditable: false`).
-- Offen bleiben „Kosten und Bemerkungen“ des Einsatzes, der Tatbestand, Kostenbescheide, Anhänge und „Bericht für weitere Abteilung“.
+- Offen bleiben die Bemerkungen zu den Kosten des Einsatzes, die Beurteilung der Kostenpflicht samt Tatbestand, Kostenbescheide, Anhänge und „Bericht für weitere Abteilung“.
 - Am [Infoterminal](architektur.md#modul-infoterminal-info-terminal) lassen sich in solche Berichte keine Eintragungen machen (`incidents.ledByMpFeuer`); ihre Kachel erscheint wie ein fertig gemeldeter Bericht. Führt f.orga, beendet eine Eintragung am Terminal die Verwaltung durch MP-Feuer wie jede Bearbeitung eines Menschen.
 - Berichte aus MP-Feuer erzeugen keine Aufgaben (keine Fristen für Verfasser, Vorprüfer und Freigeber).
 - Die Oberfläche zeigt am Bericht „aus MP-Feuer“ und den Hinweis, ihn in MP-Feuer zu ändern; Editor und Freigabe-Aktionen sind gesperrt, „Einsatzdaten bearbeiten“ fehlt.
@@ -41,7 +41,7 @@ Jede Datenübernahme liest den vollständigen Stand von MP-Feuer. Was dann passi
 | --- | --- |
 | Einsatz in MP-Feuer geändert, Bericht noch aus MP-Feuer | Der Bericht wird ganz ersetzt: Zeiten, Texte, Personal und Fahrzeuge (ein in MP-Feuer entferntes Fahrzeug verschwindet), Status und Sperre nach Zusatzfeld 2. Führt MP-Feuer, folgen die Einsatzdaten (Stichwort, Meldebild, Alarmzeit, Ort) und die Statistik des Einsatzes dem Hauptbericht von MP-Feuer; sonst bleiben die Einsatzdaten, wie sie beim Anlegen waren, und die Statistik wird nur gesetzt, solange der Einsatz keine hat. |
 | Bericht in f.orga bearbeitet, freigegeben oder weitergeführt | bleibt unverändert (`incidents.import.reportEdited`) |
-| Kostenbescheid in f.orga erstellt oder erlassen | Bescheid, Tatbestand, Kosten und Bemerkungen bleiben. Der Haken „kostenpflichtig“ wird vom Import nur gesetzt, nie entfernt. Ein erlassener Bescheid ist ein festes PDF; ändert MP-Feuer danach den Bericht, braucht es einen Änderungsbescheid. |
+| Kostenbescheid in f.orga erstellt oder erlassen | Bescheid, Beurteilung der Kostenpflicht, Tatbestand und Bemerkungen zu den Kosten bleiben. Das Merkmal „kostenpflichtig“ aus MP-Feuer markiert den Einsatz im Kostenersatz als kostenpflichtig (ohne Begründung, die trägt der Ersteller des Bescheids nach); der Import setzt es nur, entfernt es nie und überschreibt keine vorhandene Beurteilung. Ein erlassener Bescheid ist ein festes PDF; ändert MP-Feuer danach den Bericht, braucht es einen Änderungsbescheid. |
 | Status | Das Modul übersetzt Zusatzfeld 2: mit „Abrechnung“, „Entschädigung“ oder „Auszahlung“ → Bericht freigegeben (Status `released-compensation`), sonst Entwurf (auch „noch nicht abrechnen“). Freigegebene Berichte sind gesperrt (`lockedBy` „MP-Feuer“); jeder in f.orga mit Schreibrecht für die Abteilung kann einen Entwurf aus dem Import bearbeiten, nicht nur ein Verfasser. „Abrechnung“ gibt zusätzlich den Einsatz frei, wenn alle seine Berichte dort so stehen. |
 | Kostenersatz | Ein Einsatz ist für den Bescheid freigegeben, wenn er freigegeben ist (alle Berichte freigegeben und die Freigabe des Einsatzes) – egal ob die Freigabe aus MP-Feuer oder f.orga kommt. |
 | Entschädigung | Mit „Freigaben aus MP-Feuer melden ab“: Für jeden Bericht ab diesem Tag, der nach dem Import freigegeben ist und dessen Status, Zeiten, Personal, Fahrzeuge oder Stichwort sich geändert haben (oder der neu ist), sendet der Import `incidents.report.released`; nimmt MP-Feuer eine Freigabe zurück, sendet er `incidents.report.unlocked` (Grund `mp-feuer`). Die Module ersetzen ihre Daten wie bei einer Freigabe in f.orga: Entschädigungsposten werden angelegt bzw. angepasst, nach einer Auszahlung mit Korrekturposten, und nie verdoppelt. Ein unveränderter Bericht wird nicht erneut gemeldet. Ohne die Einstellung meldet der Import nichts; dann übernimmt `POST /api/incidents/reports/republish` einen Zeitraum nachträglich. |
@@ -60,7 +60,7 @@ Zum Beispiel wöchentlich und vor jedem Auszahlungslauf:
 3. In f.orga „Verwaltung → MP-Feuer → Neue Übernahme“: alle Dateien hochladen. Abteilungen, „Einsatzberichte als“, übersprungene Archive, Datensätze und Optionen sind wie bei der letzten Übernahme vorbelegt (Einstellungsabschnitt `mp-feuer.remembered`). Bekannte Bezeichnungen erkennt der Lauf über die Zuordnungen des Moduls.
 4. Datensätze wählen: „Personen“ nur, wenn neue Mitglieder in MP-Feuer stehen; damit f.orga führend bleibt, die Option „Vorhandene Personen aktualisieren“ ausschalten. Datensätze, die in f.orga geführt werden, ausschalten. Beim Einsatzpersonal begrenzt „Erst ab“ die Übernahme auf Berichte ab einem Datum (z. B. 01.01.2025), ältere Einsätze bleiben dann in MP-Feuer. Die Auswahl wird mit der Übernahme gemerkt.
 5. Probelauf, offene Bezeichnungen zuordnen, erneut prüfen, „Übernehmen …“. Die Übernahme läuft im Hintergrund in Teilen; das Ergebnis steht danach im Bericht des Laufs (auch unter „Verlauf“).
-6. In f.orga: Kostenersatz → kostenpflichtige Einsätze → Bescheid erstellen und erlassen; Entschädigungen → Auszahlungslauf mit den neuen Posten.
+6. In f.orga: Kostenersatz → Einsätze zur Abrechnung → Bescheid erstellen (mit Begründung der Kostenpflicht) und erlassen; Entschädigungen → Auszahlungslauf mit den neuen Posten.
 
 ## Umstellung
 

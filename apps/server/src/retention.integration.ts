@@ -178,6 +178,7 @@ describe('retention plan', () => {
     const { reportId } = { reportId: ((await get(`/incidents/incidents/${ids.plain}`)).body.reports[0].id) as string };
     await test.http.post(`/api/core/attachments?type=incidents.report&id=${reportId}`).set('Cookie', admin).set(UI).attach('file', pdf, { filename: 'Alarmfax.pdf', contentType: 'application/pdf' }).expect(201);
     const before = (await get('/incidents/statistics/2018').expect(200)).body.values;
+    await put(`/cost-recovery/incidents/${ids.plain}/assessment`, { chargeable: false, chargeableReason: 'Verursacher Herr Meier nicht belangbar' }).expect(200);
 
     // Without archive and special case: processed by the run right away.
     await rules({ 'incidents.incidents': { years: 3, action: 'anonymize' } });
@@ -195,6 +196,9 @@ describe('retention plan', () => {
     // Members stay as references (their names follow the retention of the persons), guests lose their names.
     expect(report.personnel.map((p: { personId: string | null; guestName: string }) => [p.personId, p.guestName])).toEqual([[ids.jonas, ''], [null, '']]);
     expect(await test.sql(`select id from core.attachment where owner_type = 'incidents.report' and owner_id = ?`, [reportId])).toEqual([]);
+    // The reason of the assessment is gone, also from its history.
+    expect((await get(`/cost-recovery/incidents/${ids.plain}/assessment`).expect(200)).body.reason).toBe('');
+    expect(await test.sql(`select changes from core.history where entity = 'cost_recovery.incident_assessment' and entity_id = ?`, [ids.plain])).toEqual([]);
     expect((await get(`/core/history/incidents.report/${reportId}`)).body).toEqual([]);
     expect((await get(`/incidents/reports/${reportId}/revisions`)).body).toEqual([]);
     // An anonymised incident is not anonymised again, and its checkbox cannot be set any more.

@@ -16,5 +16,6 @@ async fn export_all(auth: &forga_core::auth::AuthState) -> ApiResult<Value> {
     Ok(json!({
         "notices": dump_table(pool, "cost_recovery.notice", &[], &[]).await?,
         "addressBook": dump_table(pool, "cost_recovery.address_book", &[], &[]).await?,
+        "assessments": dump_table(pool, "cost_recovery.incident_assessment", &[], &[]).await?,
     }))
 }

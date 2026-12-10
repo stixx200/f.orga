@@ -1318,8 +1318,8 @@ async fn update_retention(
     ok(incident_response(&auth, &user, incident.id).await?)
 }
 
-/// Costs and notes apply to the whole incident, not to one report; also after the reports and the incident are
-/// released.
+/// The notes on the costs apply to the whole incident, not to one report; also after the reports and the incident are
+/// released. The assessment as chargeable is not made here but in cost recovery, with the notice.
 async fn update_costs(
     State(auth): State<AuthState>,
     jar: CookieJar,
@@ -1329,12 +1329,7 @@ async fn update_costs(
 ) -> Reply {
     let user = authorize(&auth, &jar, &headers, COSTS).await?;
     let version = body.get("version").and_then(Value::as_i64).and_then(|v| i32::try_from(v).ok());
-    let chargeable = body.get("chargeable").and_then(Value::as_bool).unwrap_or(false);
-    let reason = body.get("chargeableReason").and_then(Value::as_str).unwrap_or("").to_string();
     let notes = body.get("notes").and_then(Value::as_str).unwrap_or("").to_string();
-    if chargeable && reason.trim().is_empty() {
-        return Err(invalid("chargeableReason", "Reason required"));
-    }
     let incident_id = parse_id(&id)?;
     let actor = actor(&user);
     let mut tx = auth.db.pool.begin().await?;
@@ -1346,10 +1341,8 @@ async fn update_costs(
     let Some(current) = current else { return Err(not_found()) };
     assert_version(current, version)?;
     let before = history::load_fields(&mut tx, INCIDENT, incident_id, &[], &[]).await?.unwrap_or_default();
-    sqlx::query("update incidents.incident set chargeable = $2, chargeable_reason = $3, notes = $4 where id = $1")
+    sqlx::query("update incidents.incident set notes = $2 where id = $1")
         .bind(incident_id)
-        .bind(chargeable)
-        .bind(if chargeable { reason } else { String::new() })
         .bind(notes)
         .execute(&mut *tx)
         .await?;

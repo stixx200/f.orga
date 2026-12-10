@@ -127,7 +127,7 @@ describe('cost recovery', () => {
       dispatchNumber: '2026-901', alarmKeyword: 'BSW', alarmedAt: `${day(-3)}T10:00:00.000Z`,
       location: { street: 'Stadthalle', houseNumber: '1', postalCode: '12345', city: 'Musterstadt', district: 'Musterstadt', object: 'Stadthalle' }, departmentIds: [ids.musterstadt],
     }).expect(201)).body;
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Brandsicherheitswache' }).expect(200);
+    await put(`/cost-recovery/incidents/${incident.id}/assessment`, { chargeable: true, chargeableReason: 'Brandsicherheitswache' }).expect(200);
     const candidates = (await get(`/cost-recovery/candidates?from=${day(-30)}&to=${day(1)}`).expect(200)).body as { incidentId: string; suggestedOffense: string | null }[];
     expect(candidates.find((c) => c.incidentId === incident.id)).toMatchObject({ suggestedOffense: null });
   });

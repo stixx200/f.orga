@@ -41,7 +41,7 @@ const OLD = ['2025-06-03 08:00:00.000', '2025-06-03 09:00:00.000'] as const;
 const BILLING = 'zur Abrechnung freigegeben';
 const PERSONS = [person('P-ANNA', 'Anna', 'Probe'), person('P-BERT', 'Bert', 'Muster')];
 
-/** First state in MP-Feuer: a released fire (chargeable), a storm draft and a released incident of last year. */
+/** First state in MP-Feuer: a released fire (marked chargeable in MP-Feuer), a storm draft and a released incident of last year. */
 const first = transferZip({
   PER_STAMM: PERSONS,
   EIN_STAMM: [
@@ -151,9 +151,9 @@ describe('Parallel operation with MP-Feuer', () => {
     const old = await reportOf('1250000050');
     expect(await itemsOf(old.id)).toHaveLength(0);
 
-    // Notices start from it: chargeable and released for billing.
+    // Notices start from it: released for billing, with the mark of MP-Feuer as a pre-assessment without reason.
     const candidates = (await get('/cost-recovery/candidates?from=2026-01-01&to=2026-12-31').expect(200)).body as { incidentId: string; released: boolean }[];
-    expect(candidates).toEqual([expect.objectContaining({ incidentId: fire.incidentId, released: true })]);
+    expect(candidates).toEqual([expect.objectContaining({ incidentId: fire.incidentId, released: true, assessment: 'chargeable', chargeableReason: '' })]);
 
     // Changes belong to MP-Feuer: neither content, workflow nor incident data change in f.orga.
     const storm = await reportOf('1260000002');
@@ -167,8 +167,8 @@ describe('Parallel operation with MP-Feuer', () => {
     expect((await put(`/incidents/incidents/${storm.incidentId}`, update).expect(409)).body.code).toBe('incidents.ledByMpFeuer');
     expect((await put(`/incidents/incidents/${storm.incidentId}/statistics`, { statistics: null, version: stormIncident.version }).expect(409)).body.code).toBe('incidents.ledByMpFeuer');
     expect(stormIncident.statisticsEditable).toBe(false);
-    // Costs stay with f.orga.
-    await put(`/incidents/incidents/${storm.incidentId}/costs`, { version: stormIncident.version, chargeable: false, notes: 'Notiz aus f.orga' }).expect(200);
+    // The notes on the costs stay with f.orga.
+    await put(`/incidents/incidents/${storm.incidentId}/costs`, { version: stormIncident.version, notes: 'Notiz aus f.orga' }).expect(200);
 
     // Drafts of MP-Feuer are no work items in f.orga.
     const tasks = (await get('/core/tasks?asOf=2026-10-25&all=true').expect(200)).body as { subject: { id: string } }[];

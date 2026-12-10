@@ -9,7 +9,7 @@ import { canAny, keys, MANAGE, personName, READ, useIncidentDutyOfficer, usePers
 const TONES: Record<string, Tone> = { draft: 'warning', review: 'primary', 'released-compensation': 'done' };
 
 /** Card "Einsatzleiter vom Dienst" on the incident page: the EvD report, who was on duty, "no duty officer". */
-export function IncidentSection({ incidentId }: { incidentId?: unknown; chargeable?: unknown; disabled?: unknown }) {
+export function IncidentSection({ incidentId }: { incidentId?: unknown }) {
   const { t, i18n } = useTranslation('duty-officer');
   const { t: common } = useTranslation('common');
   const session = useSession().data;

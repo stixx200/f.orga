@@ -120,8 +120,8 @@
   "cost-recovery": [
     {
       "label": {
-        "de": "Kostenpflichtige Einsätze",
-        "en": "Chargeable incidents"
+        "de": "Einsätze zur Abrechnung",
+        "en": "Incidents for billing"
       },
       "path": "candidates",
       "permission": "cost-recovery.write",
