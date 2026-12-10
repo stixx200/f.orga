@@ -7,16 +7,18 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
 use axum_extra::extract::CookieJar;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Europe::Berlin;
 use forga_core::auth::AuthState;
-use forga_core::documents::{self, StyledSheet, XLSX_CONTENT_TYPE};
+use forga_core::export_profiles::{self as engine, Cell, Profile, Row};
+use forga_core::settings_defaults::{COST_EXPORT_LOOKUP_KEYS, COST_EXPORT_PLACEHOLDERS, COST_EXPORT_SOURCES};
 use forga_core::error::{ApiResult, ForgaError};
 use forga_core::guard::{require_csrf_for, require_permission, require_user};
 use forga_core::history::{self, HistoryActor};
+use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
 use crate::calculation::{round2, total_of};
@@ -26,12 +28,19 @@ use crate::write::{audit, READ, WRITE};
 
 const NOTICE: &str = "cost_recovery.notice";
 
+const PREVIEW_ROWS: usize = 20;
+const SETTINGS_MANAGE: &str = "cost-recovery.settings.manage";
+const CORE_SETTINGS_MANAGE: &str = "core.settings.manage";
+
 const IN_EFFECT: &[&str] = &["issued", "handed-over", "objection", "paid"];
 
 pub fn routes(auth: AuthState) -> Router {
     Router::new()
         .route("/api/cost-recovery/export", get(export))
         .route("/api/cost-recovery/export/hand-over", post(export_and_hand_over))
+        .route("/api/cost-recovery/export/preview", get(export_preview))
+        .route("/api/cost-recovery/export-profiles", get(list_profiles))
+        .route("/api/cost-recovery/export-profiles/preview", post(preview_profile))
         .with_state(auth)
 }
 
@@ -44,6 +53,8 @@ struct NoticeFilter {
     overdue: Option<String>,
     refund: Option<String>,
     ids: Option<String>,
+    /// Key of the export profile; the first profile when missing.
+    profile: Option<String>,
 }
 
 #[derive(Clone)]
@@ -83,22 +94,6 @@ fn to_list_filter(filter: &NoticeFilter) -> ListNoticeFilter {
         refund: filter.refund.clone(),
         ids: filter.ids.clone(),
     }
-}
-
-fn csv_cell(v: &str) -> String {
-    if let Ok(n) = v.parse::<f64>() {
-        // numeric cells already formatted with comma below
-        let _ = n;
-    }
-    if v.contains(';') || v.contains('"') || v.contains('\n') {
-        format!("\"{}\"", v.replace('"', "\"\""))
-    } else {
-        v.to_string()
-    }
-}
-
-fn csv_number(value: f64) -> String {
-    format!("{:.2}", round2(value)).replace('.', ",")
 }
 
 async fn find_notices(pool: &PgPool, filter: &NoticeFilter) -> ApiResult<Vec<NoticeRow>> {
@@ -170,7 +165,7 @@ async fn rows_of(pool: &PgPool, notices: Vec<NoticeRow>) -> ApiResult<Vec<Export
                 out.push(ExportRow {
                     delta: Some(-total_of(&n.positions)),
                     notice: n,
-                    kind: "Aufhebung",
+                    kind: CANCELLATION,
                     reference: String::new(),
                 });
             } else if original.is_some_and(|o| o.handed_over_at.is_some()) {
@@ -179,7 +174,7 @@ async fn rows_of(pool: &PgPool, notices: Vec<NoticeRow>) -> ApiResult<Vec<Export
                     delta: Some(-total_of(&orig.positions)),
                     reference: orig.number.clone(),
                     notice: n,
-                    kind: "Aufhebung",
+                    kind: CANCELLATION,
                 });
             }
             continue;
@@ -193,12 +188,12 @@ async fn rows_of(pool: &PgPool, notices: Vec<NoticeRow>) -> ApiResult<Vec<Export
                 delta: Some(round2(total_of(&n.positions) - total_of(&orig.positions))),
                 reference: orig.number.clone(),
                 notice: n,
-                kind: "Änderung",
+                kind: AMENDMENT,
             });
         } else {
             out.push(ExportRow {
                 notice: n,
-                kind: "Sollstellung",
+                kind: RECEIVABLE,
                 reference: String::new(),
                 delta: None,
             });
@@ -218,6 +213,7 @@ async fn pending(pool: &PgPool, filter: &NoticeFilter) -> ApiResult<Vec<NoticeRo
             overdue: filter.overdue.clone(),
             refund: filter.refund.clone(),
             ids: filter.ids.clone(),
+            ..Default::default()
         },
     )
     .await?
@@ -233,6 +229,7 @@ async fn pending(pool: &PgPool, filter: &NoticeFilter) -> ApiResult<Vec<NoticeRo
             overdue: filter.overdue.clone(),
             refund: filter.refund.clone(),
             ids: filter.ids.clone(),
+            ..Default::default()
         },
     )
     .await?
@@ -242,140 +239,186 @@ async fn pending(pool: &PgPool, filter: &NoticeFilter) -> ApiResult<Vec<NoticeRo
     Ok([in_effect, cancelled].concat())
 }
 
-fn column_value(col: &str, n: &NoticeRow, config: &Config) -> String {
-    match col {
-        "number" => n.number.clone(),
-        "cashReference" => n.cash_reference.clone(),
-        "debtors" => n
-            .debtors
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|d| d.get("name").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            })
-            .unwrap_or_default(),
-        "address" => n
-            .debtors
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .map(|d| {
-                        let street = d.get("street").and_then(Value::as_str).unwrap_or("").to_string();
-                        let city_line = format!(
-                            "{} {}",
-                            d.get("postalCode").and_then(Value::as_str).unwrap_or(""),
-                            d.get("city").and_then(Value::as_str).unwrap_or("")
-                        )
-                        .trim()
-                        .to_string();
-                        [street, city_line]
-                            .into_iter()
-                            .filter(|s| !s.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            })
-            .unwrap_or_default(),
-        "amount" => csv_number(total_of(&n.positions)),
-        "dueOn" => n.due_on.clone().unwrap_or_default(),
-        "issuedOn" => n.issued_at.map(berlin_date).unwrap_or_default(),
-        "budgetAccount" => config.budget_account.clone(),
-        "incident" => format!("{} {}", n.dispatch_number, n.alarm_keyword),
-        _ => String::new(),
+/// Kind of an entry of the file, as `{kind}`, the column `kind` and the lookup key `kind`.
+const RECEIVABLE: &str = "receivable";
+const AMENDMENT: &str = "amendment";
+const CANCELLATION: &str = "cancellation";
+
+fn kind_label(kind: &str, de: bool) -> &'static str {
+    match (kind, de) {
+        (RECEIVABLE, true) => "Sollstellung",
+        (RECEIVABLE, false) => "Receivable",
+        (AMENDMENT, true) => "Änderung",
+        (AMENDMENT, false) => "Amendment",
+        (_, true) => "Aufhebung",
+        (_, false) => "Cancellation",
     }
 }
 
-fn column_label(col: &str) -> String {
-    match col {
-        "number" => "Aktenzeichen".into(),
-        "cashReference" => "Kassenzeichen".into(),
-        "debtors" => "Kostenschuldner".into(),
-        "address" => "Anschrift".into(),
-        "amount" => "Betrag (€)".into(),
-        "dueOn" => "Fällig am".into(),
-        "issuedOn" => "Erlassen am".into(),
-        "budgetAccount" => "Haushaltsstelle".into(),
-        "incident" => "Einsatz".into(),
-        other => other.to_string(),
-    }
+fn debtor_names(debtors: &Value) -> String {
+    debtors
+        .as_array()
+        .map(|a| a.iter().filter_map(|d| d.get("name").and_then(Value::as_str)).collect::<Vec<_>>().join("; "))
+        .unwrap_or_default()
 }
 
-fn column_width(col: &str) -> f64 {
-    match col {
-        "number" | "cashReference" | "budgetAccount" => 16.0,
-        "debtors" => 30.0,
-        "address" => 40.0,
-        "amount" | "dueOn" | "issuedOn" => 12.0,
-        "incident" => 22.0,
-        _ => 14.0,
-    }
-}
-
-fn build_file(config: &Config, rows: &[ExportRow]) -> ApiResult<(String, &'static str, Vec<u8>)> {
-    let date = berlin_today();
-    let mut header: Vec<String> = config
-        .handover
-        .columns
-        .iter()
-        .map(|c| column_label(c).to_string())
-        .collect();
-    header.extend(["Vorgang".into(), "Bezug".into(), "Differenz (€)".into()]);
-
-    let values: Vec<Vec<String>> = rows
-        .iter()
-        .map(|r| {
-            let mut row: Vec<String> = config
-                .handover
-                .columns
-                .iter()
-                .map(|c| column_value(c, &r.notice, config))
-                .collect();
-            row.push(r.kind.into());
-            row.push(r.reference.clone());
-            row.push(r.delta.map(csv_number).unwrap_or_default());
-            row
-        })
-        .collect();
-
-    if config.handover.format == "csv" {
-        let mut body = String::from("\u{FEFF}");
-        body.push_str(
-            &std::iter::once(header.as_slice())
-                .chain(values.iter().map(|r| r.as_slice()))
-                .map(|r| r.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(";"))
+fn debtor_addresses(debtors: &Value) -> String {
+    debtors
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|d| {
+                    let street = d.get("street").and_then(Value::as_str).unwrap_or("").to_string();
+                    let city_line = format!(
+                        "{} {}",
+                        d.get("postalCode").and_then(Value::as_str).unwrap_or(""),
+                        d.get("city").and_then(Value::as_str).unwrap_or("")
+                    )
+                    .trim()
+                    .to_string();
+                    [street, city_line].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+                })
+                .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
-                .join("\r\n"),
-        );
-        body.push_str("\r\n");
-        return Ok((
-            format!("Kostenersatz_Sollstellung_{date}.csv"),
-            "text/csv; charset=utf-8",
-            body.into_bytes(),
-        ));
-    }
+                .join("; ")
+        })
+        .unwrap_or_default()
+}
 
-    let mut widths: Vec<f64> = config.handover.columns.iter().map(|c| column_width(c)).collect();
-    widths.extend([14.0, 18.0, 14.0]);
-    let bytes = documents::render_styled_workbook(&[StyledSheet {
-        name: "Sollstellung".into(),
-        title: "Kostenbescheide – Übergabe an die Kämmerei".into(),
-        subtitle: format!("{} · {date}", config.authority),
-        headers: header,
-        rows: values,
-        widths,
-        purpose: None,
-        footer: None, numeric: Vec::new() }])
-    .map_err(|_| ForgaError::bad_request("cost-recovery.exportFailed"))?;
-    Ok((
-        format!("Kostenersatz_Sollstellung_{date}.xlsx"),
-        XLSX_CONTENT_TYPE,
-        bytes,
-    ))
+fn parse_day(value: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()
+}
+
+struct Options {
+    language: String,
+}
+
+fn options_of(profile: &Profile) -> Options {
+    Options { language: profile.options.get("language").and_then(Value::as_str).unwrap_or("de").to_string() }
+}
+
+fn date_cell(value: Option<NaiveDate>) -> Cell {
+    value.map(Cell::Date).unwrap_or_else(|| Cell::Text(String::new()))
+}
+
+/// Row of the file for an entry; the amounts are those of the notice, a difference only for amendments and cancellations.
+fn export_row(r: &ExportRow, config: &Config, de: bool) -> Row {
+    let n = &r.notice;
+    let amount = total_of(&n.positions);
+    let incident = format!("{} {}", n.dispatch_number, n.alarm_keyword).trim().to_string();
+    let debtors = debtor_names(&n.debtors);
+    let issued = n.issued_at.map(berlin_date);
+    let year = issued.as_deref().map(|d| d[..4].to_string()).unwrap_or_default();
+    let mut row = Row::default();
+    let c = &mut row.cells;
+    c.insert("number".into(), Cell::Text(n.number.clone()));
+    c.insert("cashReference".into(), Cell::Text(n.cash_reference.clone()));
+    c.insert("debtors".into(), Cell::Text(debtors.clone()));
+    c.insert("address".into(), Cell::Text(debtor_addresses(&n.debtors)));
+    c.insert("amount".into(), Cell::Amount(round2(amount)));
+    c.insert("amountCents".into(), Cell::Int((round2(amount) * 100.0).round() as i64));
+    c.insert("dueDate".into(), date_cell(n.due_on.as_deref().and_then(parse_day)));
+    c.insert("issuedDate".into(), date_cell(issued.as_deref().and_then(parse_day)));
+    c.insert("budgetAccount".into(), Cell::Text(config.budget_account.clone()));
+    c.insert("incident".into(), Cell::Text(incident.clone()));
+    c.insert("dispatchNumber".into(), Cell::Text(n.dispatch_number.clone()));
+    c.insert("kind".into(), Cell::Text(kind_label(r.kind, de).into()));
+    c.insert("reference".into(), Cell::Text(r.reference.clone()));
+    c.insert("difference".into(), r.delta.map(|d| Cell::Amount(round2(d))).unwrap_or_else(|| Cell::Text(String::new())));
+    let p = &mut row.placeholders;
+    p.insert("number".into(), n.number.clone());
+    p.insert("cashReference".into(), n.cash_reference.clone());
+    p.insert("year".into(), year);
+    p.insert("kind".into(), kind_label(r.kind, de).into());
+    p.insert("incident".into(), incident);
+    p.insert("dispatchNumber".into(), n.dispatch_number.clone());
+    p.insert("debtor".into(), debtors);
+    p.insert("budgetAccount".into(), config.budget_account.clone());
+    p.insert("reference".into(), r.reference.clone());
+    row.lookup.insert("kind".into(), r.kind.into());
+    row
+}
+
+/// Made-up rows for the preview of an unsaved profile in the settings (never real debtors).
+fn sample_rows(profile: &Profile, config: &Config) -> Vec<Row> {
+    let de = options_of(profile).language != "en";
+    let notice = |number: &str, name: &str, kind: &'static str, reference: &str, delta: Option<f64>, price: f64| ExportRow {
+        notice: NoticeRow {
+            id: Uuid::nil(),
+            number: number.into(),
+            dispatch_number: "2026-0123".into(),
+            alarm_keyword: "F2 Wohnungsbrand".into(),
+            location: "Musterstadt".into(),
+            cash_reference: "4711000123".into(),
+            status: "issued".into(),
+            debtors: json!([{ "name": name, "street": "Musterweg 1", "postalCode": "12345", "city": "Musterstadt" }]),
+            positions: json!([{ "kind": "vehicle", "amount": price }]),
+            payments: json!([]),
+            reminders: json!([]),
+            due_on: Some("2026-08-15".into()),
+            issued_at: DateTime::parse_from_rfc3339("2026-07-15T10:00:00Z").ok().map(|d| d.with_timezone(&Utc)),
+            handed_over_at: None,
+            change_reported_at: None,
+            amends_id: None,
+        },
+        kind,
+        reference: reference.into(),
+        delta,
+    };
+    [
+        notice("KE-2026-001", "Erika Mustermann", RECEIVABLE, "", None, 320.0),
+        notice("KE-2026-002", "Max Beispiel", AMENDMENT, "KE-2026-001", Some(-40.0), 280.0),
+        notice("KE-2026-003", "Beispiel GmbH", CANCELLATION, "", Some(-150.0), 150.0),
+    ]
+    .iter()
+    .map(|r| export_row(r, config, de))
+    .collect()
+}
+
+fn export_failed(e: engine::ExportError) -> ForgaError {
+    match e {
+        engine::ExportError::Unmappable { character, column, row } => {
+            ForgaError::new(StatusCode::UNPROCESSABLE_ENTITY, "cost-recovery.exportCharacterUnsupported")
+                .with_params(json!({ "character": character.to_string(), "column": column, "row": row }))
+        }
+        _ => ForgaError::new(StatusCode::INTERNAL_SERVER_ERROR, "cost-recovery.exportFailed"),
+    }
+}
+
+fn pick_profile(profiles: &[Profile], key: Option<&str>) -> ApiResult<Profile> {
+    let found = match key {
+        Some(key) if !key.is_empty() => profiles.iter().find(|p| p.key == key),
+        _ => profiles.first(),
+    };
+    found.cloned().ok_or_else(|| ForgaError::new(StatusCode::NOT_FOUND, "cost-recovery.exportProfileUnknown"))
+}
+
+/// File of the rows in the format of the profile.
+fn build_file(profile: &Profile, rows: &[Row]) -> ApiResult<(String, &'static str, Vec<u8>)> {
+    let encoded = engine::render_file(profile, COST_EXPORT_SOURCES, rows).map_err(export_failed)?;
+    Ok((format!("Kostenersatz_Sollstellung_{}.{}", berlin_today(), encoded.extension), encoded.content_type, encoded.bytes))
+}
+
+fn json_response(value: Value) -> Response {
+    let mut response = Response::new(Body::from(value.to_string()));
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
+}
+
+fn preview_json(profile: &Profile, rows: &[Row], entries: &[ExportRow], sample: &str) -> ApiResult<Value> {
+    let table = engine::render(profile, COST_EXPORT_SOURCES, rows).map_err(export_failed)?;
+    let unsupported = engine::unmappable(profile, &table);
+    let count = |kind: &str| entries.iter().filter(|e| e.kind == kind).count();
+    Ok(json!({
+        "columns": table.headers,
+        "rows": table.rows.iter().take(PREVIEW_ROWS).map(|r| r.iter().map(|c| c.text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        "rowCount": table.rows.len(),
+        "receivables": count(RECEIVABLE),
+        "changes": count(AMENDMENT),
+        "cancellations": count(CANCELLATION),
+        "sample": sample,
+        "unsupportedCharacters": unsupported.iter().map(|(c, column, _)| json!({ "character": c.to_string(), "column": column })).collect::<Vec<_>>(),
+    }))
 }
 
 fn send_file(filename: &str, content_type: &str, body: Vec<u8>, handed_over: i64, changes: i64) -> Response {
@@ -410,8 +453,12 @@ async fn export_file(
     } else {
         find_notices(&auth.db.pool, &filter).await?
     };
-    let rows = rows_of(&auth.db.pool, selected).await?;
-    let (filename, content_type, body) = build_file(&config, &rows)?;
+    let entries = rows_of(&auth.db.pool, selected).await?;
+    let profile = pick_profile(&config.export_profiles, filter.profile.as_deref())?;
+    let de = options_of(&profile).language != "en";
+    let table: Vec<Row> = entries.iter().map(|r| export_row(r, &config, de)).collect();
+    let rows = entries;
+    let (filename, content_type, body) = build_file(&profile, &table)?;
     let mut handed_over = 0i64;
     let mut changes = 0i64;
     if mark {
@@ -423,7 +470,7 @@ async fn export_file(
             let before = history::load_fields(&mut *tx, NOTICE, row.notice.id, &[], &["pdf"])
                 .await?
                 .unwrap_or_default();
-            if row.kind == "Aufhebung" {
+            if row.kind == CANCELLATION {
                 sqlx::query("update cost_recovery.notice set change_reported_at = $2 where id = $1")
                     .bind(row.notice.id)
                     .bind(now)
@@ -441,7 +488,7 @@ async fn export_file(
                 .bind(now)
                 .execute(&mut *tx)
                 .await?;
-                if row.kind == "Sollstellung" {
+                if row.kind == RECEIVABLE {
                     handed_over += 1;
                 } else {
                     changes += 1;
@@ -472,7 +519,72 @@ async fn export_file(
         )
         .await?;
     }
+    if !mark {
+        audit(
+            &auth.db.pool,
+            user,
+            "cost-recovery.handover-downloaded",
+            json!({ "profile": profile.key, "rows": rows.len(), "numbers": rows.iter().map(|r| r.notice.number.clone()).collect::<Vec<_>>() }),
+        )
+        .await?;
+    }
     Ok(send_file(&filename, content_type, body, handed_over, changes))
+}
+
+async fn list_profiles(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Response> {
+    let user = require_user(&auth, &jar, &headers).await?;
+    require_permission(&auth, &user, READ).await?;
+    let config = load_config(&auth.db.pool).await?;
+    let list: Vec<Value> =
+        config.export_profiles.iter().map(|p| json!({ "key": p.key, "name": p.name, "kind": p.format.kind })).collect();
+    Ok(json_response(json!(list)))
+}
+
+async fn export_preview(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Query(filter): Query<NoticeFilter>,
+) -> ApiResult<Response> {
+    let user = require_user(&auth, &jar, &headers).await?;
+    require_permission(&auth, &user, READ).await?;
+    let config = load_config(&auth.db.pool).await?;
+    let profile = pick_profile(&config.export_profiles, filter.profile.as_deref())?;
+    let pending_mode = filter.status.is_none() && filter.ids.is_none();
+    let selected = if pending_mode { pending(&auth.db.pool, &filter).await? } else { find_notices(&auth.db.pool, &filter).await? };
+    let entries = rows_of(&auth.db.pool, selected).await?;
+    let de = options_of(&profile).language != "en";
+    let rows: Vec<Row> = entries.iter().map(|r| export_row(r, &config, de)).collect();
+    Ok(json_response(preview_json(&profile, &rows, &entries, "notices")?))
+}
+
+#[derive(Deserialize)]
+struct PreviewBody {
+    profile: Value,
+}
+
+/// Preview of an unsaved profile in the settings: made-up rows only, so the permission for the settings is enough.
+async fn preview_profile(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Json(body): Json<PreviewBody>,
+) -> ApiResult<Response> {
+    let user = require_user(&auth, &jar, &headers).await?;
+    require_csrf_for(&user, &headers)?;
+    if !AuthState::can(&user, SETTINGS_MANAGE) && !AuthState::can(&user, CORE_SETTINGS_MANAGE) {
+        return Err(ForgaError::new(StatusCode::FORBIDDEN, "auth.forbidden"));
+    }
+    let mut issues = Vec::new();
+    engine::validate_profiles(&json!([body.profile]), COST_EXPORT_SOURCES, COST_EXPORT_LOOKUP_KEYS, COST_EXPORT_PLACEHOLDERS, "profile", &mut issues);
+    if !issues.is_empty() {
+        return Err(forga_core::error::validation_failed(Value::Array(issues)));
+    }
+    let profile: Profile =
+        serde_json::from_value(body.profile).map_err(|_| ForgaError::bad_request("cost-recovery.exportProfileInvalid"))?;
+    let config = load_config(&auth.db.pool).await?;
+    let rows = sample_rows(&profile, &config);
+    Ok(json_response(preview_json(&profile, &rows, &[], "synthetic")?))
 }
 
 async fn export(

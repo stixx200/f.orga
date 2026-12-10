@@ -283,7 +283,7 @@ Beispiel-ID `<m>`: englisch, Kleinbuchstaben, Bindestriche erlaubt.
 
 ## Exportprofile für ein Modul
 
-Ein Modul, dessen Export die Verwaltung einstellen soll, wird Verbraucher der Engine (Beschreibung in der [Architektur](architektur.md#exportprofile)). Beispiel ist der Auszahlungsexport in `rust/crates/forga-module-compensation/src/payout_export.rs`.
+Ein Modul, dessen Export die Verwaltung einstellen soll, wird Verbraucher der Engine (Beschreibung in der [Architektur](architektur.md#exportprofile)). Beispiele sind der Auszahlungsexport in `rust/crates/forga-module-compensation/src/payout_export.rs` und die Übergabe an die Kämmerei in `rust/crates/forga-module-cost-recovery/src/handover.rs` (Oberfläche: `ExportProfilesPanel.tsx` in den Einstellungen und `HandoverExportDialog.tsx` in der Bescheidliste).
 
 1. **Quellen und Vorgabe** im Core festlegen (damit die Prüfung der Einstellungen sie kennt): `&[SourceDef]` mit `data(…)` und `template(…)`, die erlaubten Schlüssel der Zuordnung und das Vorgabeprofil in `settings_defaults.rs`; die Prüfung des Abschnitts ruft `export_profiles::validate_profiles` und prüft die eigenen `options`, die Vorgabe `exportProfiles` kommt in die Standardwerte des Abschnitts.
 2. **Contracts:** `ExportProfile.extend({ options })`, die Quellen als `ExportSourceInfo[]`, Platzhalter, Vorgabeprofil und das Feld `exportProfiles` im Einstellungsschema des Moduls; Quellen und Vorgabe müssen zu Rust passen (ein Integrationstest vergleicht die Vorgabe mit der Antwort des Servers).
