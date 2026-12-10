@@ -1,20 +1,25 @@
 import { expect, login, test } from '../../../../e2e/support';
 
 /**
- * The commander creates a cost notice for a chargeable incident, adds material, issues it and cancels it again
- * (so the demo data stays reusable).
+ * The commander assesses a released false alarm as chargeable while creating the cost notice (reason, legal ground), adds
+ * material, issues it and cancels it again (so the demo data stays reusable).
  */
-test('cost notice from a chargeable incident', async ({ browser }) => {
+test('cost notice for an incident released for billing', async ({ browser }) => {
   const page = await login(browser, 'commander');
   await page.goto('/cost-recovery/candidates');
-  await expect(page.getByRole('heading', { name: 'Kostenpflichtige Einsätze', level: 1 })).toBeVisible();
-  // A free chargeable incident, otherwise a draft left by an earlier run.
-  const create = page.getByRole('button', { name: 'Bescheid erstellen' }).first();
+  await expect(page.getByRole('heading', { name: 'Einsätze zur Abrechnung', level: 1 })).toBeVisible();
+  // A false alarm of a fire alarm system without notice, otherwise a draft left by an earlier run.
+  const create = page.getByRole('row').filter({ hasText: 'BMA' }).getByRole('button', { name: 'Bescheid erstellen' }).first();
   const draft = page.getByRole('row').filter({ hasText: 'Entwurf' }).getByRole('button', { name: 'Öffnen' }).first();
   await expect(create.or(draft).first()).toBeVisible();
-  if (await create.isVisible()) await create.click();
-  else await draft.click();
+  if (await create.isVisible()) {
+    await create.click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel(/Kostenpflichtig, weil/).fill('E2E: Fehlalarm der Brandmeldeanlage');
+    await dialog.getByRole('button', { name: 'Bescheid erstellen' }).click();
+  } else await draft.click();
   await expect(page.getByRole('heading', { name: /Kostenbescheid KE-\d{4}-\d{3}/, level: 1 })).toBeVisible();
+  await expect(page.getByText('Kostenpflicht', { exact: true })).toBeVisible();
   await expect(page.getByText('Entwurf', { exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Bezeichnung' }).first()).toHaveValue(/Personal/);
 

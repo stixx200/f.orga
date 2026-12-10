@@ -75,8 +75,8 @@ pub fn register_lists() {
 
 fn register_without_notice() {
     let name = json!({
-        "de": "Kostenpflichtige Einsätze ohne Bescheid",
-        "en": "Chargeable incidents without notice"
+        "de": "Zur Abrechnung freigegebene Einsätze ohne Bescheid",
+        "en": "Incidents released for billing without notice"
     });
     let columns = json!([
         col("date", "Datum", "Date", None, None),
@@ -95,7 +95,11 @@ fn register_without_notice() {
             let candidates = load_candidates(&auth.db.pool, &from, &to).await?;
             let rows: Vec<Value> = candidates
                 .into_iter()
-                .filter(|c| c.get("noticeId").and_then(Value::as_str).is_none())
+                .filter(|c| {
+                    c.get("noticeId").and_then(Value::as_str).is_none()
+                        && c.get("released").and_then(Value::as_bool).unwrap_or(false)
+                        && c.get("assessment").and_then(Value::as_str) != Some("declined")
+                })
                 .map(|c| {
                     let released = c.get("released").and_then(Value::as_bool).unwrap_or(false);
                     json!({
@@ -328,8 +332,10 @@ fn register_fire_alarms() {
                 let alarms: Vec<_> = candidates
                     .into_iter()
                     .filter(|c| {
-                        c.get("suggestedOffense").and_then(Value::as_str)
-                            == Some("fire-alarm-system")
+                        // As before: only incidents assessed as chargeable.
+                        c.get("assessment").and_then(Value::as_str) == Some("chargeable")
+                            && c.get("suggestedOffense").and_then(Value::as_str)
+                                == Some("fire-alarm-system")
                     })
                     .collect();
                 let mut order: Vec<String> = Vec::new();

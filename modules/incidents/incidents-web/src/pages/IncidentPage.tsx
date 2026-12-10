@@ -1,4 +1,4 @@
-import { Autocomplete, Button, Checkbox, Group, Loader, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from '@mantine/core';
+import { Button, Checkbox, Group, Loader, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from '@mantine/core';
 import { useQueries } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -74,27 +74,22 @@ function EditIncidentDialog({ incident, onClose }: { incident: Incident; onClose
   );
 }
 
-/** Costs and notes of the whole incident; the commander (`incidents.costs`) enters them, everyone else reads them. */
+/**
+ * Notes on the costs of the whole incident; the commander (`incidents.costs`) enters them, everyone else reads them.
+ * Whether the incident is chargeable is not assessed here but in cost recovery, with the notice.
+ */
 function CostsPanel({ incident, editable }: { incident: Incident; editable: boolean }) {
   const { t } = useTranslation('incidents');
   const { t: common } = useTranslation('common');
-  const localized = useLocalized();
-  const { data: settings } = useSettings();
-  // Ready-made reasons of the settings in the UI language; the field stays free text.
-  const reasonPresets = (settings?.chargeableReasons ?? []).map((reason) => localized(reason));
-  const [form, setForm] = useState(() => ({ chargeable: incident.chargeable, chargeableReason: incident.chargeableReason, notes: incident.notes }));
-  const changed = form.chargeable !== incident.chargeable || form.chargeableReason !== incident.chargeableReason || form.notes !== incident.notes;
-  const save = useAction(() => send<Incident>('PUT', `incidents/incidents/${incident.id}/costs`, { ...form, version: incident.version }), {
+  const [notes, setNotes] = useState(incident.notes);
+  const save = useAction(() => send<Incident>('PUT', `incidents/incidents/${incident.id}/costs`, { notes, version: incident.version }), {
     success: t('incident.costsSaved'),
     invalidate: [keys.incidents],
   });
   if (!editable) {
     return (
       <Panel title={t('incident.costs')}>
-        <Stack gap={4}>
-          <Text size="sm">{incident.chargeable ? `${t('incident.chargeable')}${incident.chargeableReason ? ` – ${incident.chargeableReason}` : ''}` : '–'}</Text>
-          {incident.notes && <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}><Text span c="dimmed">{t('incident.notes')}: </Text>{incident.notes}</Text>}
-        </Stack>
+        <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{incident.notes || '–'}</Text>
       </Panel>
     );
   }
@@ -102,11 +97,9 @@ function CostsPanel({ incident, editable }: { incident: Incident; editable: bool
     <Panel title={t('incident.costs')}>
       <Stack gap="sm">
         <Text size="xs" c="dimmed">{t('incident.costsHint')}</Text>
-        <Switch label={t('incident.chargeable')} checked={form.chargeable} onChange={(e) => { const checked = e.currentTarget.checked; setForm((f) => ({ ...f, chargeable: checked })); }} />
-        {form.chargeable && <Autocomplete label={t('incident.chargeableReason')} description={reasonPresets.length ? t('incident.chargeableReasonHint') : undefined} data={reasonPresets} limit={30} maxDropdownHeight={240} required error={form.chargeable && !form.chargeableReason.trim() ? t('incident.reasonRequired') : undefined} value={form.chargeableReason} onChange={(value) => setForm((f) => ({ ...f, chargeableReason: value }))} />}
-        <Textarea label={t('incident.notes')} value={form.notes} onChange={(e) => { const value = e.currentTarget.value; setForm((f) => ({ ...f, notes: value })); }} autosize minRows={2} />
+        <Textarea label={t('incident.notes')} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
         <Group justify="flex-end">
-          <Button loading={save.isPending} disabled={!changed || (form.chargeable && !form.chargeableReason.trim())} onClick={() => save.mutate(undefined)}>{common('actions.save')}</Button>
+          <Button loading={save.isPending} disabled={notes === incident.notes} onClick={() => save.mutate(undefined)}>{common('actions.save')}</Button>
         </Group>
       </Stack>
     </Panel>
@@ -393,7 +386,7 @@ export function IncidentPage() {
         {extensionsOf('incidents.incident.sections')
           .filter((e) => !e.permission || can(session, e.permission))
           .map(({ module, component: Section }) => (
-            <Section key={module} incidentId={incident.id} chargeable={incident.chargeable} disabled={!can(session, COSTS)} />
+            <Section key={module} incidentId={incident.id} />
           ))}
       </SimpleGrid>
       {editing && <EditIncidentDialog incident={incident} onClose={() => setEditing(false)} />}

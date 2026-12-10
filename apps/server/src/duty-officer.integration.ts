@@ -271,9 +271,8 @@ describe('EvD reports', () => {
     const { version } = (await get(`/incidents/incidents/${created.id}`).expect(200)).body;
     await put(`/incidents/incidents/${created.id}/statistics`, { statistics: { mainType: 'false-alarm', falseAlarmType: 'fire-alarm-system' }, version }).expect(200);
     await save(evd, { times: { alarmedAt: T('10:00'), returnedAt: T('11:10') }, situation: 'BMA', actions: 'Einsatzleitung', personnel: [{ personId: ids.jonas, vehicleId: ids.elw }] }, officer).then((r) => expect(r.status).toBe(200));
-    await put(`/incidents/incidents/${created.id}/costs`, { chargeable: true, chargeableReason: 'Täuschungsalarm BMA' }).expect(200);
 
-    const notice = (await post('/cost-recovery/notices', { incidentId: created.id }).expect(201)).body;
+    const notice = (await post('/cost-recovery/notices', { incidentId: created.id, chargeableReason: 'Täuschungsalarm BMA' }).expect(201)).body;
     expect(notice.positions.map((p: { label: string }) => p.label)).toEqual(expect.arrayContaining(['Personal Musterstadt (1 Person)', 'Personal EvD (1 Person)']));
     // The command vehicle of the duty officer is billed as well.
     expect(notice.positions.some((p: { kind: string; vehicleId: string | null }) => p.kind === 'vehicle' && p.vehicleId === ids.elw)).toBe(true);

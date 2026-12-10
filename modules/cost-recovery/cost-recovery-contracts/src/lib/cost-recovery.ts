@@ -81,12 +81,35 @@ export const ReminderSettings = z.object({
 });
 export type ReminderSettings = z.infer<typeof ReminderSettings>;
 
+/** Ready-made reason for a chargeable incident (the assessment of the notice); whoever prepares the notice picks one, the text of the UI language is stored as the reason. */
+export const ChargeableReason = z.object({
+  de: z.string().trim().min(1).max(200),
+  en: z.string().trim().min(1).max(200),
+});
+export type ChargeableReason = z.infer<typeof ChargeableReason>;
+
+export const MAX_CHARGEABLE_REASONS = 30;
+
+/** Default presets (cost recovery by statute, e.g. § 34 FwG Baden-Württemberg); stored settings without the key use them. */
+export const DEFAULT_CHARGEABLE_REASONS: ChargeableReason[] = [
+  { de: 'Täuschungsalarm / unbegründeter Alarm einer Brandmeldeanlage', en: 'Deceptive alarm / unfounded alarm of a fire alarm system' },
+  { de: 'Fehlalarm durch technischen Defekt einer Brandmeldeanlage', en: 'False alarm caused by a technical defect of a fire alarm system' },
+  { de: 'Verursacher bekannt (z. B. Verkehrsunfall, Ölspur)', en: 'Responsible party known (e.g. traffic accident, oil trace)' },
+  { de: 'Fahrzeugbrand durch Verschulden des Halters', en: 'Vehicle fire caused by the fault of the keeper' },
+  { de: 'Brandsicherheitswache', en: 'Fire watch' },
+  { de: 'Einsatz nach vorsätzlich oder grob fahrlässig verursachter Gefahr', en: 'Operation after a danger caused intentionally or by gross negligence' },
+  { de: 'Hilfeleistung im Gefahrgutfall', en: 'Assistance in a hazardous materials incident' },
+  { de: 'Missbräuchlich ausgelöster Alarm', en: 'Alarm triggered improperly' },
+];
+
 /**
  * Settings section `cost-recovery.general`. Everything state-specific (legal grounds, vehicle rates, legal basis,
  * regulation, legal remedy) starts empty and is taken over explicitly, e.g. from the Baden-Württemberg template.
  */
 export const CostRecoverySettings = z.object({
   offenses: z.array(Offense).default([]),
+  /** Ready-made reasons offered for the assessment of an incident when the notice is created (free text stays possible). */
+  chargeableReasons: z.array(ChargeableReason).max(MAX_CHARGEABLE_REASONS).default(DEFAULT_CHARGEABLE_REASONS),
   vehicleRates: z.array(VehicleRate).default([]),
   /** Hourly rates per person from the local statute; empty until entered. */
   personnelRates: z.array(PersonnelRate).default([]),
@@ -320,7 +343,7 @@ export const NoticeIncident = z.object({
   location: z.string(),
   chargeableReason: z.string(),
   notes: z.string(),
-  /** The incident is still marked chargeable, and the incident is released for billing (all reports released, then the incident). */
+  /** The incident is assessed as chargeable, and released for billing (all reports released, then the incident). */
   chargeable: z.boolean(),
   released: z.boolean(),
   reports: z.array(
@@ -344,7 +367,29 @@ export const NoticeIncident = z.object({
 });
 export type NoticeIncident = z.infer<typeof NoticeIncident>;
 
-/** A chargeable incident with its notice, if any. */
+/** Assessment of an incident (`GET /cost-recovery/incidents/:incidentId/assessment`); `chargeable` is `null` until someone assessed it. */
+export const IncidentAssessment = z.object({
+  chargeable: z.boolean().nullable(),
+  reason: z.string(),
+  setBy: z.string().nullable(),
+  setAt: z.string().nullable(),
+  /** Preselected legal ground (key of an offense), used for the notice. */
+  offenseKey: z.string().nullable(),
+  /** A notice is in effect: the assessment stays as it is. */
+  locked: z.boolean(),
+});
+export type IncidentAssessment = z.infer<typeof IncidentAssessment>;
+
+/**
+ * Assessment of an incident by whoever prepares the notice (`PUT /cost-recovery/incidents/:incidentId/assessment`):
+ * chargeable needs a reason; `offenseKey` absent = unchanged, `null` = clear.
+ */
+export const AssessmentInput = z
+  .object({ chargeable: z.boolean(), chargeableReason: z.string().trim().max(1000).default(''), offenseKey: z.string().nullable().optional() })
+  .refine((a) => !a.chargeable || a.chargeableReason.length > 0, { message: 'Reason required', path: ['chargeableReason'] });
+export type AssessmentInput = z.input<typeof AssessmentInput>;
+
+/** Incident released for billing (or already assessed), with its assessment and notice, if any. */
 export const Candidate = z.object({
   incidentId: z.uuid(),
   dispatchNumber: z.string(),
@@ -352,7 +397,9 @@ export const Candidate = z.object({
   alarmedAt: z.string(),
   location: z.string(),
   object: z.string(),
-  /** Reason from the costs of the incident. */
+  /** `chargeable`/`declined`: assessed in cost recovery; `null`: not assessed yet. */
+  assessment: z.enum(['chargeable', 'declined']).nullable(),
+  /** Reason of the assessment. */
   chargeableReason: z.string(),
   /** The incident is released for billing. */
   released: z.boolean(),

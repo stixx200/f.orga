@@ -79,8 +79,9 @@ async fn special_reasons(pool: &PgPool, incident_ids: &[String]) -> Result<HashM
         casualties.extend(from_parties);
     }
     let rows = sqlx::query(
-        r#"select id::text as id, chargeable, retention_special, statistics
-           from incidents.incident where id::text = any($1)"#,
+        r#"select i.id::text as id, retention_special, statistics,
+                  exists (select 1 from cost_recovery.incident_assessment a where a.incident_id = i.id::text and a.chargeable) as chargeable
+           from incidents.incident i where i.id::text = any($1)"#,
     )
     .bind(incident_ids)
     .fetch_all(pool)
@@ -386,6 +387,11 @@ pub async fn anonymize_incidents(pool: &PgPool, ids: &[String]) -> Result<u64, s
             .bind(&location)
             .execute(pool)
             .await?;
+            // The reason of the assessment (cost recovery) names the cause of the incident like the notes do.
+            sqlx::query("update cost_recovery.incident_assessment set reason = '' where incident_id = $1")
+                .bind(&id)
+                .execute(pool)
+                .await?;
         }
         if !report_ids.is_empty() {
             sqlx::query(
@@ -522,6 +528,7 @@ pub async fn delete_incidents(pool: &PgPool, ids: &[String]) -> Result<u64, sqlx
             .bind(part)
             .execute(pool)
             .await?;
+        crate::incident_assessment::delete_for(&mut *pool.acquire().await?, part).await?;
         duty_officer_incident_dependent(pool, part, "delete").await?;
         // Nest `EquipmentRetention` dependent: ids = incident ids ∪ report ids.
         let mut usage_ids: Vec<String> = part.to_vec();

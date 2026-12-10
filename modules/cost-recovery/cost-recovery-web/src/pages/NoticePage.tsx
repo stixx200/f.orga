@@ -9,6 +9,7 @@ import { api, apiUrl, can, formatDate, formatDateTime, formatMoney, localDate, s
 import { ActionBar, ConfirmDialog, DataTable, EmptyState, Notice as Hint, PageHeader, Panel, ResponsiveDialog, useAction } from '@forga/web-ui';
 import { ISSUE, keys, REFUND, useAddressBook, useCostSettings, useNotice, WRITE } from '../api';
 import { NoticeStatusBadge } from '../parts';
+import { AssessmentPanel } from './AssessmentPanel';
 import { IncidentDrawer } from './IncidentDrawer';
 
 type Form = Pick<Notice, 'offenseKey' | 'debtors' | 'positions' | 'reasoning' | 'remedy' | 'cashReference'>;
@@ -325,6 +326,7 @@ function NoticeView({ notice, showIncident, onToggleIncident }: { notice: Notice
       {notice.amendedBy && <Hint kind="info">{t('notice.amendedBy')} <Link to={`/cost-recovery/notices/${notice.amendedBy.id}`}>{notice.amendedBy.number}</Link></Hint>}
       {notice.paidOn && <Hint kind="done">{t('notice.paidOn', { date: formatDate(notice.paidOn, i18n.language) })}</Hint>}
       <Payments notice={notice} writable={can(session, WRITE)} />
+      <AssessmentPanel incidentId={notice.incidentId} editable={beforeIssue && can(session, WRITE)} />
       <Editor form={form} setForm={setForm} notice={notice} editable={editable} />
       {editable && (
         <ActionBar info={dirty ? t('notice.unsaved') : t('notice.editHint')}>

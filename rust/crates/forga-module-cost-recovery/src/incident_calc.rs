@@ -83,7 +83,6 @@ pub struct IncidentForCostRecovery {
     pub location: String,
     pub object: String,
     pub false_alarm_type: Option<String>,
-    pub chargeable: bool,
     pub released: bool,
     pub compensation_kind: String,
     pub reports: Vec<ReportData>,
@@ -260,7 +259,7 @@ pub async fn load_incident(pool: &PgPool, incident_id: &str) -> ApiResult<Incide
     let id = Uuid::parse_str(incident_id).map_err(|_| unknown())?;
 
     let incident = sqlx::query(
-        r#"select i.id, i.dispatch_number, i.alarm_keyword, i.alarmed_at, i.location, i.chargeable,
+        r#"select i.id, i.dispatch_number, i.alarm_keyword, i.alarmed_at, i.location,
                   i.statistics, i.billing_released_at, k.false_alarm_type, k.compensation_kind, k.main_type
            from incidents.incident i
            left join incidents.alarm_keyword k on k.key = i.alarm_keyword
@@ -399,7 +398,6 @@ pub async fn load_incident(pool: &PgPool, incident_id: &str) -> ApiResult<Incide
         location: location_text,
         object,
         false_alarm_type,
-        chargeable: incident.get("chargeable"),
         released,
         compensation_kind: incident
             .get::<Option<String>, _>("compensation_kind")

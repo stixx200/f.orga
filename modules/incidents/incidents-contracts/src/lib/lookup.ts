@@ -10,6 +10,7 @@ import type { FalseAlarmType, MainType } from './statistics.js';
 export const INCIDENTS_LOOKUP = 'incidents.Lookup';
 
 export interface ChargeableIncident {
+  /** Incident released for billing, the starting point of cost recovery (the assessment as chargeable is made there). */
   incidentId: string;
   dispatchNumber: string;
   alarmKeyword: string;
@@ -25,8 +26,6 @@ export interface ChargeableIncident {
   releaseLevel: 'none' | 'compensation' | 'billing';
   /** Departments with a report (reports of brigade-wide units are not listed here, but count for the release). */
   departmentIds: string[];
-  /** Why the incident is chargeable, from the costs of the incident. */
-  chargeableReason: string;
 }
 
 export interface IncidentForCostRecovery extends ChargeableIncident {
@@ -114,7 +113,7 @@ export interface PersonalIncident {
 }
 
 export interface IncidentsLookup {
-  /** Chargeable incidents in the period (alarm date, Europe/Berlin). */
+  /** Incidents released for billing in the period (alarm date, Europe/Berlin); cost recovery assesses them itself. */
   chargeable(from: string, to: string): Promise<ChargeableIncident[]>;
   /** Newest incidents the person is recorded on, at most 15. */
   recentForPerson(personId: string): Promise<PersonalIncident[]>;

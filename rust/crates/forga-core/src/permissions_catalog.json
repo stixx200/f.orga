@@ -221,8 +221,8 @@
   {
     "id": "incidents.costs",
     "name": {
-      "de": "Kosten und Bemerkungen des Einsatzes eintragen",
-      "en": "Enter costs and notes of incidents"
+      "de": "Bemerkungen zu den Kosten des Einsatzes eintragen",
+      "en": "Enter notes on the costs of incidents"
     },
     "scope": "brigade"
   },

@@ -33,6 +33,7 @@ pub mod history;
 pub mod history_api;
 pub mod image_metadata;
 pub mod import_lookups;
+pub mod incident_assessment;
 pub mod import_normalize;
 pub mod import_parse;
 pub mod import_run;

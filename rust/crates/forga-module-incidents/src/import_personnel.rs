@@ -1214,12 +1214,10 @@ async fn run_personnel(
             // A released report is locked; a draft stays editable in f.orga.
             let locked = locks_on_import(source_status);
 
-            // Chargeable applies to the whole incident; one department's report marking it is enough.
+            // The source marks the incident chargeable: cost recovery gets a pre-mark (never overwritten, never
+            // removed); the reason is given when the notice is prepared.
             if yes(f("chargeable")) {
-                sqlx::query(r#"update incidents.incident set chargeable = true, version = version + $2 where id = $1"#)
-                    .bind(incident_id)
-                    .bind(if incident_created { 0 } else { 1 })
-                    .execute(&mut *tx)
+                forga_core::incident_assessment::pre_mark_chargeable(&mut *tx, &actor, &incident_id.to_string(), "Import")
                     .await
                     .map_err(internal)?;
             }

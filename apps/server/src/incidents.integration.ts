@@ -136,19 +136,21 @@ describe('incidents and reports', () => {
     expect(report.body).not.toHaveProperty('statistics');
   });
 
-  it('keeps costs and notes once for the whole incident, entered by the commander', async () => {
+  it('keeps the notes on the costs once for the whole incident, entered by the commander; chargeability is assessed in cost recovery', async () => {
     const incident = (await get(`/incidents/incidents/${ids.incident}`).expect(200)).body;
-    expect(incident).toMatchObject({ chargeable: false, chargeableReason: '', notes: '' });
-    // Group leaders write reports, but the costs are the commander's.
-    await put(`/incidents/incidents/${ids.incident}/costs`, { chargeable: true }, writer).expect(403);
-    const saved = await put(`/incidents/incidents/${ids.incident}/costs`, { chargeable: true, chargeableReason: 'Verursacher bekannt', notes: 'Rechnung an Halter', version: incident.version }).expect(200);
-    expect(saved.body).toMatchObject({ chargeable: true, chargeableReason: 'Verursacher bekannt', notes: 'Rechnung an Halter' });
-    await put(`/incidents/incidents/${ids.incident}/costs`, { chargeable: false, version: incident.version }).expect(409);
+    expect(incident).toMatchObject({ notes: '' });
+    expect(incident).not.toHaveProperty('chargeable');
+    expect(incident).not.toHaveProperty('chargeableReason');
+    // Group leaders write reports, but the notes on the costs are the commander's.
+    await put(`/incidents/incidents/${ids.incident}/costs`, { notes: 'x' }, writer).expect(403);
+    const saved = await put(`/incidents/incidents/${ids.incident}/costs`, { notes: 'Rechnung an Halter', version: incident.version }).expect(200);
+    expect(saved.body).toMatchObject({ notes: 'Rechnung an Halter' });
+    await put(`/incidents/incidents/${ids.incident}/costs`, { notes: 'alt', version: incident.version }).expect(409);
     // The reports carry no costs of their own.
     const report = (await get(`/incidents/reports/${ids.ahornfeldReport}`, ahornfeldWriter).expect(200)).body;
     expect(report).not.toHaveProperty('chargeable');
     expect(report).not.toHaveProperty('notes');
-    await put(`/incidents/incidents/${ids.incident}/costs`, { chargeable: false, version: saved.body.version }).expect(200);
+    await put(`/incidents/incidents/${ids.incident}/costs`, { notes: '', version: saved.body.version }).expect(200);
   });
 
   it('computes compensation and checks personnel against the other report of the incident', async () => {
@@ -794,9 +796,8 @@ describe('review fixes', () => {
     expect(result.body).toEqual({ released: [musterstadt.id], failed: [{ reportId: ahornfeld.id, code: 'incidents.invalidTransition' }] });
 
     // Cost recovery only counts incidents released for billing.
-    const { version } = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: '', version }).expect(400);
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Brandmeldeanlage', version }).expect(200);
+    await put(`/cost-recovery/incidents/${incident.id}/assessment`, { chargeable: true, chargeableReason: '' }).expect(400);
+    await put(`/cost-recovery/incidents/${incident.id}/assessment`, { chargeable: true, chargeableReason: 'Brandmeldeanlage' }).expect(200);
     await del(`/incidents/reports/${ahornfeld.id}`).expect(204);
     const find = async () => ((await get('/cost-recovery/candidates?from=2026-09-15&to=2026-09-15')).body as { incidentId: string }[]).find((c) => c.incidentId === incident.id);
     expect(await find()).toMatchObject({ released: false, releaseLevel: 'compensation' });
@@ -898,33 +899,6 @@ describe('review fixes', () => {
     const crew = (await get(`/incidents/reports/${incident.reports[0].id}/previous-crew?vehicleId=${ids.lf}`, writer).expect(200)).body;
     expect(crew).toMatchObject({ alarmedAt: expect.stringContaining('2026-09-15'), personnel: expect.arrayContaining([{ personId: ids.max, function: null }]) });
     expect((await get(`/incidents/reports/${incident.reports[0].id}/previous-crew?vehicleId=${ids.tsf}`, writer).expect(200)).body.personnel).toEqual([]);
-  });
-
-  it('offers preset reasons for chargeable incidents in the settings and accepts preset and custom reasons', async () => {
-    const stored = (await get('/core/settings/incidents.general').expect(200)).body;
-    expect(stored.chargeableReasons.length).toBeGreaterThanOrEqual(5);
-    expect(stored.chargeableReasons[0]).toEqual({ de: expect.any(String), en: expect.any(String) });
-    const base = { homeMunicipalities: ['Musterstadt'] };
-    const reasons = [{ de: 'Brandsicherheitswache', en: 'Fire watch' }, { de: 'Verursacher bekannt', en: 'Responsible party known' }];
-    const saved = (await put('/core/settings/incidents.general', { ...base, chargeableReasons: reasons }).expect(200)).body;
-    expect(saved.chargeableReasons).toEqual(reasons);
-    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons).toEqual(reasons);
-    const entry = { de: 'Grund', en: 'Reason' };
-    await put('/core/settings/incidents.general', { ...base, chargeableReasons: Array.from({ length: 31 }, () => entry) }).expect(400);
-    await put('/core/settings/incidents.general', { ...base, chargeableReasons: [{ de: 'x'.repeat(201), en: 'ok' }] }).expect(400);
-    await put('/core/settings/incidents.general', { ...base, chargeableReasons: [{ de: '', en: 'ok' }] }).expect(400);
-    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons).toEqual(reasons);
-
-    // The stored reason is plain text: a preset text and an own text work alike, an empty one is refused.
-    const incident = (await post('/incidents/incidents', { dispatchNumber: '2026-900009', alarmKeyword: 'B1', alarmedAt: '2026-09-17T08:00:00+02:00', departmentIds: [ids.musterstadt] }).expect(201)).body;
-    const preset = await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: reasons[0].de, version: incident.version }).expect(200);
-    expect(preset.body.chargeableReason).toBe('Brandsicherheitswache');
-    const custom = await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Eigene Begründung des Einsatzleiters', version: preset.body.version }).expect(200);
-    expect(custom.body.chargeableReason).toBe('Eigene Begründung des Einsatzleiters');
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: '  ', version: custom.body.version }).expect(400);
-
-    await put('/core/settings/incidents.general', base).expect(200);
-    expect((await get('/core/settings/incidents.general').expect(200)).body.chargeableReasons.length).toBeGreaterThanOrEqual(5);
   });
 
   it('starts without compensation rates; the example rates are a template', async () => {
@@ -1400,7 +1374,7 @@ describe('release of the incident', () => {
 
     // No report changes: it cannot be unlocked and none is added. Costs and notes of the incident stay open.
     const { version } = (await get(`/incidents/incidents/${incident.id}`).expect(200)).body;
-    await put(`/incidents/incidents/${incident.id}/costs`, { chargeable: true, chargeableReason: 'Brandmeldeanlage', version }).expect(200);
+    await put(`/incidents/incidents/${incident.id}/costs`, { notes: 'Notiz zu den Kosten', version }).expect(200);
     expect((await post(`/incidents/reports/${musterstadt.id}/unlock`, { reason: 'x' }).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
     expect((await post(`/incidents/incidents/${incident.id}/reports`, { departmentId: ids.ahornfeld }).expect(409)).body.code).toBe('incidents.incidentBillingReleased');
     const audit = (await get('/core/audit')).body as { action: string; details: { dispatchNumber?: string; reason?: string } }[];

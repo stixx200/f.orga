@@ -611,7 +611,7 @@ describe('review findings in modules', () => {
     );
   });
 
-  it('shows the chosen offense of an incident only to readers of the incident', async () => {
+  it('shows the assessment of an incident only to readers of cost notices', async () => {
     await post('/incidents/keywords/templates/bw', {}).expect(201);
     const incident = (
       await post('/incidents/incidents', {
@@ -621,11 +621,9 @@ describe('review findings in modules', () => {
         departmentIds: [ids.department],
       }).expect(201)
     ).body.id as string;
-    await get(`/cost-recovery/incidents/${incident}/offense`).expect(200);
-    await get(`/cost-recovery/incidents/${incident}/offense`, member).expect(
-      404,
-    );
-    await get('/cost-recovery/incidents/kein-einsatz/offense').expect(404);
+    await get(`/cost-recovery/incidents/${incident}/assessment`).expect(200);
+    await get(`/cost-recovery/incidents/${incident}/assessment`, member).expect(403);
+    await get('/cost-recovery/incidents/kein-einsatz/assessment').expect(404);
   });
 });
 

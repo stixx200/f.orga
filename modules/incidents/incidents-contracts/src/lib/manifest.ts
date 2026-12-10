@@ -32,7 +32,7 @@ export const INCIDENTS_MANIFEST = {
     },
     {
       id: 'incidents.costs',
-      name: { de: 'Kosten und Bemerkungen des Einsatzes eintragen', en: 'Enter costs and notes of incidents' },
+      name: { de: 'Bemerkungen zu den Kosten des Einsatzes eintragen', en: 'Enter notes on the costs of incidents' },
       scope: 'brigade',
     },
     // Health data (Art. 9 GDPR): "injured"/"killed" in the personnel of a report, only after the second factor.

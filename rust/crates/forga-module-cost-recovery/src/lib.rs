@@ -51,6 +51,7 @@ pub fn register_history() {
     forga_core::history_api::register_permission("cost_recovery.notice", "cost-recovery.read");
     forga_core::history_api::register_permission("cost_recovery.address_book", "cost-recovery.write");
     forga_core::history_api::register_permission("cost_recovery.incident_offense", "cost-recovery.read");
+    forga_core::history_api::register_permission(forga_core::incident_assessment::ENTITY, "cost-recovery.read");
 }
 
 use axum::Router;
