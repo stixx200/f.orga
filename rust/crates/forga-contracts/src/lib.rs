@@ -79,6 +79,8 @@ pub struct SessionResponse {
     pub elevated_until: Option<String>,
     pub mfa: MfaStatus,
     pub current: SessionCurrent,
+    /// The request came with an API token (service or personal access token), not with a session.
+    pub via_token: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

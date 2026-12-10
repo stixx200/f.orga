@@ -511,16 +511,7 @@ pub async fn execute(db: &Db, config: &Config, runners: &ImportRunners, saved: &
     json["eventCount"] = json!(table.rows.len());
     if !flags.dry_run {
         let listed: Vec<&String> = deleted_uids.iter().take(MAX_AUDITED_DELETIONS).collect();
-        let _ = sqlx::query(
-            r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-               values ($1, now(), $2, $3, 'imports.applied', $4)"#,
-        )
-        .bind(Uuid::now_v7())
-        .bind(actor.id.to_string())
-        .bind(actor.impersonator_id())
-        .bind(json!({ "profile": profile_id, "source": { "module": "core" }, "scheduled": flags.scheduled, "savedImport": saved.id.to_string(), "counts": counts, "deleted": listed }))
-        .execute(&db.pool)
-        .await;
+        let _ = crate::auth::audit_for(&db.pool, &actor, "imports.applied", json!({ "profile": profile_id, "source": { "module": "core" }, "scheduled": flags.scheduled, "savedImport": saved.id.to_string(), "counts": counts, "deleted": listed })).await;
     }
     Outcome { status: status_of(error_count), counts, errors, result: Some(json) }
 }
@@ -898,18 +889,7 @@ struct SavedBody {
 }
 
 async fn audit(pool: &PgPool, user: &AuthedUser, action: &str, details: Value) -> ApiResult<()> {
-    sqlx::query(
-        r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-           values ($1, now(), $2, $3, $4, $5)"#,
-    )
-    .bind(Uuid::now_v7())
-    .bind(user.id.to_string())
-    .bind(user.impersonator_id())
-    .bind(action)
-    .bind(details)
-    .execute(pool)
-    .await?;
-    Ok(())
+    crate::auth::audit_for(pool, user, action, details).await
 }
 
 /// The mapping (only fields of the profile, only calendar columns, required fields mapped) and the options (only known).

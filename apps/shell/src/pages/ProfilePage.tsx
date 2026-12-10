@@ -1,8 +1,9 @@
 import { Button, Checkbox, Group, PasswordInput, SimpleGrid, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import type { Deadline, LocalizedText, Session } from '@forga/core-contracts';
-import { api, send, SESSION_QUERY_KEY, useLocalized, useTranslation } from '@forga/web-sdk';
+import { api, can, send, SESSION_QUERY_KEY, useLocalized, useTranslation } from '@forga/web-sdk';
 import { LanguageSwitch, Notice, notifySuccess, PageHeader, Panel, useAction } from '@forga/web-ui';
 import { MfaPanel } from '../auth/StepUp';
 import { ImpersonationsPanel } from '../privacy/Impersonations';
@@ -189,6 +190,16 @@ export function ProfilePage({ session, modules }: { session: Session; modules: L
         </Panel>
         <MfaPanel session={session} />
         <HiddenTasksPanel session={session} modules={modules} />
+        {can(session, 'core.tokens.personal') && (
+          <Panel title={t('personalTokens.link')}>
+            <Stack gap="sm">
+              <Text size="sm">{t('personalTokens.linkText')}</Text>
+              <Group justify="flex-end">
+                <Button component={Link} to="/profile/tokens" variant="default">{t('personalTokens.open')}</Button>
+              </Group>
+            </Stack>
+          </Panel>
+        )}
         <DevicesPanel session={session} />
         <ImpersonationsPanel />
         {setup?.oidc && (

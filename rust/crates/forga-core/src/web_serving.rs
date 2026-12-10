@@ -131,8 +131,71 @@ pub fn express_redirect(location: &str) -> axum::response::Response {
 /// Header the middleware below sets for the handlers; anything the client sends under this name is dropped.
 pub const CLIENT_IP_HEADER: &str = "x-forga-client-ip";
 
-/// Express `req.ip`: the socket peer, or with a trusted proxy (`FORGA_TRUST_PROXY`) the first `X-Forwarded-For`
-/// entry. Without a trusted proxy a forwarded header from the client must never count (token address allow-lists).
+/// An address as plain text; an IPv4 address mapped into IPv6 (`::ffff:a.b.c.d`, also in hex form) becomes IPv4.
+pub fn normalize_ip(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v4| v4.to_string()).unwrap_or_else(|| v6.to_string()),
+        other => other.to_string(),
+    }
+}
+
+/// Whether `ip` is a trusted proxy address by the value of `FORGA_TRUST_PROXY`: a comma separated list of `loopback`,
+/// `linklocal`, `uniquelocal`, addresses and networks (like Express). A number counts hops and is handled elsewhere.
+fn trusted_proxy(setting: &str, ip: std::net::IpAddr) -> bool {
+    let text = normalize_ip(ip);
+    let mut entries: Vec<String> = Vec::new();
+    for part in setting.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match part {
+            "loopback" => entries.extend(["127.0.0.0/8".to_string(), "::1/128".to_string()]),
+            "linklocal" => entries.extend(["169.254.0.0/16".to_string(), "fe80::/10".to_string()]),
+            "uniquelocal" => entries.extend(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"].map(str::to_string)),
+            other => entries.push(other.to_string()),
+        }
+    }
+    crate::auth::address_matches(&text, &entries)
+}
+
+/// The client address (Express `req.ip` with `trust proxy`). Without `FORGA_TRUST_PROXY` it is the socket peer and a
+/// forwarded header never counts. With a number `n` the last `n` entries of `X-Forwarded-For` come from the `n` trusted
+/// proxies in front of f.orga, so the client is the entry `n` from the right (the leftmost one when the chain is
+/// shorter). With addresses or names the peer must be a trusted proxy; then the entries are read from the right and the
+/// first one that is not a trusted proxy is the client. An entry a client wrote itself at the left never decides.
+pub fn client_address(setting: Option<&str>, peer: std::net::IpAddr, forwarded_for: Option<&str>) -> String {
+    /// What an address nobody can read becomes: it matches no allow-list entry (fail closed).
+    const UNKNOWN: &str = "unknown";
+    let Some(setting) = setting.map(str::trim).filter(|s| !s.is_empty()) else {
+        return normalize_ip(peer);
+    };
+    let entries: Vec<&str> = forwarded_for.unwrap_or("").split(',').map(str::trim).filter(|e| !e.is_empty()).collect();
+    if entries.is_empty() {
+        return normalize_ip(peer);
+    }
+    // Entries are read from the right, the side the proxies of the operator write; one that cannot be read ends the
+    // search with an unknown address, never with a fall back to the proxy.
+    let read = |entry: &str| entry.parse::<std::net::IpAddr>().ok();
+    if let Ok(hops) = setting.parse::<usize>() {
+        if hops == 0 {
+            return normalize_ip(peer);
+        }
+        let entry = entries[entries.len().saturating_sub(hops)];
+        return read(entry).map(normalize_ip).unwrap_or_else(|| UNKNOWN.to_string());
+    }
+    if !trusted_proxy(setting, peer) {
+        return normalize_ip(peer);
+    }
+    for entry in entries.iter().rev() {
+        let Some(ip) = read(entry) else {
+            return UNKNOWN.to_string();
+        };
+        if !trusted_proxy(setting, ip) {
+            return normalize_ip(ip);
+        }
+    }
+    read(entries[0]).map(normalize_ip).unwrap_or_else(|| UNKNOWN.to_string())
+}
+
+/// Express `req.ip`: see `client_address`. Without a trusted proxy a forwarded header from the client must never count
+/// (token address allow-lists).
 pub async fn client_ip_middleware(
     axum::extract::State(auth): axum::extract::State<crate::auth::AuthState>,
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
@@ -140,18 +203,25 @@ pub async fn client_ip_middleware(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     request.headers_mut().remove(CLIENT_IP_HEADER);
-    let forwarded = if auth.config.trust_proxy.is_some() {
-        request
-            .headers()
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
+    // Every header line counts, in order: a client could send a second line to hide the first.
+    // A line that cannot be read (bytes outside plain text) makes the address unknown, never the address of the proxy.
+    let mut readable = true;
+    let lines: Vec<&str> = request
+        .headers()
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| {
+            let text = v.to_str().ok();
+            readable &= text.is_some();
+            text
+        })
+        .collect();
+    let forwarded_for = (!lines.is_empty()).then(|| lines.join(", "));
+    let ip = if auth.config.trust_proxy.is_some() && !readable {
+        "unknown".to_string()
     } else {
-        None
+        client_address(auth.config.trust_proxy.as_deref(), peer.ip(), forwarded_for.as_deref())
     };
-    let ip = forwarded.unwrap_or_else(|| peer.ip().to_string());
     if let Ok(value) = axum::http::HeaderValue::from_str(&ip) {
         request.headers_mut().insert(CLIENT_IP_HEADER, value);
     }
@@ -257,4 +327,50 @@ pub async fn docs_placeholder(
 ) -> Result<axum::response::Response, crate::error::ForgaError> {
     crate::guard::require_user(&auth, &jar, &headers).await?;
     Err(crate::error::ForgaError::not_found())
+}
+
+#[cfg(test)]
+mod client_address_tests {
+    use super::client_address;
+    use std::net::IpAddr;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn without_a_trusted_proxy_the_header_never_counts() {
+        assert_eq!(client_address(None, ip("203.0.113.9"), Some("1.2.3.4")), "203.0.113.9");
+        assert_eq!(client_address(Some(""), ip("203.0.113.9"), Some("1.2.3.4")), "203.0.113.9");
+    }
+
+    #[test]
+    fn a_spoofed_leftmost_entry_does_not_decide() {
+        // The client sends `X-Forwarded-For: 10.0.0.5`; the proxy appends the real address.
+        assert_eq!(client_address(Some("loopback"), ip("127.0.0.1"), Some("10.0.0.5, 203.0.113.9")), "203.0.113.9");
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("10.0.0.5, 203.0.113.9")), "203.0.113.9");
+        assert_eq!(client_address(Some("2"), ip("127.0.0.1"), Some("10.0.0.5, 203.0.113.9, 192.168.1.2")), "203.0.113.9");
+        assert_eq!(client_address(Some("uniquelocal"), ip("172.18.0.2"), Some("8.8.8.8, 198.51.100.4, 10.1.1.1")), "198.51.100.4");
+    }
+
+    #[test]
+    fn a_peer_that_is_no_trusted_proxy_is_the_client() {
+        assert_eq!(client_address(Some("loopback"), ip("203.0.113.9"), Some("1.2.3.4")), "203.0.113.9");
+        assert_eq!(client_address(Some("10.0.0.0/8"), ip("192.0.2.1"), Some("1.2.3.4")), "192.0.2.1");
+    }
+
+    #[test]
+    fn mapped_addresses_become_ipv4_and_a_broken_header_is_ignored() {
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("::ffff:203.0.113.9")), "203.0.113.9");
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("::ffff:cb00:7109")), "203.0.113.9");
+        assert_eq!(client_address(None, ip("::ffff:127.0.0.1"), None), "127.0.0.1");
+        // An entry that cannot be read is an unknown address, never the proxy.
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("not-an-address")), "unknown");
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("garbage")), "unknown");
+        assert_eq!(client_address(Some("loopback"), ip("127.0.0.1"), Some("198.51.100.4, garbage")), "unknown");
+        // Garbage to the left of the client address does not matter.
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("garbage, 203.0.113.9")), "203.0.113.9");
+        // Two header lines count as one chain (joined in order).
+        assert_eq!(client_address(Some("1"), ip("127.0.0.1"), Some("10.0.0.5, 203.0.113.9")), "203.0.113.9");
+    }
 }

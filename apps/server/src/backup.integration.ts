@@ -393,6 +393,9 @@ describe('backup', { timeout: 120_000 }, () => {
     expect(users.some((u) => u.username === 'spaeter')).toBe(false);
     const audit = (await get('/core/audit?action=backup.restored').expect(200)).body as { details: { previousDatabase: string } }[];
     expect(audit[0].details.previousDatabase).toBe(before);
+    // Personal access tokens of the backup end with the restore; service tokens stay as they are.
+    expect(typeof (audit[0].details as unknown as { personalTokensRevoked: number }).personalTokensRevoked).toBe('number');
+    expect(await test.sql(`select 1 from core.api_token where kind = 'personal' and revoked_at is null`)).toHaveLength(0);
     const list = (await get('/backup/backups').expect(200)).body as Entry[];
     expect(list.find((e) => e.trigger === 'safety')).toMatchObject({ status: 'ok' });
     const status = await get('/backup/status').expect(200);

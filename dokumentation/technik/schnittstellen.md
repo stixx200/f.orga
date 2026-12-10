@@ -4,7 +4,7 @@ Alle Pfade liegen unter `/api`.
 
 **Anmeldung.** Sofern nicht als „offen“ markiert, braucht jeder Endpunkt eine Anmeldung:
 - per Sitzungs-Cookie `forga_session`, bei ändernden Methoden zusätzlich mit dem Header `x-forga: 1`,
-- oder per `Authorization: Bearer forga_…`.
+- oder per `Authorization: Bearer forga_…` (Service-Token eines technischen Benutzers) bzw. `Authorization: Bearer forga_pat_…` (persönliches Zugriffstoken eines Benutzers: Rechte des Benutzers ∩ Bereiche des Tokens, nie Verwaltung und Sicherheit; [Architektur](architektur.md#api-tokens)). Mit einem persönlichen Token sind `/core/users`, `/core/roles`, `/core/tokens`, `/core/me/*`, `/core/settings`, der zweite Faktor, Passwort, Profil, Anmeldung und `/backup`, `/privacy` gesperrt (`403` `auth.tokenForbidden`).
 
 **Rechte.** Die Spalte „Recht“ nennt die Berechtigung, die der Aufrufer in mindestens einer Abteilung braucht. Berechtigungen mit `stepUp` (alle `core.*`-Verwaltungsrechte, `masterdata.persons.sensitive`, `respiratory-protection.examinations`, `privacy.manage`, `backup.manage`) und die Überweisungsdateien und Abrechnungen der Entschädigung verlangen zusätzlich eine mit dem zweiten Faktor bestätigte Sitzung ([Step-up](datenschutz.md#zweiter-faktor-bei-sensiblen-daten-step-up)); API-Tokens bekommen solche Rechte nicht.
 
@@ -61,12 +61,16 @@ Alle Pfade liegen unter `/api`.
 | `PUT` | `/core/roles/:id` | `core.roles.manage` | Rolle ändern. Hinzugefügte Rechte muss der Verwalter selbst haben (`users.roleWider`); ein aktiver Administrator muss bleiben (`users.lastAdministrator`) |
 | `POST` | `/core/roles/:id/apply-template` | `core.roles.manage` | Standardrolle auf ihre Vorlage zurücksetzen; gleiche Prüfungen wie beim Ändern |
 | `DELETE` | `/core/roles/:id` | `core.roles.manage` | Rolle löschen, nur innerhalb der eigenen Rechte. Ein aktiver Administrator muss bleiben (`users.lastAdministrator`). |
-| `GET` | `/core/tokens` | `core.tokens.manage` | API-Tokens ohne Klartext, mit `recipient`, `purpose`, `allowedAddresses` |
+| `GET` | `/core/tokens` | `core.tokens.manage` | API-Tokens ohne Klartext, mit `kind` (`service` oder `personal`), bei persönlichen Tokens `ownerId`/`ownerName`, `recipient`, `purpose`, `allowedAddresses` |
 | `GET` | `/core/me/sessions` | angemeldet (Sitzung, keine Impersonation) | Eigene Sitzungen („Angemeldete Geräte“, `MySession[]`) |
 | `DELETE` | `/core/me/sessions/:id` | angemeldet | Anderes Gerät abmelden (`auth.sessionCurrent`, `auth.sessionNotFound`) |
 | `POST` | `/core/me/sessions/end-others` | angemeldet | Alle anderen Sitzungen beenden; Antwort `{ ended }` |
 | `POST` | `/core/tokens` | `core.tokens.manage` | Token anlegen (`ApiTokenInput` mit `name`, `recipient`, `purpose`, `scopes`, `expiresOn` (Pflicht, höchstens 2 Jahre), optional `allowedAddresses`). Die Antwort enthält den Klartext genau einmal. Fehler: `tokens.unknownScopes`, `tokens.coreScopes` (keine `core.*`-Bereiche), `tokens.scopesWider` (`403`, Bereich fehlt dem Ersteller), `tokens.expiryInPast`, `tokens.expiryTooLate`, `tokens.addressInvalid` |
-| `DELETE` | `/core/tokens/:id` | `core.tokens.manage` | Token widerrufen (`204`) |
+| `DELETE` | `/core/tokens/:id` | `core.tokens.manage` | Token widerrufen (`204`); ein Service-Token sperrt auch seinen technischen Benutzer, ein persönliches Token nie das Konto |
+| `GET` | `/core/me/tokens` | angemeldet (Sitzung, kein Token) | Eigene persönliche Zugriffstoken (Metadaten, `inactiveScopes` für Bereiche ohne Wirkung) |
+| `GET` | `/core/me/tokens/scopes` | `core.tokens.personal` (Sitzung) | Bereiche, die der Benutzer wählen darf: seine Rechte ohne die Verbotsliste (`PersonalTokenScope[]`) |
+| `POST` | `/core/me/tokens` | `core.tokens.personal` (Sitzung, keine Impersonation; bestätigt mit zweitem Faktor nur bei `security.personalTokensRequireStepUp` und eingeschaltetem zweiten Faktor) | Persönliches Zugriffstoken anlegen (`PersonalTokenInput`: `name`, `scopes` als genaue Berechtigungs-IDs, optional `expiresOn` (Standard 90, höchstens 365 Tage), `allowedAddresses`). Antwort `201` mit dem Klartext `token` genau einmal. Fehler: `auth.stepUpRequired`, `tokens.unknownScopes`, `tokens.forbiddenScopes`, `tokens.scopesWider`, `tokens.expiryInPast`, `tokens.personalExpiryTooLate`, `tokens.addressInvalid`, `tokens.personalLimit` (`409`), `tokens.impersonation` |
+| `DELETE` | `/core/me/tokens/:id` | angemeldet (Sitzung) | Eigenes persönliches Token widerrufen (`204`); fremde `404` |
 | `GET` | `/core/settings/:section` | angemeldet; `smtp`, `oidc`, `retention`, `reminders`, `security` und die Abschnitte `privacy.*` des Moduls Datenschutz nur Verwalter (`privacy.*` nur `privacy.manage`) | Einstellungsabschnitt ohne geheime Felder und ohne Felder nur für Verwalter (z. B. `training.general.feedToken`), `null` wenn unvollständig |
 | `PUT` | `/core/settings/:section` | `core.settings.manage` bzw. `<modul>.settings.manage`; Abschnitte mit eigenen Verwaltern (`SettingsAccess.managers`) nur diese | Einstellungsabschnitt speichern. `privacy.texts` nur über `/privacy/texts/:key`, `privacy.activities` nur über `/privacy/register/…` (`settings.dedicatedEndpoint`) |
 | `POST` | `/core/settings/oidc/test` | `core.settings.manage` | Konfiguration des OIDC-Anbieters laden; Antwort `{ issuer, redirectUri }`. Fehler: `auth.oidcDiscoveryFailed` (`502`), `auth.oidcIncomplete`, `auth.oidcNoPublicUrl` |

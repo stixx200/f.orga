@@ -164,12 +164,13 @@ pub async fn propagate_granted_templates(pool: &PgPool) -> ApiResult<u64> {
         } else {
             sqlx::query(
                 r#"insert into core.module (id, active, granted_templates, updated_at)
-                   values ($1, true, $2, now())
+                   values ($1, $3, $2, now())
                    on conflict (id) do update
                    set granted_templates = excluded.granted_templates, updated_at = excluded.updated_at"#,
             )
             .bind(module_id)
             .bind(&granted_json)
+            .bind(crate::modules_api::default_active(module_id))
             .execute(pool)
             .await?;
         }

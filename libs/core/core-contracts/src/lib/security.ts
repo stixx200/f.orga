@@ -10,6 +10,7 @@ export const CORE_PERMISSIONS = [
   { id: 'core.modules.manage', name: { de: 'Module verwalten', en: 'Manage modules' }, scope: 'brigade', stepUp: true },
   { id: 'core.settings.manage', name: { de: 'Einstellungen verwalten', en: 'Manage settings' }, scope: 'brigade', stepUp: true },
   { id: 'core.tokens.manage', name: { de: 'API-Tokens verwalten', en: 'Manage API tokens' }, scope: 'brigade', stepUp: true },
+  { id: 'core.tokens.personal', name: { de: 'Persönliche Zugriffstoken anlegen', en: 'Create personal access tokens' }, scope: 'department' },
   { id: 'core.audit.read', name: { de: 'Audit-Log lesen', en: 'Read audit log' }, scope: 'brigade', stepUp: true },
   { id: 'core.retention.manage', name: { de: 'Aussonderung bearbeiten (Archiv anbieten, Fristablauf ausführen)', en: 'Process retention (offer to the archive, execute expiry)' }, scope: 'brigade', stepUp: true },
   { id: 'core.data.export', name: { de: 'Vollexport und Auskunft (DSGVO)', en: 'Full export and data access requests' }, scope: 'brigade', stepUp: true },
@@ -36,17 +37,19 @@ export const CORE_ROLE_TEMPLATES: RoleTemplate[] = [
     key: 'commander',
     name: { de: 'Kommandant', en: 'Commander' },
     description: { de: 'Fachlich alles, Berichte freigeben', en: 'All business functions, release reports' },
-    permissions: ['core.audit.read'],
+    permissions: ['core.audit.read', 'core.tokens.personal'],
   },
   {
     key: 'department-commander',
     name: { de: 'Abteilungskommandant', en: 'Department commander' },
     description: { de: 'Personen und Berichte der Abteilung', en: 'Persons and reports of the department' },
+    permissions: ['core.tokens.personal'],
   },
   {
     key: 'group-leader',
     name: { de: 'Gruppenführer', en: 'Group leader' },
     description: { de: 'Einsatzberichte schreiben', en: 'Write incident reports' },
+    permissions: ['core.tokens.personal'],
   },
   {
     key: 'course-coordinator',
@@ -55,21 +58,25 @@ export const CORE_ROLE_TEMPLATES: RoleTemplate[] = [
       de: 'Lehrgangsvormerkungen und -anmeldungen planen, Teilnahmen eintragen',
       en: 'Plan course nominations and registrations, record attendances',
     },
+    permissions: ['core.tokens.personal'],
   },
   {
     key: 'breathing-apparatus-officer',
     name: { de: 'Atemschutzgerätewart', en: 'Breathing apparatus officer' },
+    permissions: ['core.tokens.personal'],
   },
-  { key: 'equipment-officer', name: { de: 'Gerätewart', en: 'Equipment officer' } },
+  { key: 'equipment-officer', name: { de: 'Gerätewart', en: 'Equipment officer' }, permissions: ['core.tokens.personal'] },
   {
     key: 'member',
     name: { de: 'Mitglied', en: 'Member' },
     description: { de: 'Eigene Daten, Nachweise, Entschuldigungen, Mängelmeldung', en: 'Own data, records, excuses, defect reports' },
+    permissions: ['core.tokens.personal'],
   },
   {
     key: 'administration',
     name: { de: 'Verwaltung / Kasse', en: 'Administration / treasury' },
     description: { de: 'Entschädigungen, Listen, Statistik', en: 'Compensation, lists, statistics' },
+    permissions: ['core.tokens.personal'],
   },
 ];
 
@@ -145,6 +152,8 @@ export const Session = z.object({
     hiddenTasks: HiddenTasks,
   }),
   permissions: z.record(z.string(), Grant),
+  /** The request came with an API token, not with a session (a personal access token is no session either). */
+  viaToken: z.boolean().optional(),
   /** Set while an administrator acts as this user (impersonation). */
   impersonator: z.object({ id: z.string(), displayName: z.string(), endsAt: z.string() }).nullable(),
   /** Held permissions that only take effect while the session is confirmed with the second factor (step-up). */
@@ -363,11 +372,68 @@ export const ApiTokenInput = z.object({
 });
 export type ApiTokenInput = z.input<typeof ApiTokenInput>;
 
+/** Personal access tokens end after at most this many days; without a day in the request this many. */
+export const PERSONAL_TOKEN_MAX_DAYS = 365;
+export const PERSONAL_TOKEN_DEFAULT_DAYS = 90;
+/** Active personal access tokens per user. */
+export const PERSONAL_TOKEN_LIMIT = 10;
+/** Right to create personal access tokens. */
+export const PERSONAL_TOKENS_PERMISSION = 'core.tokens.personal';
+
+/**
+ * Personal access token of a user (e.g. for an AI assistant): acts as the user with his rights as of now, reduced to the
+ * scopes. Never administration and security (`core.*`, backup, privacy, step-up permissions); only exact permission IDs.
+ * Creating needs a session confirmed with the second factor.
+ */
+export const PersonalTokenInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  scopes: z.array(z.string()).min(1),
+  /** Last day the token works (Europe/Berlin); left out = 90 days, at most 365 days ahead (`tokens.expiryTooLate`). */
+  expiresOn: z.iso.date().optional(),
+  /** Only requests from these addresses or networks are accepted; empty = any address. */
+  allowedAddresses: z.array(AllowedAddress).max(20).default([]),
+});
+export type PersonalTokenInput = z.input<typeof PersonalTokenInput>;
+
+/** A permission the user may name as a scope of a personal access token (held by him and allowed for tokens). */
+export const PersonalTokenScope = z.object({ id: z.string(), name: LocalizedText, scope: z.enum(['brigade', 'department']) });
+export type PersonalTokenScope = z.infer<typeof PersonalTokenScope>;
+
+/**
+ * Scopes that only read, an explicit list (no guessing from the name): preselected when creating a personal access token.
+ * Everything else, writing scopes and anything that is not listed here, is chosen on purpose and marked as writing.
+ */
+export const READ_ONLY_SCOPES: readonly string[] = [
+  'masterdata.self',
+  'masterdata.persons.read',
+  'masterdata.persons.directory',
+  'training.self',
+  'training.read',
+  'incidents.self',
+  'incidents.reports.read',
+  'incidents.statistics',
+  'equipment.read',
+  'respiratory-protection.self',
+  'respiratory-protection.read',
+  'compensation.self',
+  'clothing.self',
+  'clothing.read',
+  'cost-recovery.read',
+  'duty-officer.read',
+  'promotions.read',
+];
+export const isReadOnlyScope = (id: string): boolean => READ_ONLY_SCOPES.includes(id);
+
 export const ApiToken = z.object({
   id: z.string(),
   name: z.string(),
-  recipient: z.string(),
-  purpose: z.string(),
+  /** `service`: token of a technical user for another system; `personal`: personal access token of a real user. */
+  kind: z.enum(['service', 'personal']).default('service'),
+  /** Owner of a personal access token (administrators see all of them, metadata only). */
+  ownerId: z.string().nullable().optional(),
+  ownerName: z.string().nullable().optional(),
+  recipient: z.string().default(''),
+  purpose: z.string().default(''),
   allowedAddresses: z.array(z.string()),
   scopes: z.array(z.string()),
   prefix: z.string(),

@@ -30,6 +30,7 @@ async fn export_all(auth: &AuthState, user: &AuthedUser) -> ApiResult<Value> {
             json!({
                 "id": t.get("id"),
                 "name": t.get("name"),
+                "kind": t.get("kind"),
                 "scopes": t.get("scopes"),
                 "prefix": t.get("prefix"),
                 "createdAt": t.get("createdAt"),

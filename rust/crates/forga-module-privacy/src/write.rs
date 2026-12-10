@@ -132,18 +132,7 @@ pub(crate) async fn audit(
     action: &str,
     details: Value,
 ) -> ApiResult<()> {
-    sqlx::query(
-        r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-           values ($1, now(), $2, $3, $4, $5)"#,
-    )
-    .bind(Uuid::now_v7())
-    .bind(user_id)
-    .bind(impersonator_id)
-    .bind(action)
-    .bind(details)
-    .execute(pool)
-    .await?;
-    Ok(())
+    forga_core::auth::audit_raw(pool, user_id, impersonator_id, action, details).await
 }
 
 /// Nest `AccessLog.record` via shared `forga_core::access_log` (impersonator as reader, own data skipped).

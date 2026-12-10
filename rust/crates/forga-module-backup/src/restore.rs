@@ -258,6 +258,12 @@ pub async fn bootstrap(auth: &AuthState) -> ApiResult<()> {
                 None,
             );
             let _ = sqlx::query("delete from core.session").execute(pool).await;
+            // The backup holds the personal access tokens of its time: they end with the restore (service tokens stay).
+            let revoked = sqlx::query("update core.api_token set revoked_at = now() where kind = 'personal' and revoked_at is null")
+                .execute(pool)
+                .await
+                .map(|r| r.rows_affected())
+                .unwrap_or(0);
             insert_restore_record(pool, &finished).await?;
             let mut details = json!({
                 "fileName": finished.file_name,
@@ -265,6 +271,7 @@ pub async fn bootstrap(auth: &AuthState) -> ApiResult<()> {
                 "safetyFileName": finished.safety_file_name,
                 "previousDatabase": finished.previous_database,
                 "method": finished.method,
+                "personalTokensRevoked": revoked,
             });
             if let (Some(reason), Some(obj)) = (&finished.real_data_reason, details.as_object_mut()) {
                 obj.insert("realDataReason".into(), json!(reason));

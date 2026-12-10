@@ -54,6 +54,14 @@
     "stepUp": true
   },
   {
+    "id": "core.tokens.personal",
+    "name": {
+      "de": "Persönliche Zugriffstoken anlegen",
+      "en": "Create personal access tokens"
+    },
+    "scope": "department"
+  },
+  {
     "id": "core.audit.read",
     "name": {
       "de": "Audit-Log lesen",

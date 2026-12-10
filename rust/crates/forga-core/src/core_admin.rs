@@ -14,13 +14,13 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::auth::{AuthState, AuthedUser, RoleGrantInput, API_TOKEN_PREFIX, SESSION_COOKIE};
+use crate::auth::{AuthState, AuthedUser, RoleGrantInput, SESSION_COOKIE};
 use crate::core_reads::user_dtos;
 use crate::error::{ApiResult, ForgaError};
 use crate::guard::{require_csrf, require_csrf_for, require_permission, require_user};
 use crate::history::{self, HistoryActor, HistoryParent};
 use crate::mail::{self, Mail};
-use crate::password::{generate_secret, hash_password, hash_secret, verify_password};
+use crate::password::{hash_password, hash_secret, verify_password};
 use crate::password_policy::assert_password_allowed;
 use crate::password_reset::{
     self, assert_email_free, invite, invite_existing, invalidate_links,
@@ -721,6 +721,14 @@ async fn update_user(
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        // A password reset by an administrator or a lock ends the personal access tokens of the user.
+        sqlx::query(
+            r#"update core.api_token set revoked_at = coalesce(revoked_at, now())
+               where user_id = $1 and kind = 'personal'"#,
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     }
     assign_roles(&mut tx, &history_actor, id, &roles).await?;
     let list_changed = match directory_switch {
@@ -731,9 +739,12 @@ async fn update_user(
         // No old local password that would work again after a later switch back; open links to set one are void.
         sqlx::query(r#"update core."user" set password_hash = null where id = $1"#).bind(id).execute(&mut *tx).await?;
         invalidate_links(&mut tx, id).await?;
+        crate::personal_tokens::revoke_all_in(&mut tx, id).await?;
     }
     if email_changed || password.is_some() || !active {
         invalidate_links(&mut tx, id).await?;
+        // Address, password and lock are credentials of the account: personal access tokens end with a change.
+        crate::personal_tokens::revoke_all_in(&mut tx, id).await?;
     }
     let remaining: i64 = sqlx::query_scalar(
         r#"select count(*)::bigint from core.role_assignment a
@@ -1100,6 +1111,8 @@ async fn reset_mfa(
     if removed == 0 {
         return Err(ForgaError::bad_request("auth.mfaNotEnrolled"));
     }
+    // A reset of the second factor (lost device) ends the personal access tokens as well.
+    crate::personal_tokens::revoke_all(&auth.db.pool, id).await?;
     sqlx::query(r#"delete from core.session where user_id = $1"#)
         .bind(id)
         .execute(&auth.db.pool)
@@ -1604,9 +1617,14 @@ fn token_dto(row: &sqlx::postgres::PgRow) -> Value {
     let iso = |at: Option<chrono::DateTime<Utc>>| {
         at.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
     };
+    let personal = row.get::<String, _>("kind") == "personal";
     json!({
         "id": row.get::<Uuid, _>("id").to_string(),
         "name": row.get::<String, _>("name"),
+        "kind": if personal { "personal" } else { "service" },
+        // The owner of a personal access token (the real user); a service token belongs to its technical user.
+        "ownerId": personal.then(|| row.get::<Uuid, _>("user_id").to_string()),
+        "ownerName": personal.then(|| row.get::<String, _>("owner_name")),
         "recipient": row.get::<String, _>("recipient"),
         "purpose": row.get::<String, _>("purpose"),
         "allowedAddresses": row.get::<Value, _>("allowed_addresses"),
@@ -1628,16 +1646,18 @@ async fn list_tokens(
     let user = require_user(&auth, &jar, &headers).await?;
     require_permission(&auth, &user, TOKENS_MANAGE).await?;
     let rows = sqlx::query(
-        r#"select id, name, recipient, purpose, allowed_addresses, scopes, prefix,
-                  created_at, expires_at, last_used_at, revoked_at
-           from core.api_token order by created_at desc"#,
+        r#"select t.id, t.name, t.recipient, t.purpose, t.allowed_addresses, t.scopes, t.prefix,
+                  t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.kind, t.user_id,
+                  u.display_name as owner_name
+           from core.api_token t join core."user" u on u.id = t.user_id
+           order by t.created_at desc"#,
     )
     .fetch_all(&auth.db.pool)
     .await?;
     Ok(Json(Value::Array(rows.iter().map(token_dto).collect())))
 }
 
-fn valid_address_entry(entry: &str) -> bool {
+pub(crate) fn valid_address_entry(entry: &str) -> bool {
     let entry = entry.trim();
     let (address, prefix) = match entry.split_once('/') {
         Some((a, p)) => (a, Some(p)),
@@ -1762,7 +1782,7 @@ async fn create_token(
     let expires_at = berlin_day_end(expires_on)?;
     let user_id = Uuid::now_v7();
     let token_id = Uuid::now_v7();
-    let plain = format!("{API_TOKEN_PREFIX}{}", generate_secret());
+    let plain = crate::personal_tokens::new_service_token();
     let prefix = plain.chars().take(12).collect::<String>();
     let history_actor = HistoryActor::from(&actor);
     let mut tx = auth.db.pool.begin().await?;
@@ -1810,9 +1830,11 @@ async fn create_token(
     )
     .await?;
     let row = sqlx::query(
-        r#"select id, name, recipient, purpose, allowed_addresses, scopes, prefix,
-                  created_at, expires_at, last_used_at, revoked_at
-           from core.api_token where id = $1"#,
+        r#"select t.id, t.name, t.recipient, t.purpose, t.allowed_addresses, t.scopes, t.prefix,
+                  t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.kind, t.user_id,
+                  u.display_name as owner_name
+           from core.api_token t join core."user" u on u.id = t.user_id
+           where t.id = $1"#,
     )
     .bind(token_id)
     .fetch_one(&auth.db.pool)
@@ -1832,11 +1854,26 @@ async fn revoke_token(
     require_csrf_for(&actor, &headers)?;
     require_permission(&auth, &actor, TOKENS_MANAGE).await?;
     let id = Uuid::parse_str(&id).map_err(|_| ForgaError::not_found())?;
-    let row = sqlx::query(r#"select user_id, revoked_at from core.api_token where id = $1"#)
+    let row = sqlx::query(r#"select user_id, kind from core.api_token where id = $1"#)
         .bind(id)
         .fetch_optional(&auth.db.pool)
         .await?
         .ok_or_else(ForgaError::not_found)?;
+    // A personal access token belongs to a real user: revoking it ends the token, never the account.
+    if row.get::<String, _>("kind") == "personal" {
+        sqlx::query(r#"update core.api_token set revoked_at = coalesce(revoked_at, now()) where id = $1"#)
+            .bind(id)
+            .execute(&auth.db.pool)
+            .await?;
+        auth.audit(
+            "tokens.revoked",
+            json!({ "tokenId": id.to_string(), "kind": "personal" }),
+            Some(actor.id),
+            actor.impersonator.as_ref().map(|i| i.id),
+        )
+        .await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let user_id: Uuid = row.get("user_id");
     let history_actor = HistoryActor::from(&actor);
     let mut tx = auth.db.pool.begin().await?;
@@ -1986,6 +2023,7 @@ async fn update_profile(
                 .execute(&mut *tx)
                 .await?;
             invalidate_links(&mut tx, actor.id).await?;
+            crate::personal_tokens::revoke_all_in(&mut tx, actor.id).await?;
             history::record_updated_skipping(
                 &mut *tx,
                 &history_actor,
@@ -2106,6 +2144,11 @@ async fn change_password(
     sqlx::query(r#"delete from core.session where user_id = $1 and id <> $2"#)
         .bind(actor.id)
         .bind(&own)
+        .execute(&mut *tx)
+        .await?;
+    // A new password ends the personal access tokens (they were made with the old credentials).
+    sqlx::query(r#"update core.api_token set revoked_at = coalesce(revoked_at, now()) where user_id = $1 and kind = 'personal'"#)
+        .bind(actor.id)
         .execute(&mut *tx)
         .await?;
     sqlx::query(r#"update core.session set elevated_until = null where id = $1"#)

@@ -26,6 +26,7 @@ import {
 import { StartPage } from './pages/StartPage';
 
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const PersonalTokensPage = lazy(() => import('./pages/PersonalTokensPage').then((m) => ({ default: m.PersonalTokensPage })));
 const MyAreaPage = lazy(() => import('./pages/MyAreaPage').then((m) => ({ default: m.MyAreaPage })));
 const ListsPage = lazy(() => import('./pages/ListsPage').then((m) => ({ default: m.ListsPage })));
 const ScanPage = lazy(() => import('./pages/ScanPage').then((m) => ({ default: m.ScanPage })));
@@ -120,6 +121,7 @@ function Router({ active, session }: { active: ActiveModule[]; session: Session 
           children: [
             { index: true, element: <StartRoute session={session} /> },
             { path: 'profile', element: <ProfileRoute session={session} /> },
+            { path: 'profile/tokens', element: <PersonalTokensPage session={session} /> },
             { path: 'me', element: <MyAreaPage session={session} /> },
             { path: 'lists', element: <ListsRoute /> },
             { path: 'scan', element: <ScanPage /> },

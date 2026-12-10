@@ -55,6 +55,7 @@ pub mod password;
 pub mod password_policy;
 pub mod password_reset;
 pub mod permissions_catalog;
+pub mod personal_tokens;
 pub mod person_data;
 pub mod privacy;
 pub mod rate_limits;

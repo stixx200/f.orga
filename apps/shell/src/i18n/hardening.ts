@@ -37,6 +37,8 @@ export const hardeningDe = {
     idleOtherHint: 'Minuten ohne Bedienung, 5 bis 10080',
     allowRemember: '„Angemeldet bleiben“ anbieten',
     allowRememberHint: 'Nur für Konten ohne Verwaltungsrechte, höchstens 14 Tage, ohne Abmeldung bei Inaktivität.',
+    personalTokensStepUp: 'Zweiten Faktor für persönliche Zugriffstoken verlangen',
+    personalTokensStepUpHint: 'Das Anlegen eines persönlichen Zugriffstokens verlangt dann eine frische Bestätigung mit dem zweiten Faktor. Ohne eingeschalteten zweiten Faktor gibt es nichts zu bestätigen.',
   },
   users: {
     lockedSince: 'gesperrt seit {{date}}',
@@ -92,6 +94,8 @@ export const hardeningEn: typeof hardeningDe = {
     idleOtherHint: 'Minutes without input, 5 to 10080',
     allowRemember: 'Offer "stay signed in"',
     allowRememberHint: 'Only for accounts without administrative permissions, at most 14 days, no sign-out after inactivity.',
+    personalTokensStepUp: 'Require the second factor for personal access tokens',
+    personalTokensStepUpHint: 'Creating a personal access token then needs a fresh confirmation with the second factor. While the second factor is switched off there is nothing to confirm.',
   },
   users: {
     lockedSince: 'locked since {{date}}',

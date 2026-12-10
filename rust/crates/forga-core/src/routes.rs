@@ -361,6 +361,8 @@ async fn oidc_unlink(
         .bind(target_id)
         .execute(&mut *tx)
         .await?;
+    // Unlinking the municipal account changes how the user signs in: personal access tokens end.
+    crate::personal_tokens::revoke_all_in(&mut tx, target_id).await?;
     if history::record_updated_skipping(
         &mut *tx,
         &actor,

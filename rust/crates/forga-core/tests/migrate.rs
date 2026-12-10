@@ -67,7 +67,7 @@ async fn nest_record(db: &Scratch, names: &[&str]) {
 async fn empty_database_gets_the_baseline_and_runs_again_without_change() {
     let Some(db) = Scratch::new().await else { return };
     let first = run(&db.url()).await.expect("first run");
-    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 5, vec![1, 2, 3, 4, 5]));
+    assert_eq!((first.kind, first.version, first.applied.clone()), ("fresh", 6, vec![1, 2, 3, 4, 5, 6]));
     for schema in APPLICATION_SCHEMAS {
         assert_eq!(db.count(&format!("select count(*) from pg_namespace where nspname = '{schema}'")).await, 1, "{schema}");
     }
@@ -85,7 +85,7 @@ async fn empty_database_gets_the_baseline_and_runs_again_without_change() {
     assert_eq!(db.count("select count(*) from core.saved_import").await, 0);
     let second = run(&db.url()).await.expect("second run");
     assert_eq!((second.kind, second.applied.len()), ("current", 0));
-    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 5);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 6);
     db.drop_database().await;
 }
 
@@ -100,7 +100,7 @@ async fn existing_schedules_become_saved_imports_with_the_former_fixed_mapping()
     )
     .await;
     let report = run(&db.url()).await.expect("upgrade");
-    assert_eq!((report.kind, report.version, report.applied.clone()), ("upgraded", 5, vec![3, 4, 5]));
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("upgraded", 6, vec![3, 4, 5, 6]));
     let row: (String, String, bool, bool, String, i16, i16, String, bool) = sqlx::query_as(
         "select name, profile, schedule_enabled, delete_missing, rhythm, weekday, hour, url, mapping->>'title' = 'SUMMARY' from core.saved_import",
     )
@@ -149,7 +149,7 @@ async fn reports_released_for_billing_become_compensation_releases_and_complete_
     insert_incident(&db, "D-1", &["released-billing"], None).await;
     insert_incident(&db, "E-1", &[], None).await;
     let report = run(&db.url()).await.expect("upgrade");
-    assert_eq!((report.version, report.applied.clone()), (5, vec![5]));
+    assert_eq!((report.version, report.applied.clone()), (6, vec![5, 6]));
     assert_eq!(db.count("select count(*) from incidents.report where status = 'released-billing'").await, 0);
     assert_eq!(db.count("select count(*) from incidents.report where status = 'released-compensation'").await, 6);
     assert_eq!(db.count("select count(*) from incidents.report where status = 'review'").await, 1);
@@ -169,6 +169,35 @@ async fn reports_released_for_billing_become_compensation_releases_and_complete_
 }
 
 #[tokio::test]
+async fn personal_access_tokens_keep_the_service_tokens_and_give_standard_roles_the_right() {
+    let Some(db) = Scratch::new().await else { return };
+    run_with(&db.url(), &MIGRATIONS[..3], LEGACY_MIGRATIONS, APPLICATION_SCHEMAS).await.expect("state before");
+    for (id, key, permissions) in [
+        ("0190c0de-0000-7000-8000-000000000001", "'member'", r#"["masterdata.self"]"#),
+        ("0190c0de-0000-7000-8000-000000000002", "'administrator'", r#"["*"]"#),
+        ("0190c0de-0000-7000-8000-000000000003", "null", r#"["masterdata.self"]"#),
+    ] {
+        db.exec(&format!(
+            "insert into core.role (id, name, template_key, permissions) values ('{id}', '{{\"de\":\"R\",\"en\":\"R\"}}', {key}, '{permissions}')"
+        ))
+        .await;
+    }
+    db.exec("insert into core.\"user\" (id, username, display_name, technical, active, version) values ('0190c0de-0000-7000-8000-0000000000a1', 'svc', 'svc', true, true, 1)").await;
+    db.exec(
+        "insert into core.api_token (id, name, user_id, scopes, prefix, hash, created_at) values ('0190c0de-0000-7000-8000-0000000000b1', 'svc', '0190c0de-0000-7000-8000-0000000000a1', '[]', 'forga_abcdef', 'h', now())",
+    )
+    .await;
+    let report = run(&db.url()).await.expect("upgrade");
+    assert_eq!((report.kind, report.applied.clone()), ("upgraded", vec![4, 5, 6]));
+    // A role from a template gets the right; the administrator holds it through `*`; a custom role stays as it is.
+    assert_eq!(db.count("select count(*) from core.role where template_key = 'member' and permissions @> '[\"core.tokens.personal\"]'").await, 1);
+    assert_eq!(db.count("select count(*) from core.role where permissions @> '[\"core.tokens.personal\"]'").await, 1);
+    // The existing token stays a service token.
+    assert_eq!(db.count("select count(*) from core.api_token where kind = 'service'").await, 1);
+    db.drop_database().await;
+}
+
+#[tokio::test]
 async fn database_of_the_nest_server_is_taken_over_without_change() {
     let Some(db) = Scratch::new().await else { return };
     // The schema as the Nest migrations left it: baseline plus their record.
@@ -176,7 +205,7 @@ async fn database_of_the_nest_server_is_taken_over_without_change() {
     nest_record(&db, LEGACY_MIGRATIONS).await;
     let tables = db.count("select count(*) from pg_class where relkind = 'r'").await;
     let report = run(&db.url()).await.expect("takeover");
-    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 5, vec![1, 2, 3, 4, 5]));
+    assert_eq!((report.kind, report.version, report.applied.clone()), ("adopted", 6, vec![1, 2, 3, 4, 5, 6]));
     // The version table and the table of the second migration are new; the Nest record stays.
     assert_eq!(db.count("select count(*) from pg_class where relkind = 'r'").await, tables + 4);
     assert_eq!(db.count("select count(*) from public.forga_migrations").await, 18);
@@ -258,6 +287,6 @@ async fn parallel_starts_migrate_once() {
     let kinds: Vec<&str> = results.iter().map(|r| r.as_ref().expect("run").kind).collect();
     assert_eq!(kinds.iter().filter(|k| **k == "fresh").count(), 1, "{kinds:?}");
     assert_eq!(kinds.iter().filter(|k| **k == "current").count(), 3, "{kinds:?}");
-    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 5);
+    assert_eq!(db.count("select count(*) from public.forga_schema_migrations").await, 6);
     db.drop_database().await;
 }

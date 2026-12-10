@@ -135,15 +135,7 @@ async fn try_notify(auth: &AuthState, notification: &Notification<'_>) -> ApiRes
         if let Some(object) = details.as_object_mut() {
             object.insert("recipients".into(), json!(sent));
         }
-        sqlx::query(
-            r#"insert into core.audit (id, "timestamp", user_id, impersonator_id, action, details)
-               values ($1, now(), null, null, $2, $3)"#,
-        )
-        .bind(Uuid::now_v7())
-        .bind(notification.action)
-        .bind(details)
-        .execute(&auth.db.pool)
-        .await?;
+        crate::auth::audit_raw(&auth.db.pool, None, None, notification.action, details).await?;
     }
     Ok(sent.len())
 }

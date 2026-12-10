@@ -26,6 +26,8 @@ export const SecuritySettings = z.object({
   idleMinutesOther: z.number().int().min(5).max(7 * 24 * 60).default(8 * 60),
   /** „Angemeldet bleiben“ (at most 14 days, no idle logout) is offered to accounts without privileged permissions. */
   allowRemember: z.boolean().default(true),
+  /** Creating a personal access token needs a fresh second factor (only while the second factor is switched on). */
+  personalTokensRequireStepUp: z.boolean().default(false),
 });
 export type SecuritySettings = z.infer<typeof SecuritySettings>;
 

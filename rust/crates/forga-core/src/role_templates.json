@@ -46,7 +46,8 @@
       "info-terminal.*",
       "mp-feuer.*",
       "privacy.consents",
-      "personal.*"
+      "personal.*",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": [
       "equipment.read",
@@ -98,7 +99,8 @@
       "info-terminal.manage",
       "privacy.consents",
       "personal.read",
-      "personal.manage"
+      "personal.manage",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": [
       "masterdata.persons.directory"
@@ -130,7 +132,8 @@
       "equipment.defects.report",
       "clothing.self",
       "info-terminal.read",
-      "personal.read"
+      "personal.read",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": []
   },
@@ -153,7 +156,8 @@
       "training.read",
       "respiratory-protection.self",
       "compensation.self",
-      "clothing.self"
+      "clothing.self",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": [
       "training.read"
@@ -179,7 +183,8 @@
       "equipment.breathing.write",
       "equipment.breathing.inspect",
       "equipment.breathing.notify",
-      "clothing.self"
+      "clothing.self",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": [
       "training.read",
@@ -212,7 +217,8 @@
       "equipment.defects.report",
       "equipment.defects.notify",
       "equipment.settings.manage",
-      "clothing.self"
+      "clothing.self",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": [
       "equipment.read",
@@ -239,7 +245,8 @@
       "respiratory-protection.self",
       "compensation.self",
       "equipment.defects.report",
-      "clothing.self"
+      "clothing.self",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": []
   },
@@ -273,7 +280,8 @@
       "cost-recovery.*",
       "clothing.self",
       "duty-officer.read",
-      "duty-officer.roster.manage"
+      "duty-officer.roster.manage",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": [
       "training.read",
@@ -298,7 +306,8 @@
       "compensation.self",
       "equipment.defects.report",
       "clothing.*",
-      "masterdata.persons.read"
+      "masterdata.persons.read",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": []
   },
@@ -357,7 +366,8 @@
       "duty-officer.reports.write",
       "incidents.reports.read",
       "incidents.self",
-      "masterdata.persons.directory"
+      "masterdata.persons.directory",
+      "core.tokens.personal"
     ],
     "permissionsAllDepartments": [
       "incidents.reports.read",
