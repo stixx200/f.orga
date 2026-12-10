@@ -1393,7 +1393,7 @@ describe('release of the incident', () => {
   });
 });
 
-const costs = (version: number) => ({ chargeable: true, chargeableReason: 'Brandmeldeanlage', notes: 'Rechnung an Halter', version });
+const costs = (version: number) => ({ notes: 'Rechnung an Halter', version });
 
 /** An incident of its own hour with one released report. */
 const releasedIncident = async (dispatchNumber: string, hour: string) => {
@@ -1441,7 +1441,7 @@ describe('who releases and unlocks, and concurrent actions', () => {
 
     await post(`/incidents/incidents/${id}/billing-release`, {}).expect(200);
     incident = (await get(`/incidents/incidents/${id}`, commander).expect(200)).body;
-    expect(incident).toMatchObject({ costsEditable: false, retentionSpecialEditable: false, chargeable: true, notes: 'Rechnung an Halter', retentionSpecial: true });
+    expect(incident).toMatchObject({ costsEditable: false, retentionSpecialEditable: false, notes: 'Rechnung an Halter', retentionSpecial: true });
     expect((await put(`/incidents/incidents/${id}/costs`, { ...costs(incident.version), notes: 'Geändert' }, commander).expect(403)).body.code).toBe('incidents.billingReleasedReadOnly');
     expect((await put(`/incidents/incidents/${id}/retention`, { retentionSpecial: false, version: incident.version }, commander).expect(403)).body.code).toBe('incidents.billingReleasedReadOnly');
     expect((await get(`/incidents/incidents/${id}`, commander).expect(200)).body).toMatchObject({ notes: 'Rechnung an Halter', retentionSpecial: true });
