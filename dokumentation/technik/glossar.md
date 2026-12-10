@@ -238,6 +238,7 @@ Sonderdienste werden als Dienst erfasst, nicht als Einsatz. Für sie braucht es 
 | Datenbankrolle der Anwendung | `forga_app` (`docker/db/10-app-role.sh`, `FORGA_DB_APP_PASSWORD`) |
 | Inhaltsverzeichnis der Sicherung prüfen | `forbiddenEntries`, `BackupsService.readList`, Fehlercode `backup.dumpForbidden` |
 | Gesperrt seit | `core.user.locked_at`, `User.lockedAt`; Aufbewahrungskategorie `core.locked-accounts` |
+| MCP-Server, Werkzeug (Tool) | Modul `mcp` (`forga-module-mcp`), `POST /api/mcp`, `tools.rs`, Recht `mcp.use` |
 | Persönliches Zugriffstoken (eines Benutzers, z. B. für einen KI-Assistenten) | `core.api_token.kind = 'personal'`, `forga_pat_…`, `PersonalTokenInput`, Recht `core.tokens.personal`, `personal_tokens.rs` |
 | Service-Token (eines technischen Benutzers) | `core.api_token.kind = 'service'`, `forga_…`, `ApiTokenInput` |
 | Empfänger/System, Zweck, erlaubte Adressen eines API-Tokens | `ApiToken.recipient`, `purpose`, `allowedAddresses`; `tokenRecipientName`, Aufgabe `api-token-expiry` |

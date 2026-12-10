@@ -187,6 +187,18 @@ const MANIFESTS: &[Manifest] = &[
         kiosk_exposed: None,
     },
     Manifest {
+        id: "mcp",
+        name_de: "MCP-Server (KI-Assistenten)",
+        name_en: "MCP server (AI assistants)",
+        version: "0.1.0",
+        requires: &[],
+        optional: &["masterdata", "incidents", "training", "respiratory-protection", "equipment"],
+        remote: Some("mcp_web"),
+        exposed: Some("./Module"),
+        kiosk_path: None,
+        kiosk_exposed: None,
+    },
+    Manifest {
         id: "backup",
         name_de: "Datensicherung",
         name_en: "Backup",

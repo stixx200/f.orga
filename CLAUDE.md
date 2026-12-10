@@ -11,7 +11,7 @@
   - Offenes steht in GitHub Issues, nicht in einem `geplant/`-Ordner.
   - Fachbegriff ↔ Code-Begriff steht im Glossar in `dokumentation/technik/glossar.md`.
 - **Gestaltung:** Theme in `libs/web/web-ui`, Hinweise in `../Stil.md`.
-- **Modul-IDs:** `core`, `masterdata`, `incidents`, `training`, `respiratory-protection`, `compensation`, `equipment`, `cost-recovery`, `promotions`, `clothing`, `duty-officer`, `info-terminal`, `mp-feuer`, `backup`, `privacy`, `personal`.
+- **Modul-IDs:** `core`, `masterdata`, `incidents`, `training`, `respiratory-protection`, `compensation`, `equipment`, `cost-recovery`, `promotions`, `clothing`, `duty-officer`, `info-terminal`, `mp-feuer`, `backup`, `privacy`, `personal`, `mcp`.
   - Die ID ist Präfix der Berechtigungen und der API-Pfade (`/api/<id>/…`).
   - Das Datenbankschema heißt wie die ID, mit `_` statt `-`.
 - **Modulgrenzen:** Das Backend ist der Rust-Server (`rust/`, ein Crate je Modul). TypeScript gibt es für Frontend, Verträge und Werkzeuge. Module importieren voneinander nur `*-contracts`-Pakete. Verträge (Zod) liegen in `*-contracts` und werden vom Frontend und von den Integrationstests genutzt. Geprüft wird das mit `tools/module-boundaries.mjs` über die Nx-Tags `scope:*` und `type:*`.

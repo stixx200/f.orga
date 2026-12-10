@@ -34,6 +34,7 @@ export const MODULE_PORTS: Record<string, number> = {
   backup: 4213,
   privacy: 4214,
   personal: 4215,
+  mcp: 4216,
 };
 
 export const SERVER_PORT = 3000;

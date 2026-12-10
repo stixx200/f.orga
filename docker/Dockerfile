@@ -40,7 +40,7 @@ COPY e2e e2e
 COPY nx.json tsconfig.base.json tsconfig.json ./
 RUN corepack enable && pnpm install --frozen-lockfile
 ENV NX_DAEMON=false NX_NO_CLOUD=true
-RUN pnpm exec nx run-many -t build -p shell masterdata-web incidents-web training-web respiratory-protection-web compensation-web equipment-web cost-recovery-web promotions-web clothing-web duty-officer-web info-terminal-web mp-feuer-web backup-web privacy-web personal-web
+RUN pnpm exec nx run-many -t build -p shell masterdata-web incidents-web training-web respiratory-protection-web compensation-web equipment-web cost-recovery-web promotions-web clothing-web duty-officer-web info-terminal-web mp-feuer-web backup-web mcp-web privacy-web personal-web
 RUN mkdir -p /web/modules \
  && cp -r apps/shell/dist /web/shell \
  && for m in modules/*/*-web; do cp -r "$m/dist" "/web/modules/$(basename "$m" -web)"; done

@@ -917,6 +917,8 @@ export const en: typeof de = {
     addressesHint: 'Optional: IP addresses or networks (e.g. 10.0.0.0/8), separated by comma or line break. Empty: from anywhere.',
     scopes: 'Scopes',
     scopesHint: 'Only reading scopes are preselected. Choose writing scopes on purpose: the program may then change data on your behalf.',
+    mcpPreset: 'Prepare for MCP',
+    mcpHint: 'For AI assistants through MCP: selects "mcp.use" and all reading scopes. The address and the configuration are in the administration of the MCP server.',
     scopesNone: 'Your roles contain no permissions a token may have.',
     readOnly: 'reading',
     writing: 'writing',
