@@ -491,7 +491,7 @@ export const en: typeof de = {
       users: 'Accounts that sign in with Active Directory',
       usersHint: 'The user name in f.orga must match the logon name in Active Directory. This is the same setting as the switch "Account comes from Active Directory" in the user.',
       allHint: 'All active accounts except administrator accounts (currently up to {{number}}) sign in with Active Directory. Their local password does not count any more.',
-      adminRights: 'Administrator accounts are accounts with all rights or with a right from the groups "Administration", "Privacy" or "Backup" that is confirmed with the second factor; they always stay local. All other roles, e.g. members, breathing apparatus officers, department commanders and module managers, can sign in through the Active Directory.',
+      adminRights: 'Administrator accounts are accounts with all rights or with an administration right from the groups "Administration", "Privacy" or "Backup" (not reading the audit log and not the self-service rights); they always stay local. All other roles, e.g. commanders, members, breathing apparatus officers, department commanders and module managers, can sign in through the Active Directory.',
       testFirst: 'Test the connection first. Whoever cannot sign in afterwards needs the administrator.',
       confirmAllTitle: 'Sign in all accounts with Active Directory?',
       confirmAll: 'Yes, save',
