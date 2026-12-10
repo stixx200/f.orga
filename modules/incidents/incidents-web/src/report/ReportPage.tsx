@@ -1,5 +1,6 @@
 import { Button, Group, Loader, Menu, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
+import { IconArrowLeft } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -157,6 +158,7 @@ function Editor({ report, userId }: { report: Report; userId: string }) {
           { label: names.owner(report) },
         ]}
         title={t('editor.title', { department })}
+        actions={<Button component={Link} to={`/incidents/incidents/${report.incidentId}`} variant="default" leftSection={<IconArrowLeft size={16} />}>{t('editor.backToIncident')}</Button>}
         badges={
           <Group gap={4}>
             {report.unit && !report.primary ? <DepartmentBadge name={t('report.unitReport')} primary={false} unit /> : <DepartmentBadge name={t(report.primary ? 'report.primary' : 'report.secondary')} primary={report.primary} />}
