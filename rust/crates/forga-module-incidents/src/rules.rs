@@ -66,6 +66,8 @@ pub struct RuleInput {
     pub unit: Option<bool>,
     pub keyword_main_type: Option<Option<String>>,
     pub keyword_requires_vehicle: Option<bool>,
+    /// Report imported from an external source (`managed_by` set): persons may stay without vehicle.
+    pub imported: bool,
     pub personnel: Vec<Assignment>,
     pub same_incident: Vec<(String, Vec<(Option<String>, String, String)>)>,
     pub other_incidents: Vec<(String, String, String, String)>,
@@ -289,7 +291,8 @@ pub fn evaluate_rules(input: &RuleInput, settings: &Value) -> Vec<Value> {
     }
 
     let vehicle_required = input.keyword_requires_vehicle.unwrap_or(true)
-        && input.unit.unwrap_or(true);
+        && input.unit.unwrap_or(true)
+        && !input.imported;
     let mut crew: HashMap<String, i32> = HashMap::new();
 
     for p in &input.personnel {
@@ -474,6 +477,7 @@ mod tests {
             unit: None,
             keyword_main_type: Some(Some("fire".into())),
             keyword_requires_vehicle: Some(true),
+            imported: false,
             personnel: vec![person("jonas")],
             same_incident: vec![],
             other_incidents: vec![],
@@ -523,6 +527,13 @@ mod tests {
     fn requires_a_primary_report_content_and_personnel() {
         let input = RuleInput { incident_has_primary: false, situation: String::new(), actions: String::new(), personnel: vec![], ..base() };
         assert_eq!(rules(&input), ["error:primary-missing", "error:report-empty", "error:no-personnel"]);
+    }
+
+    #[test]
+    fn imported_reports_may_keep_persons_without_vehicle() {
+        let mut on_foot = person("jonas");
+        on_foot.vehicle_id = None;
+        assert!(rules(&RuleInput { personnel: vec![on_foot], imported: true, ..base() }).is_empty());
     }
 
     #[test]

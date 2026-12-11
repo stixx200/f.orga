@@ -399,7 +399,7 @@ describe('cost recovery', () => {
       version: 1,
       times: { alarmedAt: T('14:00'), departedAt: T('14:10'), returnedAt: T('14:40') },
       situation: 'BMA', actions: 'Erkundung',
-      personnel: [{ personId: ids.jonas, vehicleId: ids.lf }],
+      personnel: [{ personId: ids.jonas, vehicleId: ids.lf }, { personId: ids.max }],
       involvedParties: [owner],
     }).expect(200);
     await falseAlarm(incident.id);
@@ -423,12 +423,16 @@ describe('cost recovery', () => {
     const view = (await get(`/cost-recovery/notices/${notice.id}/incident`).expect(200)).body;
     expect(view).toMatchObject({ dispatchNumber: '2026-779', chargeable: true, released: false });
     expect(view.reports[0]).toMatchObject({ department: 'Abteilung Musterstadt', departedAt: new Date(T('14:10')).toISOString(), vehicles: [expect.objectContaining({ name: 'Florian Musterstadt 1/44', crew: 1 })] });
-    expect(view.reports[0].personnel).toEqual([expect.objectContaining({ vehicle: 'Florian Musterstadt 1/44', standby: false })]);
+    // A person without vehicle is listed too, and counted in the personnel position.
+    expect(view.reports[0].personnel).toHaveLength(2);
+    expect(view.reports[0].personnel).toEqual(expect.arrayContaining([expect.objectContaining({ vehicle: 'Florian Musterstadt 1/44', standby: false }), expect.objectContaining({ vehicle: '', standby: false })]));
+    expect((notice.positions as { kind: string; persons: number }[]).find((p) => p.kind === 'personnel')).toMatchObject({ persons: 2 });
 
     // The same view for the worklist, without a notice.
     const summary = (await get(`/cost-recovery/incidents/${incident.id}/summary`).expect(200)).body;
     expect(summary).toMatchObject({ dispatchNumber: '2026-779' });
     expect(summary.reports[0]).toMatchObject({ department: 'Abteilung Musterstadt', unit: null });
+    expect(summary.reports[0].personnel).toHaveLength(2);
     await get('/cost-recovery/incidents/not-an-id/summary').expect(404);
 
     // The incident page lists the notice; a discarded draft makes room for a new one.

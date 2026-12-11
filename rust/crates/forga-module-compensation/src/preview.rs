@@ -182,7 +182,17 @@ fn rate_on(rates: &[Value], kind: &str, date: &str) -> Option<f64> {
         let vb = b.get("validFrom").and_then(|v| v.as_str()).unwrap_or("");
         vb.cmp(va)
     });
-    valid.first().and_then(|r| r.get("amount").and_then(Value::as_f64))
+    valid
+        .first()
+        .and_then(|r| r.get("amount").and_then(Value::as_f64))
+        .or_else(|| {
+            // Before the first rate of the kind the oldest one applies (same as the incident report).
+            rates
+                .iter()
+                .filter(|r| r.get("kind").and_then(|v| v.as_str()) == Some(kind))
+                .min_by_key(|r| r.get("validFrom").and_then(|v| v.as_str()).unwrap_or("").to_string())
+                .and_then(|r| r.get("amount").and_then(Value::as_f64))
+        })
 }
 
 fn compute_compensation(

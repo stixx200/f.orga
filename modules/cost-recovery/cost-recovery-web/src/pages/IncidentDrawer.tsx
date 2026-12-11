@@ -85,7 +85,7 @@ export function IncidentDrawer({ noticeId, opened, onClose }: { noticeId: string
                   {r.personnel.map((p, index) => (
                     <Table.Tr key={index}>
                       <Table.Td>{p.name}</Table.Td>
-                      <Table.Td>{p.standby ? t('incident.standby') : p.vehicle}</Table.Td>
+                      <Table.Td>{p.standby ? t('incident.standby') : p.vehicle || t('incident.withoutVehicle')}</Table.Td>
                       <Table.Td>{time(p.from)} – {time(p.to)}</Table.Td>
                     </Table.Tr>
                   ))}

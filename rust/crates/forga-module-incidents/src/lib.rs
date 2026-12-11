@@ -1175,6 +1175,7 @@ pub(crate) async fn report_value(
             // requires_vehicle from keyword map — reload
             true
         }),
+        imported: report.get::<Option<String>, _>("managed_by").is_some(),
         personnel: assignments,
         same_incident,
         other_incidents,

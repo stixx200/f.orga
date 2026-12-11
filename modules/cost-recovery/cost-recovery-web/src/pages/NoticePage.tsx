@@ -11,6 +11,7 @@ import { ISSUE, keys, REFUND, useAddressBook, useCostSettings, useNotice, WRITE 
 import { NoticeStatusBadge } from '../parts';
 import { AssessmentPanel } from './AssessmentPanel';
 import { IncidentDrawer } from './IncidentDrawer';
+import { IncidentSummary } from './IncidentSummary';
 
 type Form = Pick<Notice, 'offenseKey' | 'debtors' | 'positions' | 'reasoning' | 'remedy' | 'cashReference'>;
 const emptyDebtor = (): Debtor => ({ name: '', street: '', postalCode: '', city: '', role: '' });
@@ -220,6 +221,7 @@ function NoticeView({ notice, showIncident, onToggleIncident }: { notice: Notice
   const [confirm, setConfirm] = useState<Action | null>(null);
   const [dialog, setDialog] = useState<'objection' | 'cancel' | 'discard' | 'delete' | 'paid' | 'remind' | 'refund' | null>(null);
   const [discardReason, setDiscardReason] = useState('');
+  const [showSummary, setShowSummary] = useState(false);
   const editable = (notice.status === 'draft' || notice.status === 'review') && can(session, WRITE);
   const dirty = editable && JSON.stringify(form) !== JSON.stringify(formOf(notice));
   // Leaving the page with unsaved changes asks first.
@@ -274,6 +276,7 @@ function NoticeView({ notice, showIncident, onToggleIncident }: { notice: Notice
         subtitle={`${notice.alarmKeyword} · ${notice.dispatchNumber} · ${formatDateTime(notice.alarmedAt, i18n.language)}${notice.location ? ` · ${notice.location}` : ''}`}
         actions={
           <Group gap="sm">
+            <Button variant="default" onClick={() => setShowSummary(true)}>{t('summary.button')}</Button>
             <Button variant="default" onClick={onToggleIncident}>{t('incident.show')}</Button>
             <Button component="a" href={apiUrl(`cost-recovery/notices/${id}/pdf`)} target="_blank" variant="default">{notice.hasPdf ? t('notice.pdf') : t('notice.preview')}</Button>
             {notice.status === 'draft' && can(session, WRITE) && <Button variant="default" onClick={() => setConfirm('recalculate')}>{t('notice.recalculate')}</Button>}
@@ -334,6 +337,7 @@ function NoticeView({ notice, showIncident, onToggleIncident }: { notice: Notice
         </ActionBar>
       )}
       <IncidentDrawer noticeId={notice.id} opened={showIncident} onClose={onToggleIncident} />
+      {showSummary && <IncidentSummary incidentId={notice.incidentId} opened onClose={() => setShowSummary(false)} />}
       {confirm && (
         <ConfirmDialog opened onClose={() => setConfirm(null)} title={t(`confirm.${confirm}.title`)} description={<>{confirmText(confirm)}{dirty ? ` ${t('notice.savedFirst')}` : ''}</>} confirmLabel={t(`confirm.${confirm}.button`)} loading={step.isPending} onConfirm={() => step.mutate(confirm)} />
       )}
