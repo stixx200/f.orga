@@ -3,7 +3,7 @@ import { DateInput } from '@mantine/dates';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { type Candidate, CostRecoverySettings, missingConfiguration, type Notice } from '@forga/cost-recovery-contracts';
-import { can, formatDateTime, send, useLocalized, useSession, useTranslation } from '@forga/web-sdk';
+import { can, formatDateTime, send, useLocalized, useSession, useStoredFilters, useTranslation } from '@forga/web-sdk';
 import { DataTable, Notice as Hint, PageHeader, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, SETTINGS, useCandidates, useCostSettings, useOffenseName, WRITE } from '../api';
 import { NoticeStatusBadge, ReasonField } from '../parts';
@@ -62,9 +62,12 @@ export function CandidatesPage() {
   const offense = useOffenseName();
   const { data: settings, isSuccess } = useCostSettings();
   const [year] = useState(() => new Date().getFullYear());
-  const [from, setFrom] = useState<string | null>(`${year - 1}-01-01`);
-  const [to, setTo] = useState<string | null>(`${year}-12-31`);
-  const [filter, setFilter] = useState<Filter>('todo');
+  // Kept while the user opens an incident and comes back (per browser tab, see `useStoredFilters`).
+  const [{ from, to, filter }, patchFilters] = useStoredFilters<{ from: string | null; to: string | null; filter: Filter }>('cost-recovery.candidates', {
+    from: `${year - 1}-01-01`,
+    to: `${year}-12-31`,
+    filter: 'todo',
+  });
   const [creating, setCreating] = useState<Candidate | null>(null);
   const { data = [], isLoading } = useCandidates({ from: from ?? undefined, to: to ?? undefined });
   const missing = isSuccess ? missingConfiguration(CostRecoverySettings.parse(settings ?? {})) : [];
@@ -79,12 +82,12 @@ export function CandidatesPage() {
         </Hint>
       )}
       <Group align="flex-end">
-        <DateInput label={t('candidates.from')} value={from} onChange={setFrom} valueFormat="DD.MM.YYYY" />
-        <DateInput label={t('candidates.to')} value={to} onChange={setTo} valueFormat="DD.MM.YYYY" />
+        <DateInput label={t('candidates.from')} value={from} onChange={(v) => patchFilters({ from: v })} valueFormat="DD.MM.YYYY" />
+        <DateInput label={t('candidates.to')} value={to} onChange={(v) => patchFilters({ to: v })} valueFormat="DD.MM.YYYY" />
         <SegmentedControl
           aria-label={t('candidates.filter')}
           value={filter}
-          onChange={(v) => setFilter(v as Filter)}
+          onChange={(v) => patchFilters({ filter: v as Filter })}
           data={(['todo', 'withNotice', 'declined', 'all'] as const).map((f) => ({ value: f, label: t(`candidates.filters.${f}`) }))}
         />
       </Group>
