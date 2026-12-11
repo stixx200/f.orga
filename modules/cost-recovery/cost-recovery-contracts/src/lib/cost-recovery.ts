@@ -342,6 +342,8 @@ export const NoticeIncident = z.object({
     z.object({
       reportId: z.uuid(),
       department: z.string(),
+      /** Organizational unit of the report (`duty-officer` = report of the duty officer, EvD); `null` for a department. */
+      unit: z.string().nullable(),
       number: z.string(),
       status: z.string(),
       alarmedAt: z.string(),

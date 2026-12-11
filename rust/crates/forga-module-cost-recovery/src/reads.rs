@@ -32,6 +32,10 @@ pub fn routes(auth: AuthState) -> Router {
         .route("/api/cost-recovery/notices", get(list_notices))
         .route("/api/cost-recovery/notices/{id}", get(get_notice))
         .route("/api/cost-recovery/notices/{id}/incident", get(notice_incident))
+        .route(
+            "/api/cost-recovery/incidents/{incident_id}/summary",
+            get(incident_summary),
+        )
         .route("/api/cost-recovery/candidates", get(candidates))
         .route(
             "/api/cost-recovery/incidents/{incident_id}/notices",
@@ -773,6 +777,24 @@ async fn notice_incident(
     let Some(incident_id) = incident_id else {
         return Err(ForgaError::not_found());
     };
+    Ok(Json(incident_payload(&auth, incident_id).await?))
+}
+
+/// `GET /api/cost-recovery/incidents/{incident_id}/summary`: the incident with its reports, as beside a notice, for the
+/// worklist (whoever decides on a notice sees the essentials without opening the incident).
+async fn incident_summary(
+    State(auth): State<AuthState>,
+    jar: CookieJar,
+    headers: axum::http::HeaderMap,
+    Path(incident_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let user = require_user(&auth, &jar, &headers).await?;
+    require_permission(&auth, &user, READ).await?;
+    let uuid = Uuid::parse_str(&incident_id).map_err(|_| ForgaError::not_found())?;
+    Ok(Json(incident_payload(&auth, uuid.to_string()).await?))
+}
+
+async fn incident_payload(auth: &AuthState, incident_id: String) -> ApiResult<Value> {
     let (chargeable, released) = incident_state(&auth.db.pool, &incident_id).await?;
     let iid = Uuid::parse_str(&incident_id).map_err(|_| {
         ForgaError::new(
@@ -965,6 +987,7 @@ async fn notice_incident(
         reports.push(json!({
             "reportId": r.get::<Uuid, _>("id").to_string(),
             "department": department,
+            "unit": unit,
             "number": r.get::<String, _>("number"),
             "status": r.get::<String, _>("status"),
             "alarmedAt": iso(r.get("alarmed_at")),
@@ -980,7 +1003,7 @@ async fn notice_incident(
         }));
     }
 
-    Ok(Json(json!({
+    Ok(json!({
         "incidentId": incident_id,
         "dispatchNumber": incident.get::<String, _>("dispatch_number"),
         "alarmKeyword": incident.get::<String, _>("alarm_keyword"),
@@ -992,5 +1015,5 @@ async fn notice_incident(
         "chargeable": chargeable,
         "released": released,
         "reports": reports,
-    })))
+    }))
 }

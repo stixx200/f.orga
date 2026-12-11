@@ -425,6 +425,12 @@ describe('cost recovery', () => {
     expect(view.reports[0]).toMatchObject({ department: 'Abteilung Musterstadt', departedAt: new Date(T('14:10')).toISOString(), vehicles: [expect.objectContaining({ name: 'Florian Musterstadt 1/44', crew: 1 })] });
     expect(view.reports[0].personnel).toEqual([expect.objectContaining({ vehicle: 'Florian Musterstadt 1/44', standby: false })]);
 
+    // The same view for the worklist, without a notice.
+    const summary = (await get(`/cost-recovery/incidents/${incident.id}/summary`).expect(200)).body;
+    expect(summary).toMatchObject({ dispatchNumber: '2026-779' });
+    expect(summary.reports[0]).toMatchObject({ department: 'Abteilung Musterstadt', unit: null });
+    await get('/cost-recovery/incidents/not-an-id/summary').expect(404);
+
     // The incident page lists the notice; a discarded draft makes room for a new one.
     expect((await get(`/cost-recovery/incidents/${incident.id}/notices`).expect(200)).body).toEqual([expect.objectContaining({ id: notice.id, status: 'draft' })]);
     await post(`/cost-recovery/notices/${notice.id}/cancel`, { reason: 'Nicht erlassen' }).expect(409);
