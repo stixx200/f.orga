@@ -41,14 +41,14 @@ export function DefectsPage() {
   const navigate = useNavigate();
   const access = useItemAccess();
   const text = useDefectText();
-  const [filters, setFilters] = useStoredFilters('equipment.defects', { all: false });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('equipment.defects', { all: false });
   const { all } = filters;
   const setAll = (value: boolean) => setFilters({ all: value });
   const { data = [], isLoading } = useDefects({ open: all ? undefined : 'true' });
   const [handling, setHandling] = useState<Defect | null>(null);
   return (
     <Stack gap="lg">
-      <PageHeader breadcrumbs={[{ label: t('module') }, { label: t('defect.title') }]} title={t('defect.title')} actions={<Switch label={t('defect.showAll')} checked={all} onChange={(e) => setAll(e.currentTarget.checked)} />} />
+      <PageHeader breadcrumbs={[{ label: t('module') }, { label: t('defect.title') }]} title={t('defect.title')} actions={<Group gap="sm"><Switch label={t('defect.showAll')} checked={all} onChange={(e) => setAll(e.currentTarget.checked)} /><SavedFilters pageKey="equipment.defects" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} /></Group>} />
       <DataTable<Defect>
         rows={data}
         rowKey={(d) => d.id}
