@@ -64,18 +64,6 @@ fn rate_on(rates: &[Value], kind: &str, date: &str) -> Option<f64> {
         .and_then(|r| r.get("amount").and_then(|v| v.as_f64()))
 }
 
-/// Rate of the day; before the first defined rate of the kind (e.g. a report of the previous year) the oldest
-/// rate applies, so that a person never gets nothing only because the settings start later.
-fn rate_for(rates: &[Value], kind: &str, date: &str) -> Option<f64> {
-    rate_on(rates, kind, date).or_else(|| {
-        rates
-            .iter()
-            .filter(|r| r.get("kind").and_then(|v| v.as_str()) == Some(kind))
-            .min_by_key(|r| r.get("validFrom").and_then(|v| v.as_str()).unwrap_or("").to_string())
-            .and_then(|r| r.get("amount").and_then(|v| v.as_f64()))
-    })
-}
-
 #[derive(Debug, Clone)]
 pub struct Compensation {
     pub hours: f64,
@@ -135,7 +123,7 @@ pub fn compute_compensation(
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let rate = rate_for(&rates, effective_kind, &local_date(from));
+    let rate = rate_on(&rates, effective_kind, &local_date(from));
     let allowance_defs = settings
         .get("allowances")
         .and_then(|v| v.as_array())
@@ -249,19 +237,6 @@ mod tests {
         assert_eq!(rate_on(rates, "incident", "2025-06-30"), Some(12.5));
         assert_eq!(rate_on(rates, "incident", "2025-07-01"), Some(15.0));
         assert_eq!(rate_on(rates, "standby", "2025-01-01"), None);
-        // Before the first rate the oldest one applies.
-        assert_eq!(rate_for(rates, "standby", "2025-01-01"), Some(15.0));
-        assert_eq!(rate_for(rates, "incident", "2019-01-01"), Some(12.5));
-        assert_eq!(rate_for(rates, "fire-watch", "2025-01-01"), None);
-    }
-
-    #[test]
-    fn pays_a_report_before_the_first_rate_with_the_oldest_rate() {
-        let result = compute("2025-12-31T14:37:00+01:00", "2025-12-31T16:10:00+01:00", Entry::default(), &json!({
-            "rounding": "started-hour",
-            "rates": [{ "kind": "incident", "amount": 15, "validFrom": "2026-01-01" }],
-        }));
-        assert_eq!((result.hours, result.rate, result.amount), (2.0, Some(15.0), 30.0));
     }
 
     #[test]
