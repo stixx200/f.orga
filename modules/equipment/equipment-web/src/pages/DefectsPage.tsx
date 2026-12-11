@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Defect, DefectStatus } from '@forga/equipment-contracts';
 import { formatDate, send, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { Attachments, DataTable, PageHeader, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { Attachments, DataTable, PageHeader, ResponsiveDialog, SavedFilters, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, useDefects, useItemAccess } from '../api';
 import { useDefectText } from '../parts';
 
@@ -41,14 +41,14 @@ export function DefectsPage() {
   const navigate = useNavigate();
   const access = useItemAccess();
   const text = useDefectText();
-  const [filters, setFilters] = useStoredFilters('equipment.defects', { all: false });
+  const [filters, setFilters, resetFilters, filtersChanged, applyFilters] = useStoredFilters('equipment.defects', { all: false });
   const { all } = filters;
   const setAll = (value: boolean) => setFilters({ all: value });
   const { data = [], isLoading } = useDefects({ open: all ? undefined : 'true' });
   const [handling, setHandling] = useState<Defect | null>(null);
   return (
     <Stack gap="lg">
-      <PageHeader breadcrumbs={[{ label: t('module') }, { label: t('defect.title') }]} title={t('defect.title')} actions={<Switch label={t('defect.showAll')} checked={all} onChange={(e) => setAll(e.currentTarget.checked)} />} />
+      <PageHeader breadcrumbs={[{ label: t('module') }, { label: t('defect.title') }]} title={t('defect.title')} actions={<Group gap="sm"><Switch label={t('defect.showAll')} checked={all} onChange={(e) => setAll(e.currentTarget.checked)} /><SavedFilters pageKey="equipment.defects" values={filters} changed={filtersChanged} onReset={resetFilters} onApply={applyFilters} /></Group>} />
       <DataTable<Defect>
         rows={data}
         rowKey={(d) => d.id}
