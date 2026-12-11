@@ -427,7 +427,7 @@ describe('cost recovery', () => {
 
     // The same view for the worklist, without a notice.
     const summary = (await get(`/cost-recovery/incidents/${incident.id}/summary`).expect(200)).body;
-    expect(summary).toMatchObject({ dispatchNumber: '2026-779', reports: [expect.objectContaining({ department: 'Abteilung Musterstadt' })] });
+    expect(summary).toMatchObject({ dispatchNumber: '2026-779', reports: [expect.objectContaining({ department: 'Abteilung Musterstadt', unit: null })] });
     await get('/cost-recovery/incidents/not-an-id/summary').expect(404);
 
     // The incident page lists the notice; a discarded draft makes room for a new one.

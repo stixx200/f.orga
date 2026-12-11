@@ -987,6 +987,7 @@ async fn incident_payload(auth: &AuthState, incident_id: String) -> ApiResult<Va
         reports.push(json!({
             "reportId": r.get::<Uuid, _>("id").to_string(),
             "department": department,
+            "unit": unit,
             "number": r.get::<String, _>("number"),
             "status": r.get::<String, _>("status"),
             "alarmedAt": iso(r.get("alarmed_at")),

@@ -33,8 +33,10 @@ export function IncidentSummary({ incidentId, opened, onClose }: { incidentId: s
     queryFn: () => api<NoticeIncident>(`cost-recovery/incidents/${incidentId}/summary`),
     enabled: opened,
   });
-  const main = incident?.reports[0];
-  const others = (incident?.reports.length ?? 0) - 1;
+  const reports = incident?.reports ?? [];
+  const duty = reports.find((r) => r.unit === 'duty-officer');
+  const main = reports.find((r) => r.unit !== 'duty-officer') ?? reports[0];
+  const others = reports.filter((r) => r !== main && r !== duty).length;
   const time = (value: string | null) => (value ? formatTime(value, i18n.language) : '–');
   const minutes = main ? minutesBetween(main.alarmedAt, main.returnedAt) : null;
 
@@ -66,6 +68,16 @@ export function IncidentSummary({ incidentId, opened, onClose }: { incidentId: s
             </>
           ) : (
             <Text size="sm">{t('summary.noReport')}</Text>
+          )}
+          {duty && duty !== main && (
+            <Stack gap="xs" pt="sm" style={{ borderTop: '1px solid var(--mantine-color-gray-3)' }}>
+              <Text size="sm" fw={700}>{t('summary.dutyReport')}</Text>
+              <Text size="sm">{t('incident.times', { alarm: time(duty.alarmedAt), departed: time(duty.departedAt), returned: time(duty.returnedAt) })}</Text>
+              <Fact label={t('incident.commander')}>{duty.incidentCommander}</Fact>
+              <Fact label={t('incident.situation')}>{duty.situation}</Fact>
+              <Fact label={t('incident.actions')}>{duty.actions}</Fact>
+              <Fact label={t('incident.cause')}>{duty.cause}</Fact>
+            </Stack>
           )}
           <Fact label={t('incident.notes')}>{incident.notes}</Fact>
           <Group justify="space-between" mt="xs">
