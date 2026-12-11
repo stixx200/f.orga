@@ -128,6 +128,7 @@ const de = {
   personnelKind: { volunteer: 'Feuerwehrangehörige (Ehrenamt)', 'fire-watch': 'Brandsicherheitswache', career: 'Hauptamt (allgemein)', 'career-intermediate': 'Hauptamt mittlerer Dienst', 'career-elevated': 'Hauptamt gehobener Dienst', 'career-higher': 'Hauptamt höherer Dienst' },
   rounding: { 'half-then-hour': 'bis 30 Minuten halbe Stunde, darüber angefangene Stunde', 'started-half-hour': 'angefangene halbe Stunde', 'started-hour': 'angefangene Stunde' },
   dashboard: { withoutNotice: 'Zur Abrechnung ohne Bescheid', hint: 'Freigegebene Einsätze dieses und des Vorjahres' },
+  summary: { title: 'Einsatz', button: 'Kurzfassung des Einsatzes', duration: '{{minutes}} Min. Einsatzdauer', otherReports: 'Dazu {{count}} weitere(r) Bericht(e), im ganzen Einsatz.', noReport: 'Zu diesem Einsatz gibt es keinen Bericht.', close: 'Schließen' },
   incident: {
     show: 'Einsatz anzeigen', title: 'Einsatz {{number}}', open: 'Einsatz öffnen', hint: 'Bleibt beim Bearbeiten des Bescheids geöffnet.',
     chargeableReason: 'Kostenpflichtig, weil', notes: 'Bemerkungen zu den Kosten', report: 'Bericht {{number}}', times: 'Alarm {{alarm}} · Ausrücken {{departed}} · Rückkehr {{returned}}',
@@ -310,6 +311,7 @@ const en: typeof de = {
   personnelKind: { volunteer: 'Volunteers', 'fire-watch': 'Fire watch', career: 'Career staff (general)', 'career-intermediate': 'Career staff, intermediate service', 'career-elevated': 'Career staff, elevated service', 'career-higher': 'Career staff, higher service' },
   rounding: { 'half-then-hour': 'up to 30 minutes half an hour, beyond started hours', 'started-half-hour': 'started half hour', 'started-hour': 'started hour' },
   dashboard: { withoutNotice: 'Billing without notice', hint: 'Released incidents of this and last year' },
+  summary: { title: 'Incident', button: 'Incident summary', duration: '{{minutes}} min duration', otherReports: '{{count}} more report(s), in the full incident.', noReport: 'This incident has no report.', close: 'Close' },
   incident: {
     show: 'Show incident', title: 'Incident {{number}}', open: 'Open incident', hint: 'Stays open while you edit the notice.',
     chargeableReason: 'Chargeable because', notes: 'Notes on the costs', report: 'Report {{number}}', times: 'Alarm {{alarm}} · Departure {{departed}} · Return {{returned}}',

@@ -1,5 +1,6 @@
-import { Anchor, Button, Group, Menu, Select, SegmentedControl, Stack, Text } from '@mantine/core';
+import { ActionIcon, Anchor, Button, Group, Menu, Select, SegmentedControl, Stack, Text } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
+import { IconFileDescription } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { type Candidate, CostRecoverySettings, missingConfiguration, type Notice } from '@forga/cost-recovery-contracts';
@@ -7,6 +8,7 @@ import { can, formatDateTime, send, useLocalized, useSession, useStoredFilters, 
 import { DataTable, Notice as Hint, PageHeader, ResponsiveDialog, SavedFilters, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, SETTINGS, useCandidates, useCostSettings, useOffenseName, WRITE } from '../api';
 import { NoticeStatusBadge, ReasonField } from '../parts';
+import { IncidentSummary } from './IncidentSummary';
 
 type Filter = 'todo' | 'withNotice' | 'declined' | 'all';
 
@@ -69,6 +71,7 @@ export function CandidatesPage() {
     filter: 'todo',
   });
   const [creating, setCreating] = useState<Candidate | null>(null);
+  const [summary, setSummary] = useState<string | null>(null);
   const { from, to, filter } = filters;
   const { data = [], isLoading } = useCandidates({ from: from ?? undefined, to: to ?? undefined });
   const missing = isSuccess ? missingConfiguration(CostRecoverySettings.parse(settings ?? {})) : [];
@@ -104,7 +107,12 @@ export function CandidatesPage() {
             header: t('fields.incident'),
             render: (c) => (
               <>
-                <Anchor component={Link} to={`/incidents/incidents/${c.incidentId}`} size="sm" fw={700}>{c.alarmKeyword} · {c.dispatchNumber}</Anchor>
+                <Group gap={6} wrap="nowrap">
+                  <Anchor component={Link} to={`/incidents/incidents/${c.incidentId}`} size="sm" fw={700}>{c.alarmKeyword} · {c.dispatchNumber}</Anchor>
+                  <ActionIcon variant="subtle" size="sm" aria-label={t('summary.button')} title={t('summary.button')} onClick={() => setSummary(c.incidentId)}>
+                    <IconFileDescription size={16} />
+                  </ActionIcon>
+                </Group>
                 <Text size="xs" c="dimmed">{[c.object, c.location].filter(Boolean).join(' · ')}</Text>
               </>
             ),
@@ -147,6 +155,7 @@ export function CandidatesPage() {
         ]}
       />
       {creating && <CreateDialog candidate={creating} onClose={() => setCreating(null)} />}
+      {summary && <IncidentSummary incidentId={summary} opened onClose={() => setSummary(null)} />}
     </Stack>
   );
 }
