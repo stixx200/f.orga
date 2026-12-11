@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Defect, DefectStatus } from '@forga/equipment-contracts';
 import { formatDate, send, useStoredFilters, useTranslation } from '@forga/web-sdk';
-import { Attachments, DataTable, PageHeader, ResponsiveDialog, StatusBadge, useAction } from '@forga/web-ui';
+import { Attachments, DataTable, PageHeader, ResponsiveDialog, SavedFilters, StatusBadge, useAction } from '@forga/web-ui';
 import { keys, useDefects, useItemAccess } from '../api';
 import { useDefectText } from '../parts';
 
