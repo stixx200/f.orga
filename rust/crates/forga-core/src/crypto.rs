@@ -46,9 +46,9 @@ pub fn decrypt_secret(stored: &str, key: &[u8; 32]) -> Option<String> {
 
 /** Encrypt with AES-256-GCM: `v1.<iv>.<tag>.<ciphertext>` (Base64url), Nest `encryptSecret`. */
 pub fn encrypt_secret(plain: &str, key: &[u8; 32]) -> Option<String> {
-    use rand::RngCore;
+    use rand::Rng;
     let mut iv = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut iv);
+    rand::rng().fill_bytes(&mut iv);
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
     let sealed = cipher.encrypt(Nonce::from_slice(&iv), plain.as_bytes()).ok()?;
     // aes-gcm appends the 16-byte tag to the ciphertext.
@@ -74,9 +74,9 @@ pub fn decrypt_bytes(stored: &[u8], key: &[u8; 32]) -> Option<Vec<u8>> {
 
 /** Encrypt a file like Nest `encryptBytes` (version byte `1`, 12 bytes IV, 16 bytes tag, ciphertext). */
 pub fn encrypt_bytes(plain: &[u8], key: &[u8; 32]) -> Option<Vec<u8>> {
-    use rand::RngCore;
+    use rand::Rng;
     let mut iv = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut iv);
+    rand::rng().fill_bytes(&mut iv);
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
     let sealed = cipher.encrypt(Nonce::from_slice(&iv), plain).ok()?;
     let (data, tag) = sealed.split_at(sealed.len().checked_sub(16)?);
