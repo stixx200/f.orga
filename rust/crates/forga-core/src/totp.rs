@@ -1,7 +1,7 @@
 //! TOTP compatible with Nest `libs/core/core-api/src/lib/security/totp.ts`.
 
 use hmac::{Hmac, KeyInit, Mac};
-use rand::{thread_rng, Rng, RngCore};
+use rand::{rng, Rng, RngExt};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -57,7 +57,7 @@ pub fn base32_decode(text: &str) -> Option<Vec<u8>> {
 /// New random secret (160 bits, Base32) — Nest `generateTotpSecret`.
 pub fn generate_totp_secret() -> String {
     let mut bytes = [0u8; 20];
-    thread_rng().fill_bytes(&mut bytes);
+    rng().fill_bytes(&mut bytes);
     base32_encode(&bytes)
 }
 
@@ -97,12 +97,12 @@ fn urlencoding_query(value: &str) -> String {
 
 /// Ten recovery codes like `7KQ2-MX9V` (Nest `generateRecoveryCodes`).
 pub fn generate_recovery_codes(count: usize) -> Vec<String> {
-    let mut rng = thread_rng();
+    let mut rng = rng();
     (0..count)
         .map(|_| {
             let chars: String = (0..8)
                 .map(|_| {
-                    let i = rng.gen_range(0..RECOVERY_ALPHABET.len());
+                    let i = rng.random_range(0..RECOVERY_ALPHABET.len());
                     RECOVERY_ALPHABET[i] as char
                 })
                 .collect();

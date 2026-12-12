@@ -1,7 +1,7 @@
 //! Password hashing compatible with Nest (`scrypt$N$r$p$salt$hash`, Base64).
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use rand::RngCore;
+use rand::Rng;
 use scrypt::{scrypt, Params};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -13,7 +13,7 @@ const LEN: usize = 32;
 
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
     let mut salt = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut salt);
+    rand::rng().fill_bytes(&mut salt);
     let params = Params::new(N_LOG2, R, P)?;
     let mut hash = [0u8; LEN];
     scrypt(password.as_bytes(), &salt, &params, &mut hash)?;
@@ -70,7 +70,7 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
 /** Random secret for sessions (Base64URL without padding), matching Nest `generateSecret`. */
 pub fn generate_secret() -> String {
     let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::rng().fill_bytes(&mut bytes);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 

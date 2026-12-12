@@ -18,7 +18,7 @@ use base64::Engine;
 use chrono::{DateTime, SecondsFormat, Utc};
 use forga_core::auth::{AuthState, AuthedUser};
 use forga_core::error::{ApiResult, ForgaError};
-use rand::RngCore;
+use rand::TryRng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -420,7 +420,7 @@ pub async fn start(
         "clean"
     };
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::rngs::SysRng.try_fill_bytes(&mut bytes).expect("OS random source unavailable");
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
     let state = RestoreState {
         restore_id: run_id.to_string(),

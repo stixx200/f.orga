@@ -13,7 +13,7 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use hmac::{Hmac, Mac};
-use rand::RngCore;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -168,7 +168,7 @@ pub fn new_header(
     }
     let passphrase = passphrase.unwrap();
     let mut salt = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut salt);
+    rand::rng().fill_bytes(&mut salt);
     let key = derive_key(passphrase, &salt, params)?;
     let encryption = BackupEncryption {
         cipher: "aes-256-gcm".into(),
@@ -266,7 +266,7 @@ impl FrameWriter {
         frame.extend_from_slice(&word.to_be_bytes());
         if let Some(key) = &self.key {
             let mut nonce = [0u8; NONCE_LEN];
-            rand::thread_rng().fill_bytes(&mut nonce);
+            rand::rng().fill_bytes(&mut nonce);
             let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| BackupError::corrupt("cipher"))?;
             let aad = additional_data(&self.header_hash, self.index, final_frame);
             let sealed = cipher
@@ -1049,9 +1049,9 @@ mod tests {
 
     /// A dump larger than two frames.
     fn big_dump() -> Vec<u8> {
-        use rand::RngCore;
+        use rand::Rng;
         let mut dump = vec![0u8; 2 * CHUNK_SIZE + 12345];
-        rand::thread_rng().fill_bytes(&mut dump);
+        rand::rng().fill_bytes(&mut dump);
         dump
     }
 

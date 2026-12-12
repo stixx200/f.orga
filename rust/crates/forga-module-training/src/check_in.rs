@@ -21,7 +21,7 @@ use forga_core::validate::parse_body;
 
 use crate::lists::{member_periods, participation_rows, AttendanceIn, CountedSession};
 use hmac::{Hmac, KeyInit, Mac};
-use rand::RngCore;
+use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -92,7 +92,7 @@ fn same_token(a: &str, b: &str) -> bool {
 
 fn random_secret() -> String {
     let mut buf = [0u8; 24];
-    rand::thread_rng().fill_bytes(&mut buf);
+    rand::rng().fill_bytes(&mut buf);
     URL_SAFE_NO_PAD.encode(buf)
 }
 
