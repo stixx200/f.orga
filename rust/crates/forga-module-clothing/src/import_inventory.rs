@@ -205,11 +205,11 @@ async fn run_inventory(
             .collect();
     // Persons whose processing is not restricted (Art. 18) while privacy is active.
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
-    let persons: Vec<Person> = sqlx::query(&format!(
+    let persons: Vec<Person> = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select p.id::text as id, p.first_name, p.last_name
            from masterdata.person p
            where true {not_restricted}"#,
-    ))
+    )))
     .fetch_all(pool)
     .await
     .map_err(internal)?

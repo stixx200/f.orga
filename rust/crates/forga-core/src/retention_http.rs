@@ -163,7 +163,7 @@ async fn run(
 async fn list_cases(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let user = require_user(&auth, &jar, &headers).await?;
     require_permission(&auth, &user, RETENTION_PERM).await?;
-    let rows = sqlx::query(&format!("{CASE_SELECT} order by due_since asc, created_at asc"))
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("{CASE_SELECT} order by due_since asc, created_at asc")))
         .fetch_all(&auth.db.pool)
         .await?;
     Ok(Json(Value::Array(rows.iter().map(case_dto).collect())))
@@ -498,7 +498,7 @@ async fn export_offer(
         Some("de") => "de",
         _ => if user.language == "en" { "en" } else { "de" },
     };
-    let rows = sqlx::query(&format!("{CASE_SELECT} where offer_id = $1 order by category asc, due_since asc"))
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("{CASE_SELECT} where offer_id = $1 order by category asc, due_since asc")))
         .bind(&offer_id)
         .fetch_all(&auth.db.pool)
         .await?;

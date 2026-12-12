@@ -6,7 +6,7 @@
 #
 # Dependencies are compiled in a separate layer (cargo-chef), so a change to the sources only rebuilds the
 # workspace crates. The server migrates the database schema itself at every start.
-ARG RUST_VERSION=1.91
+ARG RUST_VERSION=1.94
 
 FROM lukemathwalker/cargo-chef:latest-rust-${RUST_VERSION}-bookworm AS chef
 WORKDIR /rust

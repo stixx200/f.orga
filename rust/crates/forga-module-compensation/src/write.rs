@@ -518,7 +518,7 @@ async fn find_item(conn: &mut PgConnection, id: Uuid, lock: bool) -> ApiResult<O
         }
     }
     let sql = format!("{ITEM_SELECT} where i.id = $1");
-    Ok(sqlx::query(&sql).bind(id).fetch_optional(conn).await?.map(|r| item_rec(&r)))
+    Ok(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(conn).await?.map(|r| item_rec(&r)))
 }
 
 pub(crate) async fn item_by_id(conn: &mut PgConnection, id: Uuid) -> ApiResult<Value> {
@@ -872,7 +872,7 @@ pub(crate) async fn apply_items(
     desired: &[Desired],
 ) -> ApiResult<()> {
     let sql = format!("{ITEM_SELECT} where i.source = $1 and i.source_id = $2 order by i.created_at, i.id");
-    let existing: Vec<ItemRec> = sqlx::query(&sql)
+    let existing: Vec<ItemRec> = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(source)
         .bind(source_id)
         .fetch_all(&mut *conn)
@@ -1192,7 +1192,7 @@ async fn all_holders(pool: &PgPool, conn: &mut PgConnection, config: &Config) ->
                where o.office = any($1)
                  {not_restricted}"#
         );
-        let holdings = sqlx::query(&holdings_sql)
+        let holdings = sqlx::query(sqlx::AssertSqlSafe(holdings_sql.as_str()))
             .bind(&offices)
             .fetch_all(&mut *conn)
             .await?;

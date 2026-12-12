@@ -351,7 +351,7 @@ async fn load(pool: &PgPool, id: &str) -> ApiResult<sqlx::postgres::PgRow> {
     if !is_uuid(id) {
         return Err(not_found("privacy.breachUnknown"));
     }
-    sqlx::query(&format!("select {COLUMNS} from privacy.breach where id = $1"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("select {COLUMNS} from privacy.breach where id = $1")))
         .bind(Uuid::parse_str(id).unwrap())
         .fetch_optional(pool)
         .await?
@@ -444,15 +444,15 @@ async fn list(
     let state = q.state.as_deref();
     let rows = match state {
         Some("open") | Some("closed") => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "select {COLUMNS} from privacy.breach where status = $1 order by discovered_at desc"
-            ))
+            )))
             .bind(state.unwrap())
             .fetch_all(&auth.db.pool)
             .await?
         }
         _ => {
-            sqlx::query(&format!("select {COLUMNS} from privacy.breach order by discovered_at desc"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("select {COLUMNS} from privacy.breach order by discovered_at desc")))
                 .fetch_all(&auth.db.pool)
                 .await?
         }

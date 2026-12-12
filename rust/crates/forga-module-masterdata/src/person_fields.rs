@@ -59,7 +59,7 @@ async fn stored_count(auth: &AuthState, column: &str, field: &str) -> ApiResult<
     } else {
         format!("select count(*) from masterdata.person where {column} {op} null")
     };
-    Ok(sqlx::query_scalar(&sql).fetch_one(&auth.db.pool).await?)
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str())).fetch_one(&auth.db.pool).await?)
 }
 
 /// `GET /api/masterdata/person-fields`
@@ -123,7 +123,7 @@ async fn clear(
         } else {
             format!("update masterdata.person set {column} = {update} where {column} {op} null")
         };
-        let result = sqlx::query(&sql).execute(&mut *tx).await?;
+        let result = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).execute(&mut *tx).await?;
         counts.insert(field.clone(), json!(result.rows_affected() as i64));
         sqlx::query(
             r#"update "core"."history" set "changes" = "changes" - $1::text

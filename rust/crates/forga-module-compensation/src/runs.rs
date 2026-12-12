@@ -163,7 +163,7 @@ async fn load_run(conn: &mut PgConnection, id: &str, lock: bool) -> ApiResult<Ru
            from compensation.run where id = $1{}"#,
         if lock { " for update" } else { "" }
     );
-    let r = sqlx::query(&sql)
+    let r = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(id)
         .fetch_optional(conn)
         .await?
@@ -489,7 +489,7 @@ impl Detail {
 
 async fn run_items(conn: &mut PgConnection, run_id: Uuid) -> ApiResult<Vec<ItemRec>> {
     let sql = format!("{ITEM_SELECT} where i.run_id = $1 order by i.date asc, i.created_at asc, i.id asc");
-    Ok(sqlx::query(&sql)
+    Ok(sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(run_id)
         .fetch_all(conn)
         .await?
@@ -570,7 +570,7 @@ pub(crate) async fn detail(conn: &mut PgConnection, id: &str) -> ApiResult<Detai
 
     let deferred = if run.status == "draft" {
         let sql = format!("{ITEM_SELECT} where i.run_id is null and i.deferred_from = $1 order by i.date asc, i.id asc");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(run.id.to_string())
             .fetch_all(&mut *conn)
             .await?

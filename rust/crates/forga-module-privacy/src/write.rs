@@ -744,7 +744,7 @@ async fn consent_dtos(pool: &PgPool, rows: &[PgRow], catalog: &[Value]) -> ApiRe
 }
 
 async fn consent_dto(pool: &PgPool, id: Uuid) -> ApiResult<Value> {
-    let row = sqlx::query(&format!("select {CONSENT_COLUMNS} from privacy.consent where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {CONSENT_COLUMNS} from privacy.consent where id = $1")))
         .bind(id)
         .fetch_one(pool)
         .await?;
@@ -766,9 +766,9 @@ async fn person_consents(
     let scope = Scope::load(pool, &user).await?;
     assert_may_record(pool, &scope, &person_id).await?;
     assert_person(pool, &person_id).await?;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {CONSENT_COLUMNS} from privacy.consent where person_id = $1 order by given_on desc, created_at desc"
-    ))
+    )))
     .bind(&person_id)
     .fetch_all(pool)
     .await?;
@@ -976,7 +976,7 @@ async fn withdraw_consent(
     }
     let pool = &auth.db.pool;
     let id = Uuid::parse_str(&id).map_err(|_| bad("validation.failed"))?;
-    let consent = sqlx::query(&format!("select {CONSENT_COLUMNS} from privacy.consent where id = $1"))
+    let consent = sqlx::query(sqlx::AssertSqlSafe(format!("select {CONSENT_COLUMNS} from privacy.consent where id = $1")))
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -1053,9 +1053,9 @@ async fn mine(pool: &PgPool, user: &AuthedUser) -> ApiResult<Value> {
         return Ok(json!({ "minor": false, "consents": [] }));
     };
     let catalog = catalog(pool).await?;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {CONSENT_COLUMNS} from privacy.consent where person_id = $1 order by given_on desc, created_at desc"
-    ))
+    )))
     .bind(person_id)
     .fetch_all(pool)
     .await?;
@@ -1432,7 +1432,7 @@ async fn report_dtos(pool: &PgPool, rows: &[PgRow]) -> ApiResult<Vec<Value>> {
 
 async fn report_row(pool: &PgPool, id: &str) -> ApiResult<PgRow> {
     let id = Uuid::parse_str(id).map_err(|_| ForgaError::not_found())?;
-    sqlx::query(&format!("select {DOCUMENT_COLUMNS} from privacy.document where id = $1"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("select {DOCUMENT_COLUMNS} from privacy.document where id = $1")))
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -1462,13 +1462,13 @@ async fn list_reports(
     require_permission(&auth, &user, PRIVACY_MANAGE).await?;
     let pool = &auth.db.pool;
     let rows = if let Some(request_id) = query.request_id.filter(|r| is_uuid(r)) {
-        sqlx::query(&format!("select {DOCUMENT_COLUMNS} from privacy.document where request_id = $1 order by created_at desc"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("select {DOCUMENT_COLUMNS} from privacy.document where request_id = $1 order by created_at desc")))
             .bind(request_id)
             .fetch_all(pool)
             .await?
     } else {
         let person_id = query.person_id.filter(|p| is_uuid(p)).ok_or_else(|| bad("data.invalidPersonId"))?;
-        sqlx::query(&format!("select {DOCUMENT_COLUMNS} from privacy.document where person_id = $1 order by created_at desc"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("select {DOCUMENT_COLUMNS} from privacy.document where person_id = $1 order by created_at desc")))
             .bind(person_id)
             .fetch_all(pool)
             .await?
@@ -1602,7 +1602,7 @@ async fn read_file(
 ) -> ApiResult<(PgRow, Vec<u8>)> {
     let pool = &auth.db.pool;
     let id = Uuid::parse_str(id).map_err(|_| ForgaError::not_found())?;
-    let row = sqlx::query(&format!("select {DOCUMENT_COLUMNS}, content from privacy.document where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {DOCUMENT_COLUMNS}, content from privacy.document where id = $1")))
         .bind(id)
         .fetch_optional(pool)
         .await?

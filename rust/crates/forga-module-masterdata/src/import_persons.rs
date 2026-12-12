@@ -1028,7 +1028,7 @@ async fn run_persons(
                     .map(|(n, (column, val))| format!("\"{column}\" = {}", placeholder(n + 2, val)))
                     .collect();
                 let sql = format!("update masterdata.person set {}, version = version + 1 where id = $1", sets.join(", "));
-                bind_all(sqlx::query(&sql).bind(persons[i].id), &changes)
+                bind_all(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(persons[i].id), &changes)
                     .execute(&mut *tx)
                     .await
                     .map_err(internal)?;
@@ -1117,7 +1117,7 @@ async fn run_persons(
             let names: Vec<String> = columns.iter().map(|(c, _)| format!("\"{c}\"")).collect();
             let params: Vec<String> = columns.iter().enumerate().map(|(n, (_, v))| placeholder(n + 2, v)).collect();
             let sql = format!("insert into masterdata.person (id, {}) values ($1, {})", names.join(", "), params.join(", "));
-            bind_all(sqlx::query(&sql).bind(id), &columns).execute(&mut *tx).await.map_err(internal)?;
+            bind_all(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id), &columns).execute(&mut *tx).await.map_err(internal)?;
             history::record_created_skipping(&mut *tx, &actor, PERSON_TABLE, id, None, &[], PERSON_CREATE_SKIP)
                 .await
                 .map_err(internal)?;

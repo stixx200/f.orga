@@ -39,7 +39,7 @@ async fn search_sessions(auth: &AuthState, user: &AuthedUser, query: &str) -> Ve
            limit ${limit_param}"#,
         words.sql
     );
-    let mut q = sqlx::query(&sql).bind(depts.as_ref());
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(depts.as_ref());
     for like in &words.likes {
         q = q.bind(like);
     }

@@ -409,13 +409,13 @@ async fn set_primary_tx(conn: &mut sqlx::PgConnection, report_id: Uuid, incident
 /// Nest orphanRemoval + HistorySubscriber: one `deleted` entry per child before the report goes.
 async fn delete_report_children(conn: &mut sqlx::PgConnection, actor: &HistoryActor, report_id: Uuid) -> ApiResult<()> {
     for table in CHILD_TABLES {
-        let ids: Vec<Uuid> = sqlx::query_scalar(&format!("select id from {table} where report_id = $1"))
+        let ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select id from {table} where report_id = $1")))
             .bind(report_id)
             .fetch_all(&mut *conn)
             .await?;
         for id in ids {
             history::record_deleted(conn, actor, table, id, Some(HistoryParent::new(REPORT, report_id))).await?;
-            sqlx::query(&format!("delete from {table} where id = $1"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("delete from {table} where id = $1")))
                 .bind(id)
                 .execute(&mut *conn)
                 .await?;

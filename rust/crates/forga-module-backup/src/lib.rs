@@ -419,9 +419,9 @@ async fn entry_of(pool: &sqlx::PgPool, entries: &[Value], run_id: Option<&str>) 
     let Ok(id) = Uuid::parse_str(run_id) else {
         return Ok(Value::Null);
     };
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {ENTRY_COLUMNS} from backup.run where id = $1"
-    ))
+    )))
     .bind(id)
     .fetch_optional(pool)
     .await?;

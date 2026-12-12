@@ -276,7 +276,7 @@ async fn merge_compensation_statute(pool: &PgPool, settings: &mut Value) -> ApiR
 pub async fn load_report(conn: &mut PgConnection, user: &AuthedUser, id: &str) -> ApiResult<ReportRow> {
     let id = Uuid::parse_str(id).map_err(|_| ForgaError::not_found())?;
     let sql = format!("select {REPORT_COLS} from incidents.report where id = $1 for update");
-    let row = sqlx::query(&sql).bind(id).fetch_optional(conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(conn).await?;
     let Some(row) = row else { return Err(ForgaError::not_found()) };
     let report = ReportRow::from_row(&row);
     if !report.can_read(user) {
@@ -292,7 +292,7 @@ pub fn incident_visible(user: &AuthedUser, reports: &[ReportRow]) -> bool {
 
 pub async fn incident_reports(conn: &mut PgConnection, incident_id: Uuid) -> ApiResult<Vec<ReportRow>> {
     let sql = format!("select {REPORT_COLS} from incidents.report where incident_id = $1 order by number");
-    Ok(sqlx::query(&sql)
+    Ok(sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(incident_id)
         .fetch_all(conn)
         .await?

@@ -325,7 +325,7 @@ async fn delete_expired_real_data(ctx: &JobContext, now: DateTime<Utc>) -> anyho
         "drop table if exists public.forga_migrations".to_string(),
         "drop table if exists public.forga_schema_migrations".to_string(),
     ] {
-        sqlx::query(&sql).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     if std::env::var("FORGA_RESTORE_EXIT").ok().as_deref() != Some("off") {

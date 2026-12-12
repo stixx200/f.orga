@@ -191,7 +191,7 @@ async fn code_taken(
             Some(o) => Some(o.clone()),
             None => {
                 let sql = format!("select inventory_number from equipment.item where {kind} = $1");
-                sqlx::query_scalar::<_, String>(&sql)
+                sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind(value)
                     .fetch_optional(&mut *tx)
                     .await
@@ -567,7 +567,7 @@ async fn run_inventory(
                         "update equipment.item set {} where id = $1",
                         parts.join(", ")
                     );
-                    let mut q = sqlx::query(&sql)
+                    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                         .bind(item.id)
                         .bind(get("name"))
                         .bind(&department.id)

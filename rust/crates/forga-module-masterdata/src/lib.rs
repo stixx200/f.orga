@@ -684,7 +684,7 @@ async fn persons(
            order by p.last_name, p.first_name, p.id"#
     );
 
-    let mut query = sqlx::query(&sql)
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(visible_bind)
         .bind(status)
         .bind(include_left)

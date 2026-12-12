@@ -483,7 +483,7 @@ async fn save_notice(conn: &mut PgConnection, n: &Notice) -> ApiResult<()> {
 /// The notice as the UI gets it (Nest `toNoticeDto`).
 async fn notice_dto(conn: &mut PgConnection, id: Uuid) -> ApiResult<Value> {
     let sql = format!("select {NOTICE_COLUMNS} from cost_recovery.notice where id = $1");
-    let row = sqlx::query(&sql).bind(id).fetch_optional(conn).await?.ok_or_else(not_found)?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(conn).await?.ok_or_else(not_found)?;
     Ok(to_notice_dto(&row, &berlin_today()))
 }
 

@@ -492,10 +492,10 @@ async fn candidates(pool: &PgPool, planned: &Planned) -> Result<Vec<Candidate>, 
     Ok(match category.kind {
         Kind::Audit | Kind::History => {
             let table = if category.kind == Kind::Audit { "core.audit" } else { "core.history" };
-            let rows = sqlx::query(&format!(
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
                 r#"select extract(year from "timestamp")::int as year, min("timestamp") as first
                    from {table} where "timestamp" < $1 group by 1 order by 1"#
-            ))
+            )))
             .bind(cutoff)
             .fetch_all(pool)
             .await?;
@@ -738,7 +738,7 @@ async fn candidates(pool: &PgPool, planned: &Planned) -> Result<Vec<Candidate>, 
                    where status = 'left' and left_on is not null and left_on < $1::date {extra}
                    order by left_on"#
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(day(cutoff))
                 .fetch_all(pool)
                 .await?
@@ -1373,7 +1373,7 @@ async fn anonymize_person_files(pool: &PgPool, ids: &[String]) -> Result<u64, sq
             "masterdata.person_device_token",
         ] {
             let sql = format!("delete from {table} where person_id::text = $1");
-            sqlx::query(&sql).bind(id).execute(pool).await?;
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).execute(pool).await?;
         }
         sqlx::query(
             r#"delete from core.history
@@ -1664,9 +1664,9 @@ async fn technical_rules(pool: &PgPool, dry_run: bool) -> Result<Vec<(&'static s
     counts.push((
         "core.rate-limits",
         if dry_run {
-            sqlx::query_scalar(&format!("select count(*) from core.rate_limit where {rate_where}")).fetch_one(pool).await?
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select count(*) from core.rate_limit where {rate_where}"))).fetch_one(pool).await?
         } else {
-            sqlx::query(&format!("delete from core.rate_limit where {rate_where}")).execute(pool).await?.rows_affected() as i64
+            sqlx::query(sqlx::AssertSqlSafe(format!("delete from core.rate_limit where {rate_where}"))).execute(pool).await?.rows_affected() as i64
         },
     ));
     // Rows of MP-Feuer runs older than 7 days (`ROWS_EXPIRY_MS`); running runs stay.
@@ -1675,9 +1675,9 @@ async fn technical_rules(pool: &PgPool, dry_run: bool) -> Result<Vec<(&'static s
     counts.push((
         "mp-feuer.rows",
         if dry_run {
-            sqlx::query_scalar(&format!("select count(*) from mp_feuer.run_dataset where {rows_where}")).fetch_one(pool).await?
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select count(*) from mp_feuer.run_dataset where {rows_where}"))).fetch_one(pool).await?
         } else {
-            sqlx::query(&format!("update mp_feuer.run_dataset set rows = null where {rows_where}"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("update mp_feuer.run_dataset set rows = null where {rows_where}")))
                 .execute(pool)
                 .await?
                 .rows_affected() as i64
@@ -1687,9 +1687,9 @@ async fn technical_rules(pool: &PgPool, dry_run: bool) -> Result<Vec<(&'static s
     let messages_where = "messages_removed_at is null and status not in ('dry-running', 'applying') \
                           and (finished_at < now() - interval '90 days' or (finished_at is null and created_at < now() - interval '90 days'))";
     let removed: i64 = if dry_run {
-        sqlx::query_scalar(&format!("select count(*) from mp_feuer.run where {messages_where}")).fetch_one(pool).await?
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select count(*) from mp_feuer.run where {messages_where}"))).fetch_one(pool).await?
     } else {
-        let ids: Vec<Uuid> = sqlx::query_scalar(&format!("select id from mp_feuer.run where {messages_where}")).fetch_all(pool).await?;
+        let ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select id from mp_feuer.run where {messages_where}"))).fetch_all(pool).await?;
         if !ids.is_empty() {
             let mut tx = pool.begin().await?;
             sqlx::query("update mp_feuer.run_dataset set results = '[]'::jsonb, rows = null where run_id = any($1)")

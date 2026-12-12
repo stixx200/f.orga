@@ -197,7 +197,7 @@ pub(crate) async fn fetch_notices(
         "select {NOTICE_COLUMNS} from cost_recovery.notice{} order by alarmed_at desc, number desc",
         sql_filter.sql
     );
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     if let Some(ids) = &sql_filter.ids {
         q = q.bind(ids);
     }
@@ -424,7 +424,7 @@ async fn get_notice(
     let uuid = Uuid::parse_str(&id).map_err(|_| ForgaError::not_found())?;
     let today = berlin_today();
     let sql = format!("select {NOTICE_COLUMNS} from cost_recovery.notice where id = $1");
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(uuid)
         .fetch_optional(&auth.db.pool)
         .await?

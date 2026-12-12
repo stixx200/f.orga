@@ -503,7 +503,7 @@ pub async fn members(auth: &AuthState, terminal: &Terminal, department_id: Optio
     let today = berlin_today();
     let statuses = tile_statuses(&dept.dept_type);
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select p.id::text as id, p.first_name, p.last_name, p.status
            from masterdata.person p
            join masterdata.membership m on m.person_id = p.id
@@ -513,7 +513,7 @@ pub async fn members(auth: &AuthState, terminal: &Terminal, department_id: Optio
              and p.anonymized_at is null
              {not_restricted}
            order by p.last_name, p.first_name"#,
-    ))
+    )))
     .bind(&dept.id)
     .bind(&today)
     .bind(statuses)
@@ -543,7 +543,7 @@ pub async fn search(auth: &AuthState, terminal: &Terminal, department_id: Option
     }
     let pattern = format!("%{}%", q.to_lowercase());
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select p.id::text as id, p.first_name, p.last_name,
                   coalesce((select array_agg(d.short_name order by d.short_name)
                             from masterdata.membership m
@@ -562,7 +562,7 @@ pub async fn search(auth: &AuthState, terminal: &Terminal, department_id: Option
                   ))
            order by p.last_name, p.first_name
            limit 10"#,
-    ))
+    )))
     .bind(&pattern)
     .fetch_all(pool)
     .await
@@ -624,7 +624,7 @@ pub async fn identify(auth: &AuthState, terminal: &Terminal, department_id: Opti
         return Err(coded(axum::http::StatusCode::NOT_FOUND, "info-terminal.codeNotRegistered"));
     };
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select p.id::text as id, p.first_name, p.last_name, p.status,
                   coalesce((select array_agg(d.short_name order by d.short_name)
                             from masterdata.membership m
@@ -634,7 +634,7 @@ pub async fn identify(auth: &AuthState, terminal: &Terminal, department_id: Opti
            from masterdata.person p
            where p.id = $1 and p.status <> 'left' and p.anonymized_at is null
              {not_restricted}"#,
-    ))
+    )))
     .bind(person_id)
     .fetch_optional(pool)
     .await?
@@ -705,7 +705,7 @@ async fn load_open_report(
     let incident_id: Uuid = row.get("incident_id");
 
     let not_restricted_person = forga_core::privacy::not_restricted_sql(pool, "p.person_id").await;
-    let entries_rows = sqlx::query(&format!(
+    let entries_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select p.person_id, p.vehicle_id, p.standby_station_id, p.function, p.breathing_apparatus,
                   p."from", p."to", p.loss_of_earnings, p.during_working_hours, p.booked_via,
                   p.terminal_editable, p.booked_at, per.first_name, per.last_name
@@ -713,18 +713,18 @@ async fn load_open_report(
            left join masterdata.person per on per.id::text = p.person_id
            where p.report_id = $1 and p.person_id is not null
              {not_restricted_person}"#,
-    ))
+    )))
     .bind(id)
     .fetch_all(pool)
     .await?;
 
-    let siblings = sqlx::query(&format!(
+    let siblings = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select r.department_id::text as department_id, r.unit, p.person_id
            from incidents.report r
            join incidents.report_personnel p on p.report_id = r.id
            where r.incident_id = $1 and r.id <> $2 and p.person_id is not null
              {not_restricted_person}"#,
-    ))
+    )))
     .bind(incident_id)
     .bind(id)
     .fetch_all(pool)
@@ -1730,7 +1730,7 @@ async fn open_session(
         "present": present,
     });
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "a.person_id").await;
-    let att = sqlx::query(&format!(
+    let att = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select a.person_id, a.role, a.breathing_apparatus, a."from", a."to", a.checked_in_via, a.confirmed,
                   p.first_name, p.last_name
            from training.attendance a
@@ -1738,7 +1738,7 @@ async fn open_session(
            where a.session_id = $1 and a.status = 'present'
              {not_restricted}
            order by p.last_name, p.first_name"#,
-    ))
+    )))
     .bind(id)
     .fetch_all(pool)
     .await

@@ -919,7 +919,7 @@ pub async fn export_incident(
         .await?
         .ok_or_else(ForgaError::not_found)?;
     let sql = format!("select {} from incidents.report where incident_id = $1 order by alarmed_at, number", access::REPORT_COLS);
-    let all: Vec<ReportRow> = sqlx::query(&sql).bind(incident_id).fetch_all(&auth.db.pool).await?.iter().map(ReportRow::from_row).collect();
+    let all: Vec<ReportRow> = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(incident_id).fetch_all(&auth.db.pool).await?.iter().map(ReportRow::from_row).collect();
     if !access::incident_visible(&user, &all) {
         return Err(ForgaError::not_found());
     }

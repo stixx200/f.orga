@@ -344,7 +344,7 @@ pub(crate) async fn candidates_inner(auth: &AuthState, on: &str) -> ApiResult<Ve
            where p.status = any($2)
              {not_restricted}"#
     );
-    let persons = sqlx::query(&persons_sql)
+    let persons = sqlx::query(sqlx::AssertSqlSafe(persons_sql.as_str()))
         .bind(on)
         .bind(&eligible)
         .fetch_all(&auth.db.pool)

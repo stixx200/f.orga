@@ -167,7 +167,7 @@ pub fn register_audit_references() {
 async fn resolve_named(
     auth: &forga_core::auth::AuthState,
     ids: &[String],
-    sql: &str,
+    sql: &'static str,
     to: Option<&str>,
 ) -> forga_core::error::ApiResult<HashMap<String, Value>> {
     let uuids: Vec<Uuid> = ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
@@ -198,7 +198,7 @@ async fn resolve_suffix(
         return Ok(HashMap::new());
     }
     let sql = format!("select id, suffix from {table} where id = any($1)");
-    let rows = sqlx::query(&sql).bind(&uuids).fetch_all(&auth.db.pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(&uuids).fetch_all(&auth.db.pool).await?;
     Ok(rows
         .into_iter()
         .map(|r| {

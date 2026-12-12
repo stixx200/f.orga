@@ -190,13 +190,13 @@ async fn run_sessions(
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
     let mut members: Vec<Member> = Vec::new();
     let mut member_index: HashMap<String, usize> = HashMap::new();
-    for r in sqlx::query(&format!(
+    for r in sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select p.id::text as id, p.first_name, p.last_name, m."from"::text as m_from, m."to"::text as m_to
            from masterdata.person p
            join masterdata.membership m on m.person_id = p.id
            where true {not_restricted}
            order by p.id, m."from""#,
-    ))
+    )))
     .fetch_all(pool)
     .await
     .map_err(internal)?

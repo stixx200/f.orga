@@ -863,7 +863,7 @@ pub async fn wearer_ids(pool: &PgPool, today: &str) -> ApiResult<Vec<String>> {
              {not_restricted}
              and m."from"::text <= $1 and (m."to" is null or m."to"::text >= $1)"#
     );
-    let members: Vec<String> = sqlx::query_scalar(&members_sql)
+    let members: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(members_sql.as_str()))
         .bind(today)
         .fetch_all(pool)
         .await?;
@@ -959,9 +959,9 @@ async fn own_view(
         .ok_or_else(|| ForgaError::new(StatusCode::NOT_FOUND, "respiratory-protection.noPerson"))?;
     let person = load_person(&auth.db.pool, person_id).await?;
     let status = fitness_status(&auth.db.pool, &person).await?;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {EVIDENCE_COLUMNS} from respiratory_protection.evidence where person_id = $1 order by date desc"
-    ))
+    )))
     .bind(person_id)
     .fetch_all(&auth.db.pool)
     .await?;
@@ -993,9 +993,9 @@ async fn person_view(
     if !examinations {
         status = redact_status(status);
     }
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {EVIDENCE_COLUMNS} from respiratory_protection.evidence where person_id = $1 order by date desc"
-    ))
+    )))
     .bind(&person_id)
     .fetch_all(&auth.db.pool)
     .await?;
@@ -1058,7 +1058,7 @@ async fn create(
     .execute(&mut *tx)
     .await?;
     history::record_created(&mut tx, &HistoryActor::from(&user), EVIDENCE_ENTITY, id, None, &[]).await?;
-    let row = sqlx::query(&format!("select {EVIDENCE_COLUMNS} from respiratory_protection.evidence where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {EVIDENCE_COLUMNS} from respiratory_protection.evidence where id = $1")))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1154,9 +1154,9 @@ async fn quick(
         history::record_created(&mut tx, &actor, EVIDENCE_ENTITY, id, None, &[]).await?;
         created.push(id);
     }
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {EVIDENCE_COLUMNS} from respiratory_protection.evidence where id = any($1)"
-    ))
+    )))
     .bind(&created)
     .fetch_all(&mut *tx)
     .await?;
@@ -1240,7 +1240,7 @@ async fn update(
     if history::record_updated(&mut tx, &HistoryActor::from(&user), EVIDENCE_ENTITY, id, None, &before, &[]).await? {
         history::bump_version(&mut tx, EVIDENCE_ENTITY, id).await?;
     }
-    let row = sqlx::query(&format!("select {EVIDENCE_COLUMNS} from respiratory_protection.evidence where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {EVIDENCE_COLUMNS} from respiratory_protection.evidence where id = $1")))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;

@@ -207,7 +207,7 @@ pub async fn bump_version(conn: &mut PgConnection, table: &str, id: Uuid) -> Api
     );
     let relation = sql_relation(table);
     let sql = format!("update {relation} set version = version + 1 where id = $1");
-    sqlx::query(&sql).bind(id).execute(conn).await?;
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).execute(conn).await?;
     Ok(())
 }
 
@@ -225,7 +225,7 @@ pub async fn load_fields(
     );
     let relation = sql_relation(table);
     let sql = format!("select to_jsonb(t) from {relation} t where t.id = $1");
-    let row: Option<Value> = sqlx::query_scalar(&sql)
+    let row: Option<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(id)
         .fetch_optional(conn)
         .await?;

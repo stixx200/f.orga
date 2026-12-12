@@ -344,7 +344,7 @@ async fn functions(
                where oa.office = any($1)
                  {not_restricted}"#
         );
-        let holdings = sqlx::query(&holdings_sql)
+        let holdings = sqlx::query(sqlx::AssertSqlSafe(holdings_sql.as_str()))
             .bind(&office_keys)
             .fetch_all(&auth.db.pool)
             .await?;
@@ -442,7 +442,7 @@ async fn year_totals(
            where i.date >= $1 and i.date <= $2
              {not_restricted}"#
     );
-    let rows = sqlx::query(&rows_sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(rows_sql.as_str()))
         .bind(&from)
         .bind(&to)
         .fetch_all(&auth.db.pool)
@@ -537,7 +537,7 @@ async fn me(
         "{ITEM_SELECT} where i.person_id = $1 and i.date >= $2 and i.date <= $3
          order by i.date desc, i.id desc"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(person_id)
         .bind(&from)
         .bind(&to)

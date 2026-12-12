@@ -789,11 +789,11 @@ async fn run_personnel(
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
     let mut persons: Vec<PersonRec> = Vec::new();
     let mut index_by_id: HashMap<Uuid, usize> = HashMap::new();
-    for r in sqlx::query(&format!(
+    for r in sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select p.id, p.personnel_number, p.first_name, p.last_name
            from masterdata.person p
            where true {not_restricted}"#,
-    ))
+    )))
     .fetch_all(&mut *tx)
     .await
     .map_err(internal)?

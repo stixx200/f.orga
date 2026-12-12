@@ -362,7 +362,7 @@ pub async fn get_chart(
                  {not_restricted}
                order by p.last_name, p.first_name, p.id"#
         );
-        let rows = sqlx::query(&sql).bind(on_date).bind(visible).fetch_all(&auth.db.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(on_date).bind(visible).fetch_all(&auth.db.pool).await?;
         let mut grouped: Vec<((String, Option<String>), Vec<Value>)> = Vec::new();
         for r in rows {
             let key = (r.get::<String, _>("office"), r.get::<Option<String>, _>("department_id"));

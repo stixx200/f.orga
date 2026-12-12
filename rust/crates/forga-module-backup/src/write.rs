@@ -582,7 +582,7 @@ async fn test_target(
 async fn find_run(pool: &PgPool, id: &str) -> ApiResult<sqlx::postgres::PgRow> {
     let not_found = || coded(StatusCode::NOT_FOUND, "backup.notFound");
     let id = Uuid::parse_str(id).map_err(|_| not_found())?;
-    let row = sqlx::query(&format!("select {ENTRY_COLUMNS}, target_path from backup.run where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {ENTRY_COLUMNS}, target_path from backup.run where id = $1")))
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -621,7 +621,7 @@ pub(crate) async fn is_running(pool: &PgPool) -> ApiResult<bool> {
 }
 
 async fn entry_by_id(pool: &PgPool, id: Uuid) -> ApiResult<Value> {
-    let row = sqlx::query(&format!("select {ENTRY_COLUMNS} from backup.run where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {ENTRY_COLUMNS} from backup.run where id = $1")))
         .bind(id)
         .fetch_one(pool)
         .await?;
@@ -1182,7 +1182,7 @@ pub(crate) async fn clean_up_restore_databases(pool: &PgPool, database_url: &str
         if age <= limit {
             continue;
         }
-        match sqlx::query(&format!("drop database if exists {} with (force)", crate::pg::quote_ident(&name)))
+        match sqlx::query(sqlx::AssertSqlSafe(format!("drop database if exists {} with (force)", crate::pg::quote_ident(&name))))
             .execute(pool)
             .await
         {
@@ -1215,7 +1215,7 @@ async fn drop_previous(
     if !is_previous_database(&name, &database) || !names.contains(&name) {
         return Err(coded(StatusCode::NOT_FOUND, "backup.notFound"));
     }
-    sqlx::query(&format!("drop database if exists {} with (force)", crate::pg::quote_ident(&name)))
+    sqlx::query(sqlx::AssertSqlSafe(format!("drop database if exists {} with (force)", crate::pg::quote_ident(&name))))
         .execute(pool)
         .await?;
     audit(pool, Some(&user.id.to_string()), user.impersonator_id().as_deref(), "backup.previous-database-dropped", json!({ "database": name })).await?;
