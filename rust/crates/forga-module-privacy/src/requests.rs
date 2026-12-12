@@ -86,10 +86,10 @@ pub fn routes(auth: AuthState) -> Router {
 
 /// Open-request / rectification deadlines (Nest `PrivacyRequests` / `Rectifications` providers).
 pub(crate) async fn deadlines(db: forga_core::db::Db) -> anyhow::Result<Vec<DeadlineInput>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select id, kind, received_on, due_on, extended_until, status, extension_notified_on, person_id, rectification
          from privacy.request where status = any($1)"
-    ))
+    )))
     .bind(OPEN)
     .fetch_all(&db.pool)
     .await?;
@@ -351,7 +351,7 @@ async fn load(pool: &PgPool, id: &str) -> ApiResult<sqlx::postgres::PgRow> {
     if !is_uuid(id) {
         return Err(not_found("privacy.requestUnknown"));
     }
-    sqlx::query(&format!("select {COLUMNS} from privacy.request where id = $1"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("select {COLUMNS} from privacy.request where id = $1")))
         .bind(Uuid::parse_str(id).unwrap())
         .fetch_optional(pool)
         .await?
@@ -499,33 +499,33 @@ async fn list(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap,
     let person_id = q.person_id.filter(|id| is_uuid(id));
     let rows = match q.state.as_deref() {
         Some("open") => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "select {COLUMNS} from privacy.request
                  where status = any($1) and ($2::text is null or person_id = $2)
                  order by received_on desc, created_at desc"
-            ))
+            )))
             .bind(OPEN)
             .bind(person_id.as_deref())
             .fetch_all(&auth.db.pool)
             .await?
         }
         Some("closed") => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "select {COLUMNS} from privacy.request
                  where status <> all($1) and ($2::text is null or person_id = $2)
                  order by received_on desc, created_at desc"
-            ))
+            )))
             .bind(OPEN)
             .bind(person_id.as_deref())
             .fetch_all(&auth.db.pool)
             .await?
         }
         _ => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "select {COLUMNS} from privacy.request
                  where ($1::text is null or person_id = $1)
                  order by received_on desc, created_at desc"
-            ))
+            )))
             .bind(person_id.as_deref())
             .fetch_all(&auth.db.pool)
             .await?
@@ -1671,9 +1671,9 @@ async fn person_privacy(
         return Err(bad("validation.failed"));
     }
     let pool = &auth.db.pool;
-    let requests = sqlx::query(&format!(
+    let requests = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {COLUMNS} from privacy.request where person_id = $1 order by received_on desc, created_at desc"
-    ))
+    )))
     .bind(&person_id)
     .fetch_all(pool)
     .await?;

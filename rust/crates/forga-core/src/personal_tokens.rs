@@ -279,9 +279,9 @@ async fn list_own(
     let user = require_user(&auth, &jar, &headers).await?;
     require_session(&user)?;
     let held = auth.held_permissions(user.id).await?;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {COLUMNS} from core.api_token where user_id = $1 and kind = 'personal' order by created_at desc"
-    ))
+    )))
     .bind(user.id)
     .fetch_all(&auth.db.pool)
     .await?;
@@ -440,7 +440,7 @@ async fn create(
     )
     .await?;
     tx.commit().await?;
-    let row = sqlx::query(&format!("select {COLUMNS} from core.api_token where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {COLUMNS} from core.api_token where id = $1")))
         .bind(token_id)
         .fetch_one(&auth.db.pool)
         .await?;

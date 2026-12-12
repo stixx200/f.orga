@@ -590,7 +590,7 @@ impl ItemRec {
 async fn load_item(conn: &mut PgConnection, user: &AuthedUser, id: &str, permission: &str) -> ApiResult<ItemRec> {
     let id = Uuid::parse_str(id).map_err(|_| not_found())?;
     let sql = format!("select {ITEM_COLS} from clothing.item where id = $1 for update");
-    let row = sqlx::query(&sql).bind(id).fetch_optional(conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(conn).await?;
     let Some(row) = row else { return Err(not_found()) };
     let item = ItemRec::from_row(&row);
     if !can_in(user, READ, &item.department_id) {
@@ -605,7 +605,7 @@ async fn item_dtos(auth: &AuthState, ids: &[Uuid]) -> ApiResult<Vec<Value>> {
     let sql = format!(
         "select {ITEM_COLS} from clothing.item where id = any($1) order by array_position($1, id)"
     );
-    let rows = sqlx::query(&sql).bind(ids).fetch_all(&auth.db.pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(ids).fetch_all(&auth.db.pool).await?;
     super::to_item_dtos(auth, rows).await
 }
 
@@ -681,7 +681,7 @@ async fn assert_codes_free(conn: &mut PgConnection, f: &ItemFields, except: Opti
         let sql = format!(
             "select exists(select 1 from clothing.item where {field} = $1 and ($2::uuid is null or id <> $2))"
         );
-        let taken: bool = sqlx::query_scalar(&sql).bind(value).bind(except).fetch_one(&mut *conn).await?;
+        let taken: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str())).bind(value).bind(except).fetch_one(&mut *conn).await?;
         if taken {
             return Err(conflict("codes.taken", json!({ "field": field, "value": value })));
         }
@@ -907,7 +907,7 @@ fn issue_dto(r: &PgRow) -> Value {
 
 async fn issue_by_id(conn: &mut PgConnection, id: Uuid) -> ApiResult<Value> {
     let sql = format!("select {ISSUE_COLS} from clothing.issue where id = $1");
-    let row = sqlx::query(&sql).bind(id).fetch_one(conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_one(conn).await?;
     Ok(issue_dto(&row))
 }
 
@@ -1427,7 +1427,7 @@ async fn record_care(State(auth): State<AuthState>, jar: CookieJar, headers: Hea
     let actor = HistoryActor::from(&user);
     let mut tx = auth.db.pool.begin().await?;
     let sql = format!("select {ITEM_COLS} from clothing.item where id = any($1) order by array_position($1, id) for update");
-    let rows = sqlx::query(&sql).bind(&item_ids).fetch_all(&mut *tx).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(&item_ids).fetch_all(&mut *tx).await?;
     let unique: HashSet<&Uuid> = item_ids.iter().collect();
     if rows.len() != unique.len() {
         return Err(bad("clothing.unknownItem", json!({})));
@@ -1468,7 +1468,7 @@ async fn record_care(State(auth): State<AuthState>, jar: CookieJar, headers: Hea
         .await?;
         history::record_created_skipping(&mut tx, &actor, CARE, id, Some(HistoryParent::new(ITEM, item.id)), &[("itemId", "item")], &["cancelledAt", "cancelledBy"]).await?;
         let sql = format!("select {CARE_COLS} from clothing.care where id = $1");
-        out.push(care_dto(&sqlx::query(&sql).bind(id).fetch_one(&mut *tx).await?));
+        out.push(care_dto(&sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_one(&mut *tx).await?));
     }
     tx.commit().await?;
     created(json!(out))
@@ -1530,7 +1530,7 @@ async fn record_inspections(
         .await?;
         history::record_created_skipping(&mut tx, &actor, INSPECTION, id, Some(HistoryParent::new(ITEM, item.id)), &[("itemId", "item")], &["cancelledAt", "cancelledBy"]).await?;
         let sql = format!("select {INSPECTION_COLS} from clothing.inspection where id = $1");
-        out.push(inspection_dto(&sqlx::query(&sql).bind(id).fetch_one(&mut *tx).await?));
+        out.push(inspection_dto(&sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_one(&mut *tx).await?));
     }
     tx.commit().await?;
     Ok(out)
@@ -1624,7 +1624,7 @@ fn assert_may_cancel(user: &AuthedUser, entry: &Recorded, department_ids: &[Stri
 
 async fn mark_cancelled(conn: &mut PgConnection, table: &str, id: Uuid, user: &AuthedUser, reason: &str) -> ApiResult<()> {
     let sql = format!("update {table} set cancelled_at = now(), cancelled_by = $2, cancel_reason = $3 where id = $1");
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(id)
         .bind(&user.display_name)
         .bind(reason)
@@ -1647,10 +1647,10 @@ async fn cancel_of_item(
     let id = Uuid::parse_str(id).map_err(|_| not_found())?;
     let actor = HistoryActor::from(user);
     let mut tx = auth.db.pool.begin().await?;
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select e.item_id, e.recorded_by_id, e.cancelled_at is not null as cancelled, i.department_id \
          from {table} e join clothing.item i on i.id = e.item_id where e.id = $1 for update of e"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?
@@ -1668,7 +1668,7 @@ async fn cancel_of_item(
     let before = history::load_fields(&mut tx, entity, id, &[("itemId", "item")], &[]).await?.unwrap_or_default();
     mark_cancelled(&mut tx, table, id, user, reason).await?;
     history::record_updated(&mut tx, &actor, entity, id, Some(HistoryParent::new(ITEM, item_id)), &before, &[("itemId", "item")]).await?;
-    let row = sqlx::query(&format!("select {cols} from {table} where id = $1")).bind(id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {cols} from {table} where id = $1"))).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(dto(&row))
 }
@@ -1712,7 +1712,7 @@ async fn cancel_issue(
     let actor = HistoryActor::from(&user);
     let mut tx = auth.db.pool.begin().await?;
     let sql = format!("select {ISSUE_COLS} from clothing.issue where id = $1 for update");
-    let row = sqlx::query(&sql).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
     let person_id: String = row.get("person_id");
     let kind: String = row.get("kind");
     let item_id: Option<String> = row.get("item_id");
@@ -2002,10 +2002,10 @@ async fn person_clothing(auth: &AuthState, user: &AuthedUser, person_id: &str) -
     let sql = format!(
         "select {ITEM_COLS} from clothing.item where holder_id = $1 and status = 'issued' order by article_key"
     );
-    let item_rows = sqlx::query(&sql).bind(&person.id).fetch_all(&mut *conn).await?;
+    let item_rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(&person.id).fetch_all(&mut *conn).await?;
     let items = super::to_item_dtos(auth, item_rows).await?;
     let sql = format!("select {ISSUE_COLS} from clothing.issue where person_id = $1 order by date desc, recorded_at desc");
-    let history: Vec<Value> = sqlx::query(&sql)
+    let history: Vec<Value> = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&person.id)
         .fetch_all(&mut *conn)
         .await?
@@ -2049,7 +2049,7 @@ async fn item_detail(State(auth): State<AuthState>, jar: CookieJar, headers: Hea
         _ => return Err(not_found()),
     }
     let mut dto = one_item_dto(&auth, uuid).await?;
-    let care: Vec<Value> = sqlx::query(&format!("select {CARE_COLS} from clothing.care where item_id = $1 order by date desc, id desc"))
+    let care: Vec<Value> = sqlx::query(sqlx::AssertSqlSafe(format!("select {CARE_COLS} from clothing.care where item_id = $1 order by date desc, id desc")))
         .bind(uuid)
         .fetch_all(&mut *conn)
         .await?
@@ -2057,16 +2057,16 @@ async fn item_detail(State(auth): State<AuthState>, jar: CookieJar, headers: Hea
         .map(care_dto)
         .collect();
     let inspections: Vec<Value> =
-        sqlx::query(&format!("select {INSPECTION_COLS} from clothing.inspection where item_id = $1 order by date desc, id desc"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("select {INSPECTION_COLS} from clothing.inspection where item_id = $1 order by date desc, id desc")))
             .bind(uuid)
             .fetch_all(&mut *conn)
             .await?
             .iter()
             .map(inspection_dto)
             .collect();
-    let history: Vec<Value> = sqlx::query(&format!(
+    let history: Vec<Value> = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {ISSUE_COLS} from clothing.issue where item_id = $1 order by date desc, recorded_at desc"
-    ))
+    )))
     .bind(uuid.to_string())
     .fetch_all(&mut *conn)
     .await?

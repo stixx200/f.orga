@@ -150,7 +150,7 @@ fn register_statement() {
                 sql.push_str(&format!(" and i.person_id = ${}", binds.len()));
             }
             sql.push_str(" order by i.person_id, i.date, i.ctid");
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
             for b in &binds {
                 q = q.bind(b);
             }
@@ -299,7 +299,7 @@ fn register_year_totals() {
                      {not_restricted}
                    order by p.last_name nulls last, p.first_name nulls last, i.date"#
             );
-            let rows_db = sqlx::query(&rows_sql)
+            let rows_db = sqlx::query(sqlx::AssertSqlSafe(rows_sql.as_str()))
                 .bind(&from)
                 .bind(&to)
                 .fetch_all(&auth.db.pool)

@@ -76,7 +76,7 @@ fn register_issued() {
                 bind_depts = Some(depts);
             }
             sql.push_str(" order by p.last_name nulls last, p.first_name nulls last, article_de");
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
             if let Some(d) = &bind_dept {
                 q = q.bind(d);
             } else if let Some(d) = &bind_depts {

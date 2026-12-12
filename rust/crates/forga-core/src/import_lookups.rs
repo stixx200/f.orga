@@ -377,7 +377,7 @@ pub async fn active_remembered(
     table: &str,
 ) -> ApiResult<HashMap<String, HashMap<String, String>>> {
     let sql = format!("select kind, normalized, key from {table}");
-    let rows = sqlx::query(&sql).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(pool).await?;
     let mut by_kind: HashMap<String, Vec<(String, String)>> = HashMap::new();
     for r in rows {
         by_kind

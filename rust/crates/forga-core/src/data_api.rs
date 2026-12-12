@@ -589,7 +589,7 @@ pub async fn dump_table(
 ) -> ApiResult<Vec<Value>> {
     assert_safe_table(table);
     let sql = format!("select to_jsonb(t) from {table} t");
-    let rows: Vec<Value> = sqlx::query_scalar(&sql).fetch_all(pool).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(pool).await?;
     Ok(rows
         .into_iter()
         .map(|r| nest_row(r, renames, skip))
@@ -611,7 +611,7 @@ pub async fn dump_where(
         "where_sql must bind $1"
     );
     let sql = format!("select to_jsonb(t) from {table} t where {where_sql}");
-    let rows: Vec<Value> = sqlx::query_scalar(&sql).bind(bind).fetch_all(pool).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str())).bind(bind).fetch_all(pool).await?;
     Ok(rows
         .into_iter()
         .map(|r| nest_row(r, renames, skip))

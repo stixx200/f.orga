@@ -29,7 +29,7 @@ pub fn register_history() {
             });
         };
         let sql = format!("select {REPORT_COLS} from incidents.report where id = $1");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(uuid)
             .fetch_optional(&auth.db.pool)
             .await?;
@@ -73,7 +73,7 @@ pub fn register_history() {
             });
         }
         let sql = format!("select {REPORT_COLS} from incidents.report where incident_id = $1");
-        let reports: Vec<ReportRow> = sqlx::query(&sql)
+        let reports: Vec<ReportRow> = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(uuid)
             .fetch_all(&auth.db.pool)
             .await?
@@ -98,7 +98,7 @@ pub fn register_attachments() {
                 let Ok(uuid) = Uuid::parse_str(&id) else {
                     return false;
                 };
-                let row = sqlx::query(&format!("select {REPORT_COLS} from incidents.report where id = $1"))
+                let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {REPORT_COLS} from incidents.report where id = $1")))
                     .bind(uuid)
                     .fetch_optional(&auth.db.pool)
                     .await
@@ -112,7 +112,7 @@ pub fn register_attachments() {
                 let Ok(uuid) = Uuid::parse_str(&id) else {
                     return false;
                 };
-                let row = sqlx::query(&format!("select {REPORT_COLS} from incidents.report where id = $1"))
+                let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {REPORT_COLS} from incidents.report where id = $1")))
                     .bind(uuid)
                     .fetch_optional(&auth.db.pool)
                     .await
@@ -552,7 +552,7 @@ async fn incidents(
     sql.push_str(&format!(" order by i.alarmed_at desc, i.id asc limit ${next}"));
     binds.push(BindValue::I64(cap));
 
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for b in &binds {
         q = match b {
             BindValue::Uuids(v) => q.bind(v),
@@ -605,7 +605,7 @@ async fn incident_detail(
     require_permission(&auth, &user, access::READ).await?;
     // Nest: 404 unless the user can read at least one report of the incident.
     let sql = format!("select {} from incidents.report where incident_id = $1", access::REPORT_COLS);
-    let reports: Vec<access::ReportRow> = sqlx::query(&sql)
+    let reports: Vec<access::ReportRow> = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(id)
         .fetch_all(&auth.db.pool)
         .await?
@@ -675,7 +675,7 @@ async fn report_detail(
     let user = require_user(&auth, &jar, &headers).await?;
     require_permission(&auth, &user, access::READ).await?;
     let sql = format!("select {} from incidents.report where id = $1", access::REPORT_COLS);
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(id)
         .fetch_optional(&auth.db.pool)
         .await?

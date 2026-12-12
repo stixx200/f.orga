@@ -374,7 +374,7 @@ const RUN_COLUMNS: &str = "id, created_by, status, phase, files, archives, mappi
     cancel_requested, checked_signature, created_at, started_at, finished_at, checked_at";
 
 async fn find_run(pool: &PgPool, id: Uuid) -> ApiResult<sqlx::postgres::PgRow> {
-    sqlx::query(&format!("select {RUN_COLUMNS} from mp_feuer.run where id = $1"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("select {RUN_COLUMNS} from mp_feuer.run where id = $1")))
         .bind(id)
         .fetch_optional(pool)
         .await?

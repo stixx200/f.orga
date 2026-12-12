@@ -240,7 +240,7 @@ async fn restrict(
         details["requestId"] = json!(request_id);
     }
     audit(pool, Some(&user.id.to_string()), user.impersonator_id().as_deref(), "privacy.restricted", details).await?;
-    let row = sqlx::query(&format!("select {RESTRICTION_COLUMNS} from privacy.restriction where person_id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("select {RESTRICTION_COLUMNS} from privacy.restriction where person_id = $1")))
         .bind(&id)
         .fetch_one(pool)
         .await?;

@@ -322,7 +322,7 @@ async fn load_persons(
            order by p.last_name, p.first_name"#
         )
     };
-    let mut q = sqlx::query(&sql).bind(&status_filter).bind(department_id);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(&status_filter).bind(department_id);
     if let Some(depts) = covered.as_ref() {
         q = q.bind(depts);
     }

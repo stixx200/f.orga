@@ -220,7 +220,7 @@ impl ListRow {
 /// The list locked for the change; `404` when unknown.
 async fn load_list(conn: &mut PgConnection, id: Uuid) -> ApiResult<ListRow> {
     let sql = format!("select {LIST_COLS} from promotions.promotion_list where id = $1 for update");
-    let row = sqlx::query(&sql).bind(id).fetch_optional(&mut *conn).await?.ok_or_else(not_found)?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(&mut *conn).await?.ok_or_else(not_found)?;
     Ok(ListRow::from_row(&row))
 }
 
@@ -263,7 +263,7 @@ async fn finish_update(
 
 async fn fresh_list(conn: &mut PgConnection, id: Uuid) -> ApiResult<ListRow> {
     let sql = format!("select {LIST_COLS} from promotions.promotion_list where id = $1");
-    let row = sqlx::query(&sql).bind(id).fetch_optional(conn).await?.ok_or_else(not_found)?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(conn).await?.ok_or_else(not_found)?;
     Ok(ListRow::from_row(&row))
 }
 

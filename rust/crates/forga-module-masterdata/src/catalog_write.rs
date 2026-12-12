@@ -108,7 +108,7 @@ fn parse_attributes(kind: &str, raw: &Value) -> ApiResult<Value> {
 }
 
 async fn entry_dto(conn: &mut PgConnection, id: Uuid) -> ApiResult<Value> {
-    let row = sqlx::query(&format!("{SELECT} where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT} where id = $1")))
         .bind(id)
         .fetch_optional(conn)
         .await?

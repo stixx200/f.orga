@@ -108,7 +108,7 @@ async fn search_incidents(auth: &AuthState, user: &AuthedUser, query: &str) -> V
            limit ${limit_param}"#,
         words.sql
     );
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for like in &words.likes {
         q = q.bind(like);
     }

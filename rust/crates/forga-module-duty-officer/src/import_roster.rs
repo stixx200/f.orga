@@ -130,14 +130,14 @@ fn match_person<'a>(
 async fn members_on(pool: &PgPool, date: &str) -> Result<Vec<(String, String, String)>, ImportRunError> {
     // Nest `directory.membersOn(date)`: Art. 18 restricted persons are left out of matching while privacy is active.
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select distinct p.id::text as id, p.first_name, p.last_name
            from masterdata.person p
            join masterdata.membership m on m.person_id = p.id
            where true {not_restricted}
              and m."from"::text <= $1
              and (m."to" is null or m."to"::text >= $1)"#,
-    ))
+    )))
     .bind(date)
     .fetch_all(pool)
     .await

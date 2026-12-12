@@ -392,14 +392,14 @@ async fn check_in(
                 "update training.attendance set status = 'present', confirmed = {confirmed_sql} \
                  where id = $1"
             );
-            sqlx::query(&sql).bind(attendance_id).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(attendance_id).execute(&mut *tx).await?;
         } else {
             let sql = format!(
                 "update training.attendance set status = 'present', checked_in_at = $2, \
                  checked_in_via = 'qr', confirmed = {confirmed_sql} \
                  where id = $1"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(attendance_id)
                 .bind(now)
                 .execute(&mut *tx)

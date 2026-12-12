@@ -171,7 +171,7 @@ fn text_of<'a>(value: &'a Value, key: &str) -> &'a str {
 pub(crate) async fn report_response(auth: &AuthState, user: &AuthedUser, id: Uuid) -> ApiResult<Value> {
     let mut conn = auth.db.pool.acquire().await?;
     let sql = format!("select {} from incidents.report where id = $1", crate::access::REPORT_COLS);
-    let row = sqlx::query(&sql).bind(id).fetch_optional(&mut *conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(&mut *conn).await?;
     let Some(row) = row else { return Err(not_found()) };
     let report = ReportRow::from_row(&row);
     drop(conn);
@@ -713,7 +713,7 @@ async fn matches(
     let mut conn = auth.db.pool.acquire().await?;
     let window = Duration::hours(2);
     let select = "select id, dispatch_number, alarm_keyword, alarmed_at, location from incidents.incident";
-    let nearby = sqlx::query(&format!("{select} where alarmed_at >= $1 and alarmed_at <= $2 order by alarmed_at desc limit 200"))
+    let nearby = sqlx::query(sqlx::AssertSqlSafe(format!("{select} where alarmed_at >= $1 and alarmed_at <= $2 order by alarmed_at desc limit 200")))
         .bind(alarmed_at - window)
         .bind(alarmed_at + window)
         .fetch_all(&mut *conn)
@@ -722,7 +722,7 @@ async fn matches(
     let same_number = if same_number_ids.is_empty() {
         vec![]
     } else {
-        sqlx::query(&format!("{select} where id = any($1)"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("{select} where id = any($1)")))
             .bind(&same_number_ids)
             .fetch_all(&mut *conn)
             .await?
@@ -1414,7 +1414,7 @@ async fn add_report(
         }
         let content = Content::parse(body)?;
         let sql = format!("select {} from incidents.report where id = $1 for update", crate::access::REPORT_COLS);
-        let row = sqlx::query(&sql).bind(report_id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(report_id).fetch_one(&mut *tx).await?;
         save_report(&mut tx, &auth, &user, &ReportRow::from_row(&row), content).await?;
     }
     tx.commit().await?;
@@ -1673,7 +1673,7 @@ async fn previous_crew(
 async fn load_report_read(conn: &mut PgConnection, user: &AuthedUser, id: &str) -> ApiResult<ReportRow> {
     let id = parse_id(id)?;
     let sql = format!("select {} from incidents.report where id = $1", crate::access::REPORT_COLS);
-    let row = sqlx::query(&sql).bind(id).fetch_optional(conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(conn).await?;
     let Some(row) = row else { return Err(not_found()) };
     let report = ReportRow::from_row(&row);
     if !report.can_read(user) {

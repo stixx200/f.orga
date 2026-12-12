@@ -535,7 +535,7 @@ pub(crate) async fn member_periods(auth: &forga_core::auth::AuthState) -> forga_
              {not_restricted}
            order by p.id, m."from""#
     );
-    let rows = sqlx::query(&sql).fetch_all(&auth.db.pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&auth.db.pool).await?;
     let mut by_id: HashMap<String, Vec<MemberPeriod>> = HashMap::new();
     for r in rows {
         by_id.entry(r.get("id")).or_default().push(MemberPeriod {
@@ -815,7 +815,7 @@ fn register_signatures() {
                      )
                    order by p.last_name, p.first_name"#
             );
-            let members = sqlx::query(&members_sql)
+            let members = sqlx::query(sqlx::AssertSqlSafe(members_sql.as_str()))
                 .bind(&date)
                 .bind(&depts)
                 .fetch_all(&auth.db.pool)

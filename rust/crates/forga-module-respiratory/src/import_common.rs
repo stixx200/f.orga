@@ -34,7 +34,7 @@ pub struct Member {
 /// Persons with a membership (flagged if it is current today), without restricted ones while privacy is active.
 pub async fn members_today(pool: &PgPool, today: &str) -> Result<Vec<Member>, ImportRunError> {
     let not_restricted = forga_core::privacy::not_restricted_sql(pool, "p.id::text").await;
-    Ok(sqlx::query(&format!(
+    Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"select p.id::text as id, p.first_name, p.last_name,
                   bool_or(m."from"::text <= $1 and (m."to" is null or m."to"::text >= $1)) as current
            from masterdata.person p
@@ -42,7 +42,7 @@ pub async fn members_today(pool: &PgPool, today: &str) -> Result<Vec<Member>, Im
            where true {not_restricted}
            group by p.id, p.first_name, p.last_name
            order by 1"#,
-    ))
+    )))
     .bind(today)
     .fetch_all(pool)
     .await

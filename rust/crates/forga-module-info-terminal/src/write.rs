@@ -250,7 +250,7 @@ const TERMINAL_COLUMNS: &str = "id, station_id, name, department_ids, allow_new_
     key_prefix, key_encrypted, user_id, created_at, created_by, revoked_at, revoked_by, last_seen_at, version";
 
 async fn load_row(conn: &mut PgConnection, id: Uuid) -> ApiResult<Option<Terminal>> {
-    Ok(sqlx::query(&format!("select {TERMINAL_COLUMNS} from info_terminal.terminal where id = $1"))
+    Ok(sqlx::query(sqlx::AssertSqlSafe(format!("select {TERMINAL_COLUMNS} from info_terminal.terminal where id = $1")))
         .bind(id)
         .fetch_optional(conn)
         .await?

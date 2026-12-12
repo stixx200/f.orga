@@ -304,7 +304,7 @@ async fn sessions(
     let _ = i;
     sql.push_str(" order by starts_at asc, id asc limit 1000");
 
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     if let Some(depts) = &depts_bind {
         q = q.bind(depts);
     }

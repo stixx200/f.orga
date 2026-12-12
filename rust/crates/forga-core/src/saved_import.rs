@@ -527,10 +527,10 @@ async fn tracked_versions(pool: &PgPool, id: Uuid) -> Result<HashMap<String, Opt
 async fn track(pool: &PgPool, id: Uuid, entries: &[SyncEntry], refresh: &HashSet<String>) -> Result<(), sqlx::Error> {
     for e in entries {
         let update = if refresh.contains(&e.uid) { "entry_version = $3" } else { "entry_version = coalesce(core.saved_import_entry.entry_version, $3)" };
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"insert into core.saved_import_entry (saved_import_id, uid, seen_at, entry_version) values ($1, $2, now(), $3)
                on conflict (saved_import_id, uid) do update set seen_at = now(), {update}"#,
-        ))
+        )))
         .bind(id)
         .bind(&e.uid)
         .bind(e.version)
@@ -815,13 +815,13 @@ fn item(row: &sqlx::postgres::PgRow, test_stage: bool) -> Value {
 }
 
 async fn load_item(pool: &PgPool, id: Uuid, test_stage: bool) -> ApiResult<Value> {
-    let row = sqlx::query(&format!("{SELECT} where s.id = $1")).bind(id).fetch_optional(pool).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT} where s.id = $1"))).bind(id).fetch_optional(pool).await?;
     row.map(|r| item(&r, test_stage)).ok_or_else(|| ForgaError::new(StatusCode::NOT_FOUND, "imports.saved.notFound"))
 }
 
 /// A saved import the user may manage (its profile right is held), or 404.
 async fn load_owned(state: &State_, user: &AuthedUser, id: Uuid) -> ApiResult<(sqlx::postgres::PgRow, Value)> {
-    let row = sqlx::query(&format!("{SELECT} where s.id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT} where s.id = $1")))
         .bind(id)
         .fetch_optional(&state.auth.db.pool)
         .await?
@@ -844,7 +844,7 @@ async fn list(State(state): State<State_>, jar: CookieJar, headers: HeaderMap) -
         return Err(unknown());
     }
     let ids: Vec<String> = held.iter().filter_map(|p| p.get("id").and_then(Value::as_str).map(str::to_string)).collect();
-    let rows = sqlx::query(&format!("{SELECT} where s.profile = any($1) order by lower(s.name)")).bind(&ids).fetch_all(&state.auth.db.pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT} where s.profile = any($1) order by lower(s.name)"))).bind(&ids).fetch_all(&state.auth.db.pool).await?;
     let profiles: Vec<Value> = held
         .iter()
         .map(|p| {

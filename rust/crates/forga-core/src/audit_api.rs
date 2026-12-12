@@ -99,7 +99,7 @@ async fn list(
     sql.push_str(&format!(" order by \"timestamp\" desc limit ${}", binds.len() + 1));
     binds.push(Bind::I64(limit));
 
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for b in &binds {
         q = match b {
             Bind::Ts(t) => q.bind(t),

@@ -106,7 +106,7 @@ pub fn register_attachments() {
     async fn exists(auth: &AuthState, table: &str, id: &str) -> Option<sqlx::postgres::PgRow> {
         let uuid = Uuid::parse_str(id).ok()?;
         let sql = format!("select * from {table} where id = $1");
-        sqlx::query(&sql).bind(uuid).fetch_optional(&auth.db.pool).await.ok().flatten()
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(uuid).fetch_optional(&auth.db.pool).await.ok().flatten()
     }
 
     forga_core::attachments::register(

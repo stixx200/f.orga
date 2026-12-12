@@ -726,9 +726,9 @@ async fn default_person_options(auth: &AuthState, user: &AuthedUser, query: &str
         )
     };
     let rows = if brigade {
-        sqlx::query(&sql).fetch_all(&auth.db.pool).await?
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&auth.db.pool).await?
     } else {
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&visible_depts)
             .fetch_all(&auth.db.pool)
             .await?

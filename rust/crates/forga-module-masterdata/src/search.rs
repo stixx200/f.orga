@@ -167,7 +167,7 @@ async fn search_masterdata(auth: &AuthState, user: &AuthedUser, query: &str) -> 
         binds.push(BindValue::Uuids(visible_depts));
     }
 
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for b in &binds {
         q = match b {
             BindValue::Text(s) => q.bind(s),
@@ -294,7 +294,7 @@ async fn search_vehicles(auth: &AuthState, query: &str) -> Vec<Value> {
            limit ${limit_param}"#,
         words.sql
     );
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for like in &words.likes {
         q = q.bind(like);
     }

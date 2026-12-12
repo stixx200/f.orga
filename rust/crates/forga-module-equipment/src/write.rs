@@ -286,7 +286,7 @@ fn check_dates(date: &str, next_due_on: Option<&str>, purchased_on: Option<&str>
 
 async fn taken(conn: &mut PgConnection, column: &str, value: &str, except: Option<Uuid>) -> ApiResult<bool> {
     let sql = format!("select exists(select 1 from equipment.item where {column} = $1 and ($2::uuid is null or id <> $2))");
-    Ok(sqlx::query_scalar(&sql).bind(value).bind(except).fetch_one(conn).await?)
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str())).bind(value).bind(except).fetch_one(conn).await?)
 }
 
 /// Nest `ItemsService.validate`: unique number and codes, known category and type, dates, inspection keys, location.

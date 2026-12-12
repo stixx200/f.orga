@@ -25,7 +25,7 @@ impl Scratch {
         })?;
         let name = format!("forga_migrate_test_{}", uuid::Uuid::now_v7().simple());
         let mut conn = PgConnection::connect(&admin).await.expect("admin connection");
-        sqlx::query(&format!("create database {name}")).execute(&mut conn).await.expect("create database");
+        sqlx::query(sqlx::AssertSqlSafe(format!("create database {name}"))).execute(&mut conn).await.expect("create database");
         Some(Self { admin, name })
     }
 
@@ -41,16 +41,16 @@ impl Scratch {
     }
 
     async fn count(&self, sql: &str) -> i64 {
-        sqlx::query_scalar(sql).fetch_one(&mut self.connect().await).await.expect("count")
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(&mut self.connect().await).await.expect("count")
     }
 
     async fn exec(&self, sql: &str) {
-        sqlx::raw_sql(sql).execute(&mut self.connect().await).await.expect("exec");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut self.connect().await).await.expect("exec");
     }
 
     async fn drop_database(self) {
         let mut conn = PgConnection::connect(&self.admin).await.expect("admin connection");
-        let _ = sqlx::query(&format!("drop database if exists {} with (force)", self.name)).execute(&mut conn).await;
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!("drop database if exists {} with (force)", self.name))).execute(&mut conn).await;
     }
 }
 

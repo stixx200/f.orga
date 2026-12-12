@@ -25,7 +25,7 @@ impl OrgKind {
     }
 }
 
-async fn count(pool: &PgPool, sql: &str, id: &str) -> ApiResult<i64> {
+async fn count(pool: &PgPool, sql: &'static str, id: &str) -> ApiResult<i64> {
     Ok(sqlx::query_scalar::<_, i64>(sql).bind(id).fetch_one(pool).await?)
 }
 

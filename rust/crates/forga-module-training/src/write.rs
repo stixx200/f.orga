@@ -526,7 +526,7 @@ async fn load_session(conn: &mut PgConnection, user: &AuthedUser, id: &str, lock
         "select {SESSION_COLS} from training.session where id = $1{}",
         if lock { " for update" } else { "" }
     );
-    let row = sqlx::query(&sql).bind(id).fetch_optional(conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(conn).await?;
     let Some(row) = row else { return Err(ForgaError::not_found()) };
     let session = session_row(&row);
     if !can_any(user, READ, &session.department_ids) {
@@ -537,7 +537,7 @@ async fn load_session(conn: &mut PgConnection, user: &AuthedUser, id: &str, lock
 
 async fn reload_session(conn: &mut PgConnection, id: Uuid) -> ApiResult<SessionRow> {
     let sql = format!("select {SESSION_COLS} from training.session where id = $1");
-    let row = sqlx::query(&sql).bind(id).fetch_one(conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_one(conn).await?;
     Ok(session_row(&row))
 }
 
@@ -956,7 +956,7 @@ async fn copy_sessions(State(auth): State<AuthState>, jar: CookieJar, headers: H
          where starts_at >= $1 and starts_at < $2 and ($3::text is null or department_ids && array[$3]::text[])
          order by starts_at asc"
     );
-    let sources: Vec<SessionRow> = sqlx::query(&sql)
+    let sources: Vec<SessionRow> = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(day_start(from))
         .bind(day_after(to))
         .bind(&body.department_id)
@@ -979,7 +979,7 @@ async fn copy_sessions(State(auth): State<AuthState>, jar: CookieJar, headers: H
     if !shifted.is_empty() {
         let starts: Vec<DateTime<Utc>> = shifted.iter().map(|(_, s, _)| *s).collect();
         let sql = format!("select {SESSION_COLS} from training.session where starts_at = any($1)");
-        for r in sqlx::query(&sql).bind(&starts).fetch_all(&mut *tx).await? {
+        for r in sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(&starts).fetch_all(&mut *tx).await? {
             let s = session_row(&r);
             known.insert(copy_key(&s.kind, &s.title, s.starts_at, &s.department_ids));
         }
@@ -1250,7 +1250,7 @@ async fn set_attendance(
                where p.id::text = any($1)
                  {not_restricted}"#
         );
-        let known: HashSet<String> = sqlx::query_scalar(&known_sql)
+        let known: HashSet<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(known_sql.as_str()))
             .bind(added.iter().map(|p| p.to_lowercase()).collect::<Vec<_>>())
             .fetch_all(&mut *tx)
             .await?
@@ -1470,9 +1470,9 @@ async fn republish(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
     let from = day_start(parse_day("from", &range.from)?);
     let to = day_after(parse_day("to", &range.to)?);
     let mut conn = auth.db.pool.acquire().await?;
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {SESSION_COLS} from training.session where status = 'closed' and starts_at >= $1 and starts_at < $2 order by starts_at asc"
-    ))
+    )))
     .bind(from)
     .bind(to)
     .fetch_all(&mut *conn)

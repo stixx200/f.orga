@@ -327,7 +327,7 @@ async fn take_marker(pool: &PgPool, database: &str) -> ApiResult<Option<String>>
         return Ok(None);
     };
     let id = comment.trim_start_matches("forga-restore:").to_string();
-    let _ = sqlx::query(&format!("comment on database {} is null", pg::quote_ident(database)))
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!("comment on database {} is null", pg::quote_ident(database))))
         .execute(pool)
         .await;
     Ok(Some(id))

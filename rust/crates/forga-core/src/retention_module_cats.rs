@@ -631,7 +631,7 @@ async fn table_exists(pool: &PgPool, table: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn count_scalar(pool: &PgPool, sql: &str, id: &str) -> Result<i64, sqlx::Error> {
+async fn count_scalar(pool: &PgPool, sql: &'static str, id: &str) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar::<_, i64>(sql).bind(id).fetch_one(pool).await
 }
 

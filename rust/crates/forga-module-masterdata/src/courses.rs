@@ -155,7 +155,7 @@ async fn require_catalog_keys(conn: &mut PgConnection, keys: &[String]) -> ApiRe
 }
 
 async fn load_course_by_key(conn: &mut PgConnection, key: &str) -> ApiResult<sqlx::postgres::PgRow> {
-    sqlx::query(&format!("{COURSE_SELECT} where key = $1"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{COURSE_SELECT} where key = $1")))
         .bind(key)
         .fetch_optional(conn)
         .await?
@@ -178,7 +178,7 @@ async fn load_for_attendance(
 
 pub async fn list_courses(State(auth): State<AuthState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let _user = require_user(&auth, &jar, &headers).await?;
-    let rows = sqlx::query(&format!("{COURSE_SELECT} order by sort_order, key")).fetch_all(&auth.db.pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("{COURSE_SELECT} order by sort_order, key"))).fetch_all(&auth.db.pool).await?;
     Ok(Json(Value::Array(rows.iter().map(course_json).collect())))
 }
 
@@ -277,7 +277,7 @@ pub async fn create_course(State(auth): State<AuthState>, jar: CookieJar, header
     validate_course(&mut tx, &parsed.0, &parsed.3, &parsed.5, &parsed.4, &parsed.8).await?;
     let id = insert_course(&mut tx, &parsed).await?;
     record_created(&mut tx, &HistoryActor::from(&user), COURSE_TABLE, id, None, &[]).await?;
-    let row = sqlx::query(&format!("{COURSE_SELECT} where id = $1")).bind(id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{COURSE_SELECT} where id = $1"))).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(course_json(&row)))
 }
@@ -288,7 +288,7 @@ pub async fn update_course(State(auth): State<AuthState>, jar: CookieJar, header
     require_permission(&auth, &user, CATALOGS_MANAGE).await?;
     let parsed = parse_course(&body)?;
     let mut tx = auth.db.pool.begin().await?;
-    let existing = sqlx::query(&format!("{COURSE_SELECT} where id = $1")).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
+    let existing = sqlx::query(sqlx::AssertSqlSafe(format!("{COURSE_SELECT} where id = $1"))).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
     if existing.get::<String, _>("key") != parsed.0 {
         return Err(bad_request("catalog.keyImmutable", json!({})));
     }
@@ -304,7 +304,7 @@ pub async fn update_course(State(auth): State<AuthState>, jar: CookieJar, header
     .bind(parsed.6).bind(json!(parsed.7)).bind(&parsed.8).bind(parsed.9).bind(parsed.10).bind(parsed.11)
     .execute(&mut *tx).await?;
     record_updated(&mut tx, &actor, COURSE_TABLE, id, None, &before, &[]).await?;
-    let row = sqlx::query(&format!("{COURSE_SELECT} where id = $1")).bind(id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{COURSE_SELECT} where id = $1"))).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(course_json(&row)))
 }
@@ -806,10 +806,10 @@ pub async fn list_runs(State(auth): State<AuthState>, jar: CookieJar, headers: H
     }
     sql.push_str(" order by r.starts_on desc");
     let rows = match (&q.course, &q.year) {
-        (Some(c), Some(y)) if y.len() == 4 => sqlx::query(&sql).bind(c).bind(y).fetch_all(&auth.db.pool).await?,
-        (Some(c), _) => sqlx::query(&format!("{RUN_SELECT} where c.key = $1 order by r.starts_on desc")).bind(c).fetch_all(&auth.db.pool).await?,
-        (None, Some(y)) if y.len() == 4 => sqlx::query(&format!("{RUN_SELECT} where r.starts_on >= ($1||'-01-01')::date and r.starts_on <= ($1||'-12-31')::date order by r.starts_on desc")).bind(y).fetch_all(&auth.db.pool).await?,
-        _ => sqlx::query(&format!("{RUN_SELECT} order by r.starts_on desc")).fetch_all(&auth.db.pool).await?,
+        (Some(c), Some(y)) if y.len() == 4 => sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(c).bind(y).fetch_all(&auth.db.pool).await?,
+        (Some(c), _) => sqlx::query(sqlx::AssertSqlSafe(format!("{RUN_SELECT} where c.key = $1 order by r.starts_on desc"))).bind(c).fetch_all(&auth.db.pool).await?,
+        (None, Some(y)) if y.len() == 4 => sqlx::query(sqlx::AssertSqlSafe(format!("{RUN_SELECT} where r.starts_on >= ($1||'-01-01')::date and r.starts_on <= ($1||'-12-31')::date order by r.starts_on desc"))).bind(y).fetch_all(&auth.db.pool).await?,
+        _ => sqlx::query(sqlx::AssertSqlSafe(format!("{RUN_SELECT} order by r.starts_on desc"))).fetch_all(&auth.db.pool).await?,
     };
     Ok(Json(Value::Array(run_dtos(&auth.db.pool, &scope, &rows).await?)))
 }
@@ -842,7 +842,7 @@ pub async fn create_run(State(auth): State<AuthState>, jar: CookieJar, headers: 
         .bind(id).bind(course_id).bind(day(&starts_on)).bind(ends_on.as_deref().and_then(day)).bind(&location).bind(&notes)
         .execute(&mut *tx).await?;
     record_created(&mut tx, &HistoryActor::from(&user), RUN_TABLE, id, Some(course_parent(course_id)), RUN_RENAMES).await?;
-    let row = sqlx::query(&format!("{RUN_SELECT} where r.id=$1")).bind(id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{RUN_SELECT} where r.id=$1"))).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     let scope = Scope::load(&auth.db.pool, &user).await?;
     Ok(Json(run_dtos(&auth.db.pool, &scope, &[row]).await?.into_iter().next().unwrap()))
@@ -861,7 +861,7 @@ pub async fn update_run(State(auth): State<AuthState>, jar: CookieJar, headers: 
     f.done()?;
     let starts_on = starts_on.expect("validated");
     let mut tx = auth.db.pool.begin().await?;
-    let run = sqlx::query(&format!("{RUN_SELECT} where r.id=$1")).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
+    let run = sqlx::query(sqlx::AssertSqlSafe(format!("{RUN_SELECT} where r.id=$1"))).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
     if run.get::<String, _>("course_key") != course_key {
         return Err(bad_request("masterdata.nominationTargetImmutable", json!({})));
     }
@@ -877,7 +877,7 @@ pub async fn update_run(State(auth): State<AuthState>, jar: CookieJar, headers: 
         .bind(id).bind(day(&starts_on)).bind(ends_on.as_deref().and_then(day)).bind(&location).bind(&notes)
         .execute(&mut *tx).await?;
     record_updated(&mut tx, &actor, RUN_TABLE, id, Some(course_parent(course_id)), &before, RUN_RENAMES).await?;
-    let row = sqlx::query(&format!("{RUN_SELECT} where r.id=$1")).bind(id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{RUN_SELECT} where r.id=$1"))).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     let scope = Scope::load(&auth.db.pool, &user).await?;
     Ok(Json(run_dtos(&auth.db.pool, &scope, &[row]).await?.into_iter().next().unwrap()))
@@ -933,9 +933,9 @@ pub async fn list_nominations(State(auth): State<AuthState>, jar: CookieJar, hea
     require_permission(&auth, &user, COURSES_PLAN).await?;
     let scope = Scope::load(&auth.db.pool, &user).await?;
     let rows = if let Some(course) = &q.course {
-        sqlx::query(&format!("{NOM_SELECT} where c.key=$1 order by n.priority, n.created_at")).bind(course).fetch_all(&auth.db.pool).await?
+        sqlx::query(sqlx::AssertSqlSafe(format!("{NOM_SELECT} where c.key=$1 order by n.priority, n.created_at"))).bind(course).fetch_all(&auth.db.pool).await?
     } else {
-        sqlx::query(&format!("{NOM_SELECT} order by n.priority, n.created_at")).fetch_all(&auth.db.pool).await?
+        sqlx::query(sqlx::AssertSqlSafe(format!("{NOM_SELECT} order by n.priority, n.created_at"))).fetch_all(&auth.db.pool).await?
     };
     let mut out = Vec::new();
     for r in rows {
@@ -1044,7 +1044,7 @@ pub async fn nominate(State(auth): State<AuthState>, jar: CookieJar, headers: He
         NOMINATION_RENAMES,
     )
     .await?;
-    let row = sqlx::query(&format!("{NOM_SELECT} where n.id=$1")).bind(id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{NOM_SELECT} where n.id=$1"))).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(nomination_json(&row)))
 }
@@ -1134,7 +1134,7 @@ pub async fn update_nomination(State(auth): State<AuthState>, jar: CookieJar, he
     let person_id = person_id.expect("validated");
     let scope = Scope::load(&auth.db.pool, &user).await?;
     let mut tx = auth.db.pool.begin().await?;
-    let nomination = sqlx::query(&format!("{NOM_SELECT} where n.id=$1")).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
+    let nomination = sqlx::query(sqlx::AssertSqlSafe(format!("{NOM_SELECT} where n.id=$1"))).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
     let _ = load_person(&auth, &scope, &user, &mut tx, nomination.get("person_id"), COURSES_PLAN).await?;
     if nomination.get::<Uuid, _>("person_id") != person_id || nomination.get::<String, _>("course_key") != course_key {
         return Err(bad_request("masterdata.nominationTargetImmutable", json!({})));
@@ -1147,7 +1147,7 @@ pub async fn update_nomination(State(auth): State<AuthState>, jar: CookieJar, he
         .bind(id).bind(priority).bind(&desired_period).bind(&status).bind(&notes).bind(run)
         .execute(&mut *tx).await?;
     record_updated(&mut tx, &actor, NOMINATION_TABLE, id, Some(person_parent(person_id)), &before, NOMINATION_RENAMES).await?;
-    let row = sqlx::query(&format!("{NOM_SELECT} where n.id=$1")).bind(id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{NOM_SELECT} where n.id=$1"))).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(nomination_json(&row)))
 }
@@ -1172,7 +1172,7 @@ pub async fn update_nominations_bulk(State(auth): State<AuthState>, jar: CookieJ
         if !seen.insert(nid) { continue; }
         let mut tx = auth.db.pool.begin().await?;
         let result = async {
-            let nomination = sqlx::query(&format!("{NOM_SELECT} where n.id=$1")).bind(nid).fetch_optional(&mut *tx).await?.ok_or_else(|| bad_request("masterdata.unknownNomination", json!({})))?;
+            let nomination = sqlx::query(sqlx::AssertSqlSafe(format!("{NOM_SELECT} where n.id=$1"))).bind(nid).fetch_optional(&mut *tx).await?.ok_or_else(|| bad_request("masterdata.unknownNomination", json!({})))?;
             let pid: Uuid = nomination.get("person_id");
             load_person(&auth, &scope, &user, &mut tx, pid, COURSES_PLAN).await?;
             let current: String = nomination.get("status");
@@ -1306,10 +1306,10 @@ pub async fn planning(State(auth): State<AuthState>, jar: CookieJar, headers: He
         }
     }
     let person_ids: Vec<Uuid> = visible.iter().map(|p| p.get("id")).collect();
-    let nominations = sqlx::query(&format!(
+    let nominations = sqlx::query(sqlx::AssertSqlSafe(format!(
         "{NOM_SELECT} where n.course_id=$1 and n.status = any($2) and n.person_id = any($3) order by n.priority, n.created_at"
-    )).bind(course.get::<Uuid, _>("id")).bind(OPEN_NOMINATION).bind(&person_ids).fetch_all(&auth.db.pool).await?;
-    let runs = sqlx::query(&format!("{RUN_SELECT} where r.course_id=$1 order by r.starts_on desc limit 20"))
+    ))).bind(course.get::<Uuid, _>("id")).bind(OPEN_NOMINATION).bind(&person_ids).fetch_all(&auth.db.pool).await?;
+    let runs = sqlx::query(sqlx::AssertSqlSafe(format!("{RUN_SELECT} where r.course_id=$1 order by r.starts_on desc limit 20")))
         .bind(course.get::<Uuid, _>("id")).fetch_all(&auth.db.pool).await?;
     let nominated: HashSet<Uuid> = nominations.iter().map(|n| n.get("person_id")).collect();
     let summary = summaries(&auth.db.pool, &visible).await?;
@@ -1376,7 +1376,7 @@ pub async fn needs(State(auth): State<AuthState>, jar: CookieJar, headers: Heade
         }
         None => vec![],
     };
-    let courses = sqlx::query(&format!("{COURSE_SELECT} where active order by sort_order, key")).fetch_all(&auth.db.pool).await?;
+    let courses = sqlx::query(sqlx::AssertSqlSafe(format!("{COURSE_SELECT} where active order by sort_order, key"))).fetch_all(&auth.db.pool).await?;
     let persons = sqlx::query(r#"select id, status from masterdata.person where status <> 'left'"#).fetch_all(&auth.db.pool).await?;
     let mut visible_persons = Vec::new();
     for p in persons {

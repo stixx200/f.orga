@@ -106,7 +106,7 @@ fn sorted(values: &[String]) -> Vec<String> {
 }
 
 pub async fn department_dto(conn: &mut PgConnection, id: Uuid) -> ApiResult<Value> {
-    let row = sqlx::query(&format!("{DEPARTMENT_SELECT} where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{DEPARTMENT_SELECT} where id = $1")))
         .bind(id)
         .fetch_optional(conn)
         .await?
@@ -244,7 +244,7 @@ pub async fn update_department(
     let scope = Scope::load(&auth.db.pool, &user).await?;
     scope.require_in(ORGANIZATION_MANAGE, &id.to_string())?;
     let mut tx = auth.db.pool.begin().await?;
-    let stored = sqlx::query(&format!("{DEPARTMENT_SELECT} where id = $1 for update"))
+    let stored = sqlx::query(sqlx::AssertSqlSafe(format!("{DEPARTMENT_SELECT} where id = $1 for update")))
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
@@ -420,7 +420,7 @@ fn parse_station(body: &Value) -> ApiResult<StationInput> {
 }
 
 async fn station_dto(conn: &mut PgConnection, id: Uuid) -> ApiResult<Value> {
-    let row = sqlx::query(&format!("{STATION_SELECT} where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{STATION_SELECT} where id = $1")))
         .bind(id)
         .fetch_optional(conn)
         .await?
@@ -609,7 +609,7 @@ fn parse_vehicle(body: &Value) -> ApiResult<VehicleInput> {
 }
 
 async fn vehicle_dto(conn: &mut PgConnection, id: Uuid) -> ApiResult<Value> {
-    let row = sqlx::query(&format!("{VEHICLE_SELECT} where id = $1"))
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{VEHICLE_SELECT} where id = $1")))
         .bind(id)
         .fetch_optional(conn)
         .await?

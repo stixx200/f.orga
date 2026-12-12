@@ -343,7 +343,7 @@ pub async fn replace_names(pool: &PgPool, names: &[String]) -> Result<u64, sqlx:
             .collect::<Vec<_>>()
             .join(" or ");
         let sql = format!("update \"{schema}\".\"{table}\" set \"{column}\" = {set} where {where_sql}");
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for n in names {
             q = q.bind(n);
         }
