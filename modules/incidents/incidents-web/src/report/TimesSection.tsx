@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { Button, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { Link } from 'react-router';
 import type { Incident } from '@forga/incidents-contracts';
@@ -10,7 +11,7 @@ import type { Content } from './editor';
 type Times = Content['times'];
 
 /** Duration as "2 h 43 min → 3 started hours". */
-function durationText(times: Times, t: (key: string, options?: Record<string, unknown>) => string): string {
+function durationText(times: Times, t: TFunction): string {
   const minutes = Math.round((new Date(times.returnedAt).getTime() - new Date(times.alarmedAt).getTime()) / 60_000);
   if (!(minutes > 0)) return '';
   return t('times.duration', { hours: Math.floor(minutes / 60), minutes: minutes % 60, started: Math.ceil(minutes / 60) });

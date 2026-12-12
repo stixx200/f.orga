@@ -1,8 +1,9 @@
+import type { TFunction } from 'i18next';
 import type { Finding } from '@forga/incidents-contracts';
 import { useTranslation } from '@forga/web-sdk';
 import { useNames } from '../api';
 
-type T = (key: string, options?: Record<string, unknown>) => string;
+type T = TFunction;
 
 /**
  * Text of a finding in the UI language, e.g. "Jonas Keller steht auch im Bericht Ahornfeld." Reports of brigade-wide
