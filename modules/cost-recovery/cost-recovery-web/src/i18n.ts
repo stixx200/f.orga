@@ -133,7 +133,7 @@ const de = {
     show: 'Einsatz anzeigen', title: 'Einsatz {{number}}', open: 'Einsatz öffnen', hint: 'Bleibt beim Bearbeiten des Bescheids geöffnet.',
     chargeableReason: 'Kostenpflichtig, weil', notes: 'Bemerkungen zu den Kosten', report: 'Bericht {{number}}', times: 'Alarm {{alarm}} · Ausrücken {{departed}} · Rückkehr {{returned}}',
     commander: 'Einsatzleiter', situation: 'Lage', actions: 'Maßnahmen', cause: 'Ursache', vehicles: 'Fahrzeuge', crew: '{{count}} Personen', ownTimes: 'eigene Zeiten', reportTimes: 'Zeiten des Berichts',
-    personnel: 'Personal', standby: 'Bereitschaft', parties: 'Beteiligte', none: 'keine', loading: 'Einsatz wird geladen …', notAvailable: 'Der Einsatz ist nicht verfügbar.',
+    personnel: 'Personal', standby: 'Bereitschaft', withoutVehicle: 'ohne Fahrzeug', parties: 'Beteiligte', none: 'keine', loading: 'Einsatz wird geladen …', notAvailable: 'Der Einsatz ist nicht verfügbar.',
   },
   offense: {
     title: 'Kostenersatz', label: 'Tatbestand', notices: 'Kostenbescheide', chargeable: 'Kostenpflichtig, weil', declined: 'Als nicht kostenpflichtig beurteilt.',
@@ -316,7 +316,7 @@ const en: typeof de = {
     show: 'Show incident', title: 'Incident {{number}}', open: 'Open incident', hint: 'Stays open while you edit the notice.',
     chargeableReason: 'Chargeable because', notes: 'Notes on the costs', report: 'Report {{number}}', times: 'Alarm {{alarm}} · Departure {{departed}} · Return {{returned}}',
     commander: 'Incident commander', situation: 'Situation', actions: 'Actions', cause: 'Cause', vehicles: 'Vehicles', crew: '{{count}} persons', ownTimes: 'own times', reportTimes: 'times of the report',
-    personnel: 'Personnel', standby: 'Standby', parties: 'Parties involved', none: 'none', loading: 'Loading incident …', notAvailable: 'The incident is not available.',
+    personnel: 'Personnel', standby: 'Standby', withoutVehicle: 'without vehicle', parties: 'Parties involved', none: 'none', loading: 'Loading incident …', notAvailable: 'The incident is not available.',
   },
   offense: {
     title: 'Cost recovery', label: 'Legal ground', notices: 'Cost notices', chargeable: 'Chargeable because', declined: 'Assessed as not chargeable.',

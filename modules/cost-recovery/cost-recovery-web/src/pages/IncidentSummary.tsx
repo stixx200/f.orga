@@ -1,8 +1,8 @@
-import { Anchor, Badge, Button, Group, Modal, Paper, SimpleGrid, Stack, Text } from '@mantine/core';
+import { Anchor, Badge, Button, Group, Modal, Paper, SimpleGrid, Stack, Table, Text } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import type { NoticeIncident } from '@forga/cost-recovery-contracts';
-import { api, formatDateTime, formatTime, useTranslation } from '@forga/web-sdk';
+import { api, formatDateTime, formatTime, useLocalized, useTranslation } from '@forga/web-sdk';
 import { Notice as Hint } from '@forga/web-ui';
 import { keys } from '../api';
 
@@ -44,10 +44,11 @@ function minutesBetween(from: string, to: string): number | null {
 
 /**
  * The essentials of an incident for deciding on a notice: alarm, place, the main report (times, commander, situation,
- * actions, cause) and the vehicles. The full incident with all reports and personnel opens from here.
+ * actions, cause), the vehicles and all persons (with or without vehicle, standby included). The full incident with all reports and personnel opens from here.
  */
 export function IncidentSummary({ incidentId, opened, onClose }: { incidentId: string; opened: boolean; onClose: () => void }) {
   const { t, i18n } = useTranslation('cost-recovery');
+  const localized = useLocalized();
   const { data: incident, isLoading, error } = useQuery({
     queryKey: [...keys.all, 'incident-summary', incidentId],
     queryFn: () => api<NoticeIncident>(`cost-recovery/incidents/${incidentId}/summary`),
@@ -88,6 +89,23 @@ export function IncidentSummary({ incidentId, opened, onClose }: { incidentId: s
                 <Badge key={v.vehicleId} variant="light" color="gray" size="lg" tt="none">{v.name} · {t('incident.crew', { count: v.crew })}</Badge>
               ))}
             </Group>
+          </div>
+        )}
+        {r.personnel.length > 0 && (
+          <div>
+            <Text size="xs" c="red.7" fw={700}>{t('incident.personnel')} ({r.personnel.length})</Text>
+            <Table fz="xs" withRowBorders={false} verticalSpacing={2} horizontalSpacing="xs">
+              <Table.Tbody>
+                {r.personnel.map((p, index) => (
+                  <Table.Tr key={index}>
+                    <Table.Td>{p.name}</Table.Td>
+                    <Table.Td>{p.function ? localized(p.function) : ''}</Table.Td>
+                    <Table.Td>{p.standby ? t('incident.standby') : p.vehicle || t('incident.withoutVehicle')}</Table.Td>
+                    <Table.Td>{time(p.from)} – {time(p.to)}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
           </div>
         )}
       </Stack>

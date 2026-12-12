@@ -354,7 +354,7 @@ export const NoticeIncident = z.object({
       actions: z.string(),
       cause: z.string(),
       vehicles: z.array(z.object({ vehicleId: z.string(), name: z.string(), departedAt: z.string().nullable(), returnedAt: z.string().nullable(), crew: z.number() })),
-      personnel: z.array(z.object({ name: z.string(), vehicle: z.string(), from: z.string(), to: z.string(), standby: z.boolean() })),
+      personnel: z.array(z.object({ name: z.string(), function: LocalizedText.nullable(), vehicle: z.string(), from: z.string(), to: z.string(), standby: z.boolean() })),
       parties: z.array(z.object({ role: z.string(), name: z.string(), street: z.string(), postalCode: z.string(), city: z.string() })),
     }),
   ),

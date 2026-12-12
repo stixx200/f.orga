@@ -864,8 +864,9 @@ async fn incident_payload(auth: &AuthState, incident_id: String) -> ApiResult<Va
         .fetch_all(&auth.db.pool)
         .await?;
         let personnel_rows = sqlx::query(
-            r#"select person_id, guest_name, vehicle_id, standby_station_id, "from", "to"
-               from incidents.report_personnel where report_id = $1"#,
+            r#"select person_id, guest_name, vehicle_id, standby_station_id, "function", "from", "to"
+               from incidents.report_personnel where report_id = $1
+               order by (select last_name from masterdata.person where id::text = person_id), guest_name, id"#,
         )
         .bind(report_id)
         .fetch_all(&auth.db.pool)
@@ -910,6 +911,14 @@ async fn incident_payload(auth: &AuthState, incident_id: String) -> ApiResult<Va
         .collect()
     };
 
+    let functions: HashMap<String, Value> =
+        sqlx::query("select key, name from masterdata.catalog_entry where kind = 'function'")
+            .fetch_all(&auth.db.pool)
+            .await?
+            .into_iter()
+            .map(|r| (r.get::<String, _>(0), r.get::<Value, _>(1)))
+            .collect();
+
     let mut reports = Vec::new();
     for (r, vehicles_rows, personnel_rows, parties_rows) in report_payloads {
         let department_id: Option<String> = r.get("department_id");
@@ -941,8 +950,13 @@ async fn incident_payload(auth: &AuthState, incident_id: String) -> ApiResult<Va
                     .get::<Option<DateTime<Utc>>, _>("to")
                     .map(iso)
                     .unwrap_or_else(|| iso(r.get("returned_at")));
+                // Every booked person is listed, with or without vehicle and standby.
+                let function = p.get::<Option<String>, _>("function").map(|key| {
+                    functions.get(&key).cloned().unwrap_or_else(|| json!({ "de": key, "en": key }))
+                });
                 json!({
                     "name": name,
+                    "function": function,
                     "vehicle": vehicle,
                     "from": from,
                     "to": to,
