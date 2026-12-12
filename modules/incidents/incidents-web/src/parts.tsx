@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { Group, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconLock } from '@tabler/icons-react';
@@ -56,7 +57,7 @@ export const locationLabel = (incident: Pick<Incident, 'location'>) => {
  * Result of releasing several reports: the number released and every report that was not released with its
  * reason; shown as a warning as soon as one failed.
  */
-export function notifyReleaseResult(result: ReleaseManyResult, label: (reportId: string) => string, t: (key: string, options?: Record<string, unknown>) => string): void {
+export function notifyReleaseResult(result: ReleaseManyResult, label: (reportId: string) => string, t: TFunction): void {
   const failed = result.failed.length > 0;
   notifications.show({
     color: failed ? 'orange' : 'green',
